@@ -1,0 +1,200 @@
+//! A small, owned display list. Points start at the top left and Y grows downwards.
+//! The scene has no dependency on a layout engine, font parser or raster backend.
+
+use std::fmt;
+
+pub type Point = (f32, f32);
+/// Straight RGBA in sRGB order.
+pub type Color = [u8; 4];
+
+#[derive(Clone, Debug)]
+pub enum Path {
+    Circle { center: Point, radius: f32 },
+    Polyline { points: Vec<Point>, closed: bool },
+}
+
+#[derive(Debug)]
+pub struct Glyph {
+    pub id: u16,
+    pub baseline: Point,
+}
+
+#[derive(Debug)]
+pub enum Item {
+    Fill(Path, Color),
+    Stroke(Path, Color, f32),
+    Clip(Path, Vec<Item>),
+    Glyphs {
+        font: usize,
+        size: f32,
+        color: Color,
+        glyphs: Vec<Glyph>,
+    },
+    Image {
+        image: usize,
+        origin: Point,
+        size: Point,
+    },
+}
+
+/// Premultiplied RGBA8, tightly packed in row-major order.
+#[derive(Debug)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub struct Font {
+    pub bytes: Vec<u8>,
+    pub index: u32,
+}
+
+#[derive(Debug)]
+pub struct PageScene {
+    pub size: Point,
+    pub background: Color,
+    pub items: Vec<Item>,
+    pub fonts: Vec<Font>,
+    pub images: Vec<Image>,
+}
+
+/// A rectangle on the scaled page's integer pixel grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Request {
+    pub scale: f32,
+    pub region: Option<Region>,
+    /// Bounds the target only. Source images, masks and encoding have separate costs.
+    pub max_pixels: u64,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            region: None,
+            max_pixels: 16_777_216,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Geometry,
+    InvalidRegion,
+    PixelBudget { requested: u64, limit: u64 },
+    Font(usize),
+    Glyph { font: usize, id: u16 },
+    Image(usize),
+    ClipDepth,
+    Encoding,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Geometry => write!(f, "invalid geometry, page dimensions or scale"),
+            Self::InvalidRegion => write!(f, "empty or out-of-bounds region"),
+            Self::PixelBudget { requested, limit } => {
+                write!(f, "target needs {requested} pixels, limit is {limit}")
+            }
+            Self::Font(id) => write!(f, "missing or invalid font {id}"),
+            Self::Glyph { font, id } => write!(f, "missing outline for glyph {id} in font {font}"),
+            Self::Image(id) => write!(f, "missing or invalid image {id}"),
+            Self::ClipDepth => write!(f, "more than eight nested clips"),
+            Self::Encoding => write!(f, "failed to encode PNG"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl Request {
+    /// Validate before allocating. A small viewport can fit even when the full page cannot.
+    pub fn target(self, page: Point) -> Result<Region, Error> {
+        let dimension = |pt: f32| {
+            let px = (f64::from(pt) * f64::from(self.scale)).round();
+            if !(pt > 0.0 && self.scale > 0.0 && px <= f64::from(u32::MAX)) {
+                return Err(Error::Geometry);
+            }
+            Ok(px.max(1.0) as u32)
+        };
+        let (width, height) = (dimension(page.0)?, dimension(page.1)?);
+        let r = self.region.unwrap_or(Region {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        if r.width == 0
+            || r.height == 0
+            || r.x.checked_add(r.width).is_none_or(|end| end > width)
+            || r.y.checked_add(r.height).is_none_or(|end| end > height)
+        {
+            return Err(Error::InvalidRegion);
+        }
+        let requested = u64::from(r.width) * u64::from(r.height);
+        if requested > self.max_pixels {
+            return Err(Error::PixelBudget {
+                requested,
+                limit: self.max_pixels,
+            });
+        }
+        Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_once_and_accepts_the_exact_limit() {
+        let mut request = Request {
+            max_pixels: 15,
+            ..Request::default()
+        };
+        assert_eq!(request.target((2.5, 5.0)).unwrap().width, 3);
+        request.max_pixels -= 1;
+        assert_eq!(
+            request.target((2.5, 5.0)),
+            Err(Error::PixelBudget {
+                requested: 15,
+                limit: 14
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_nonfinite_dimensions_and_invalid_rectangles() {
+        for n in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MAX] {
+            let request = Request {
+                scale: n,
+                ..Request::default()
+            };
+            assert_eq!(request.target((5.0, 4.0)), Err(Error::Geometry));
+            assert_eq!(Request::default().target((n, 1.0)), Err(Error::Geometry));
+        }
+        for (x, width) in [(0, 0), (9, 2), (u32::MAX, 1)] {
+            let request = Request {
+                region: Some(Region {
+                    x,
+                    y: 0,
+                    width,
+                    height: 1,
+                }),
+                ..Request::default()
+            };
+            assert_eq!(request.target((10.0, 10.0)), Err(Error::InvalidRegion));
+        }
+    }
+}

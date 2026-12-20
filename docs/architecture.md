@@ -1,0 +1,29 @@
+# Architecture
+
+A page knows where ink belongs. A renderer decides how to draw that ink at a requested scale. Reflow belongs to a layout engine upstream.
+
+```text
+Today       demo builder ──► PageScene ──► render(page, request) ──► Raster ──► PNG
+Planned     Typst World → PagedDocument → Page ──► importer ──► PageScene
+Later       structured source → templates → fixed layout or semantic HTML
+```
+
+| Directory | Owns | Keep outside |
+| --- | --- | --- |
+| [scene](../crates/scene/src/lib.rs) | Geometry, paint order, typed resource slots, target checks and errors | Backends, UI frameworks and document compiler types |
+| [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels and PNG bytes | File access, shaping, fallback fonts and layout |
+| [cli](../crates/cli/src/main.rs) | A built-in scene, argument parsing, process exit and output file handling | Backend-specific rendering behavior |
+
+## Invariants
+
+Coordinates are points from the top left, positive Y down. A positioned glyph references one font table entry and a font-local glyph ID. Its baseline is already in page space. The renderer flips the outline's Y axis once. Spaces in the demo advance the pen without emitting an outline. The demo's simple character mapping is only appropriate for its fixed repertoire.
+
+The background and shape colors are straight sRGB RGBA. Image resources and render buffers use tightly packed premultiplied RGBA8. Alpha is unpremultiplied once by PNG encoding. Commands run in order. Child clips intersect ancestor coverage and expire on return. At most eight clip levels are supported.
+
+Each positive scaled dimension is rounded once with a minimum of one pixel. A region is a nonempty half-open rectangle in full-page device pixels. Only the selected target counts against `max_pixels`. Its origin is subtracted after scaling. The renderer still traverses all items. It does not cache tiles or promise identical antialiasing at every seam.
+
+## Next boundary
+
+The first importer should use the complete Typst Page for background and dimensions, distinguish physical order from printed page numbers and enumerate every visible item. It must retain resource data independently of the compiler and fail on unsupported visible features. Keep links and reading positions separate from drawing. Official renderers may provide independent comparisons only.
+
+A future reflowable edition needs stable content identifiers and source-to-layout mappings. It cannot be derived reliably from raster output. PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).

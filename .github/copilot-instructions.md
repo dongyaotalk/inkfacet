@@ -1,0 +1,1 @@
+Read [AGENTS.md](../AGENTS.md) before proposing changes. Keep the Rust scene independent of font and raster libraries. The demo uses hand-positioned glyphs. Never imply that it imports Typst. Pair fixes with a regression in the affected crate. Validate with `bash scripts/check.sh` and report which checks actually ran. Preserve private inputs and third-party notices.

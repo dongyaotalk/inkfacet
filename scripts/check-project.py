@@ -1,0 +1,51 @@
+"""Offline checks for public Markdown links, sample provenance and README commands."""
+from hashlib import sha256
+from pathlib import Path
+import re
+import subprocess
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = {
+    "examples/circle-and-chord.png": "29b3dbdeecee9c94b2ff9c302064adb69f6db4000661c367cd5cdef248342356",
+    "examples/fonts/InkFacetSample.otf": "fdc80abd0cefbaa74f1dd411bad7d853a75e6a129d5f5a395a45b79e39997eeb",
+    "examples/fonts/OFL.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+}
+
+
+def main():
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=ROOT
+    ).decode().split("\0")
+    tracked = {ROOT / name for name in files if name}
+    errors = []
+    for name, digest in FIXTURES.items():
+        path = ROOT / name
+        if path not in tracked or not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+            errors.append(f"Missing or changed fixture {name}. Review its provenance and output.")
+    count = 0
+    for path in sorted(tracked):
+        if path.suffix != ".md":
+            continue
+        text = path.read_text(encoding="utf8")
+        for link in re.findall(r"\]\(([^)\s]+)\)", text):
+            url = urlsplit(link)
+            if url.scheme or url.netloc or not url.path:
+                continue
+            count += 1
+            target = (path.parent / unquote(url.path)).resolve()
+            if target not in tracked or not target.is_file():
+                errors.append(f"{path.relative_to(ROOT)} has a broken local link to {link}")
+    commands = []
+    for name in ("README.md", "README.zh-CN.md"):
+        text = (ROOT / name).read_text(encoding="utf8")
+        commands.append(re.findall(r"```sh\n(.*?)```", text, re.DOTALL))
+    if not commands[0] or commands[0] != commands[1]:
+        errors.append("The README command blocks must match across languages.")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"Checked {count} local links, {len(FIXTURES)} fixture digests and README command parity.")
+
+
+if __name__ == "__main__":
+    main()

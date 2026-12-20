@@ -1,0 +1,19 @@
+name: Feature proposal / 功能建议
+description: Describe a workflow and a way to verify the improvement.
+title: "[Proposal] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Which workflow is blocked? / 使用场景
+      description: Give one concrete example and any existing workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: Smallest useful change and acceptance test / 最小改动与验收
+      description: What observable result would solve this? What should stay unchanged?
+    validations:
+      required: true

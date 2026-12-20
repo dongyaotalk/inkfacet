@@ -1,0 +1,19 @@
+[workspace]
+members = ["crates/scene", "crates/render-cpu", "crates/cli"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/dongyaotalk/inkfacet"
+publish = false
+
+[workspace.dependencies]
+inkfacet-scene = { path = "crates/scene" }
+inkfacet-render-cpu = { path = "crates/render-cpu" }
+tiny-skia = "0.12"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

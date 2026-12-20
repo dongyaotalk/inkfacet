@@ -1,0 +1,32 @@
+name: Rendering or build bug / 缺陷
+description: Report a reproducible bug. 请提供可公开的最小复现。
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, use [private reporting](https://github.com/dongyaotalk/inkfacet/security/advisories/new).
+        Do not upload private documents, fonts without redistribution rights, tokens or personal paths.
+  - type: input
+    id: revision
+    attributes:
+      label: Revision and environment / 版本与环境
+      description: Commit, OS, architecture, rustc -Vv
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps or minimal scene / 复现步骤或最小场景
+      description: Include the exact command, scale and viewport if applicable.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed results / 预期与实际结果
+      description: For pixel differences identify the object and location. List the source and license of any attachment.
+    validations:
+      required: true

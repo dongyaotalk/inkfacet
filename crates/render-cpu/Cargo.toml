@@ -1,0 +1,15 @@
+[package]
+name = "inkfacet-render-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+inkfacet-scene.workspace = true
+tiny-skia.workspace = true
+ttf-parser.workspace = true

@@ -1,0 +1,15 @@
+# Security policy
+
+InkFacet is a development prototype. Security fixes target the current `main` branch. There are no supported releases yet.
+
+## Report a vulnerability
+
+Use [GitHub's private vulnerability reporting form](https://github.com/dongyaotalk/inkfacet/security/advisories/new). Please do not post sensitive reproductions in public issues or pull requests. If private reporting is unavailable, ask for a private contact channel in a public issue without disclosing the vulnerability.
+
+Include the commit, platform, minimal synthetic input, observed behavior and impact. Remove personal paths, tokens and private documents. Coordinate public disclosure with the maintainer. We will aim to acknowledge reports within seven days.
+
+## Trust boundary
+
+The CLI only draws a built-in scene. The library expects trusted scenes and resources. The pixel limit covers the render target. Decoded assets, clip masks, temporary buffers, font parsing and encoding can consume additional memory. No process isolation, execution timeout or total-memory guarantee is provided. Do not expose this prototype as an untrusted document service.
+
+安全问题请使用上方私密报告入口，勿将敏感文件、个人路径或漏洞细节贴到公开讨论区。当前版本只用于可信场景。

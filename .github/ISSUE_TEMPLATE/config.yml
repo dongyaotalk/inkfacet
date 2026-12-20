@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Private security report / 私下报告安全问题
+    url: https://github.com/dongyaotalk/inkfacet/security/advisories/new
+    about: Please keep sensitive details out of public issues.
