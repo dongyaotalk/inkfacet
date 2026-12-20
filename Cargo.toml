@@ -13,7 +13,7 @@ publish = false
 inkfacet-scene = { path = "crates/scene" }
 inkfacet-render-cpu = { path = "crates/render-cpu" }
 tiny-skia = "0.12"
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

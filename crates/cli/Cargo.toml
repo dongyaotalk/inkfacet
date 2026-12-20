@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 inkfacet-scene.workspace = true
 inkfacet-render-cpu.workspace = true
-ttf-parser.workspace = true
+skrifa.workspace = true
 
 [dev-dependencies]
 tiny-skia.workspace = true

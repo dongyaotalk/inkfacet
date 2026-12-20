@@ -160,3 +160,32 @@ fn viewport_uses_the_same_fractional_pixel_grid_as_the_page() {
         }
     }
 }
+
+#[test]
+fn invalid_font_index_and_out_of_range_glyph_are_reported() {
+    let mut page = scene(vec![Item::Glyphs {
+        font: 0,
+        size: 14.0,
+        color: RED,
+        glyphs: vec![Glyph {
+            id: u16::MAX,
+            baseline: (0., 20.),
+        }],
+    }]);
+    page.fonts.push(Font {
+        bytes: include_bytes!("../../../examples/fonts/InkFacetSample.otf").to_vec(),
+        index: 7,
+    });
+    assert!(matches!(
+        render(&page, Request::default()),
+        Err(Error::Font(0))
+    ));
+    page.fonts[0].index = 0;
+    assert!(matches!(
+        render(&page, Request::default()),
+        Err(Error::Glyph {
+            font: 0,
+            id: u16::MAX
+        })
+    ));
+}

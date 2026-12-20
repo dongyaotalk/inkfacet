@@ -1,7 +1,11 @@
 //! CPU drawing for trusted, in-memory scenes.
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
+use skrifa::{
+    FontRef, GlyphId, MetadataProvider,
+    instance::{LocationRef, Size},
+    outline::{DrawSettings, OutlinePen},
+};
 use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapRef, Stroke, Transform};
-use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 /// A tightly packed premultiplied RGBA8 surface. PNG encoding unpremultiplies once.
 pub struct Raster(Pixmap);
@@ -120,12 +124,18 @@ fn draw(
                 let face = page
                     .fonts
                     .get(*font)
-                    .and_then(|f| Face::parse(&f.bytes, f.index).ok())
+                    .and_then(|f| FontRef::from_index(&f.bytes, f.index).ok())
                     .ok_or(Error::Font(*font))?;
                 if !size.is_finite() || *size <= 0.0 {
                     return Err(Error::Geometry);
                 }
-                let s = size / f32::from(face.units_per_em());
+                let location = LocationRef::default();
+                let metrics = face.metrics(Size::unscaled(), location);
+                if metrics.units_per_em == 0 {
+                    return Err(Error::Font(*font));
+                }
+                let s = size / f32::from(metrics.units_per_em);
+                let outlines = face.outline_glyphs();
                 for glyph in glyphs {
                     if !finite(glyph.baseline) {
                         return Err(Error::Geometry);
@@ -134,12 +144,15 @@ fn draw(
                         font: *font,
                         id: glyph.id,
                     };
-                    if glyph.id == 0 {
+                    if glyph.id == 0 || u32::from(glyph.id) >= metrics.glyph_count {
                         return Err(error());
                     }
                     let mut builder = Outline(PathBuilder::new());
-                    face.outline_glyph(GlyphId(glyph.id), &mut builder)
+                    let entry = outlines
+                        .get(GlyphId::new(u32::from(glyph.id)))
                         .ok_or_else(error)?;
+                    let settings = DrawSettings::unhinted(Size::unscaled(), location);
+                    entry.draw(settings, &mut builder).map_err(|_| error())?;
                     let outline = builder.0.finish().ok_or_else(error)?;
                     let (x, y) = glyph.baseline;
                     // The baseline is already in page coordinates. Only the font outline is Y-up.
@@ -180,7 +193,7 @@ fn draw(
 }
 
 struct Outline(PathBuilder);
-impl OutlineBuilder for Outline {
+impl OutlinePen for Outline {
     fn move_to(&mut self, x: f32, y: f32) {
         self.0.move_to(x, y);
     }

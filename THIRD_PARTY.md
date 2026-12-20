@@ -7,6 +7,8 @@
 
 ## Rust dependencies
 
-[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct external libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, and [ttf-parser](https://crates.io/crates/ttf-parser) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
+[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct external libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, and [skrifa](https://crates.io/crates/skrifa) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
 
 Use `cargo metadata --locked --format-version 1` for the complete resolved package list and declared licenses. [Dependency policy](deny.toml) is enforced by [CI](.github/workflows/dependencies.yml). Before distributing a binary, collect the actual copyright and license notices from the exact linked crates, including transitive dependencies. Include the font notice and license. A license identifier list alone is insufficient.
+
+The font parsing dependency graph includes yoke, yoke-derive, zerofrom, zerofrom-derive and unicode-ident under [Unicode-3.0](https://spdx.org/licenses/Unicode-3.0.html). The last also carries MIT OR Apache-2.0 terms. Preserve the corresponding upstream copyright and permission notices with distributed copies or their accompanying documentation.

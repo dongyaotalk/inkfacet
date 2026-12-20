@@ -12,4 +12,4 @@ workspace = true
 [dependencies]
 inkfacet-scene.workspace = true
 tiny-skia.workspace = true
-ttf-parser.workspace = true
+skrifa.workspace = true

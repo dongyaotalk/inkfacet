@@ -1,6 +1,9 @@
 //! Original, explicitly positioned fixture. No general shaping or layout is implied.
 use inkfacet_scene::{Color, Error, Font, Glyph, Image, Item, PageScene, Path, Point};
-use ttf_parser::Face;
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size},
+};
 
 const FONT: &[u8] = include_bytes!("../../../examples/fonts/InkFacetSample.otf");
 const INK: Color = [21, 45, 60, 255];
@@ -16,22 +19,28 @@ fn text(
     color: Color,
     tracking: f32,
 ) -> Result<Item, Error> {
-    let face = Face::parse(FONT, 0).map_err(|_| Error::Font(0))?;
+    let face = FontRef::new(FONT).map_err(|_| Error::Font(0))?;
+    let map = face.charmap();
+    let location = LocationRef::default();
+    let metrics = face.glyph_metrics(Size::unscaled(), location);
+    let units = f32::from(face.metrics(Size::unscaled(), location).units_per_em);
+    if units == 0.0 {
+        return Err(Error::Font(0));
+    }
     let mut glyphs = Vec::new();
     for ch in content.chars() {
-        let id = face
-            .glyph_index(ch)
-            .ok_or(Error::Glyph { font: 0, id: 0 })?;
+        let gid = map.map(ch).ok_or(Error::Glyph { font: 0, id: 0 })?;
+        let id = u16::try_from(gid.to_u32()).map_err(|_| Error::Font(0))?;
         if ch != ' ' {
             glyphs.push(Glyph {
-                id: id.0,
+                id,
                 baseline: (x, y),
             });
         }
-        let advance = face
-            .glyph_hor_advance(id)
-            .ok_or(Error::Glyph { font: 0, id: id.0 })?;
-        x += f32::from(advance) * size / f32::from(face.units_per_em()) + tracking;
+        let advance = metrics
+            .advance_width(gid)
+            .ok_or(Error::Glyph { font: 0, id })?;
+        x += advance * size / units + tracking;
     }
     Ok(Item::Glyphs {
         font: 0,
