@@ -34,3 +34,20 @@ Font versions come from the OpenType version strings. The [manifest](evidence/ma
 Local baseline on macOS 15.8.4 x86_64, rustc and Cargo 1.100.1, Typst family 0.15.1, tiny-skia 0.12.0. The following are independent comparisons produced by typst-render without bleed at [1](evidence/official-1.png), [2](evidence/official-2.png) and [4](evidence/official-4.png) px/pt.
 
 ![Official Typst reference of the circle, formula and chord](evidence/official-1.png)
+
+## A2 · Owned text column
+
+The command above also runs [replay](src/replay.rs). The A1 [Linux run](https://github.com/dongyaotalk/inkfacet/actions/runs/50661366708) confirmed the manifest on Ubuntu 26.04.1 x86_64 with rustc and Cargo 1.100.1. The measurements below use the local A1 machine.
+
+The rectangle starts at (12,12) pt and spans 224 × 150 pt. The importer is specific to this column. The five shapes and image in the diagram are counted and excluded. All 17 text runs and the separate radical rule retain their paint order. Seven known spaces move the cursor without emitting ink, leaving 37 outlines. The page-space baseline subtracts the upward pen displacement and offset, then updates both advances. A hand calculation with vertical advance −4 pt covers a case absent from the fixture.
+
+Only an InkFacet PageScene crosses the extraction scope. It holds three separate owned byte vectors (1,663,988 bytes total), collection indices, primitive geometry, sizes and font-local glyph IDs. There are no compiler handles or borrowed font slices in that type. The tool drops the Page, evicts memoized entries, renders 1 → 4 → 1 and compares the raw first and last buffers exactly before loading any reference pixels. Embedded assets and allocator caches can remain resident.
+
+| Scale | InkFacet | Absolute RGB difference | Overlay |
+| --- | --- | --- | --- |
+| 1 | [column](evidence/owned-1.png) | [difference](evidence/diff-1.png) | [overlay](evidence/overlay-1.png) |
+| 4 | [column](evidence/owned-4.png) | [difference](evidence/diff-4.png) | [overlay](evidence/overlay-4.png) |
+
+In the overlays red indicates excess official ink, cyan excess InkFacet ink. [Probe records](evidence/replay.txt) use inclusive full-page bounds at darkness ≥32/255 in seven fixed windows. The checks require ink in both images, at most one pixel per edge and summed absolute darkness error below 20% of official ink per window. This fixture-specific guard leaves margin over the measured maximum of 13.1% at 1× and 5.1% at 4×. Wider calibration and fault injection remain for M0c.
+
+The 15 pt 弦 has larger differences along thin strokes at 1×. Typst 0.15.1 uses pixglyph for these small upright runs, while InkFacet fills unhinted outlines. At 4× the 26 pt title passes Typst's 100 px outline threshold and the 圆 window matches exactly. The root descends from its high origin, the bar matches exactly at both scales and each exponent sits 6.936 pt above its base. Tests compare selected IDs, sizes and ordered baselines to A1 within 0.0001 pt.
