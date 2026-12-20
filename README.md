@@ -52,6 +52,10 @@ The full check uses Bash, Python 3.10+, Git, rustfmt and Clippy. It runs tests, 
 
 Start with the [contributor guide](CONTRIBUTING.md), [AI-assisted development guide](docs/ai-workflow.md) or [security policy](SECURITY.md).
 
+## Coding with DeepSeek
+
+See [DeepSeek setup](DEEPSEEK.md) for a session-only Claude Code launcher and an offline check. Follow [AGENTS.md](AGENTS.md) and the [issue-first workflow](WORKFLOW.md). Claim the task before editing and run `bash scripts/check.sh` before the PR. Rendering requires no model credentials.
+
 ## License
 
 Original code and documentation are available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The [sample font](examples/fonts/README.md) has its own SIL OFL 1.1 terms. See [third-party notices](THIRD_PARTY.md).

@@ -52,6 +52,10 @@ bash scripts/check.sh
 
 欢迎用中文或英文提交问题和贡献。可从[贡献指南](CONTRIBUTING.md)、[AI 辅助开发手册](docs/ai-workflow.md)或[安全报告指引](SECURITY.md)开始。
 
+## 使用 DeepSeek 辅助开发
+
+[DeepSeek 使用说明](DEEPSEEK.md)提供 Claude Code 单次会话启动器、离线自检及其他客户端的配置参考。请先阅读 [AGENTS.md](AGENTS.md) 和[协作流程](WORKFLOW.md)，认领 Issue 后再开发，提交 PR 前运行 `bash scripts/check.sh`。运行渲染器无需模型密钥。
+
 ## 许可
 
 原创代码和文档采用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 双许可，可任选其一。[示例字体](examples/fonts/README.md) 单独遵循 SIL OFL 1.1，详见[第三方材料说明](THIRD_PARTY.md)。
