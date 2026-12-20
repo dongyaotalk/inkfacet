@@ -1,4 +1,5 @@
 //! Independent, fixed-input experiments. Never link this tool into the CLI.
+mod replay;
 mod world;
 
 use std::{fmt::Write, fs, path::Path};
@@ -137,6 +138,7 @@ fn main() {
     let out = Path::new(&dir);
     fs::create_dir(out).expect("output directory must be new");
     references(out);
+    replay::experiment(out);
 }
 
 #[test]

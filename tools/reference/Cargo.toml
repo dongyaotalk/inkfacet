@@ -8,6 +8,8 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+inkfacet-scene = { path = "../../crates/scene" }
+inkfacet-render-cpu = { path = "../../crates/render-cpu" }
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
 typst-render = "=0.15.1"

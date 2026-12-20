@@ -1,0 +1,15 @@
+Owned font bytes 1663988. Replay 1,4,1 identical at 1.
+1x 圆 official=[24, 19, 45, 42] owned=[24, 19, 45, 42] abs_error=4547 reference_ink=45689
+1x 弦15 official=[67, 69, 81, 82] owned=[67, 69, 81, 82] abs_error=1577 reference_ink=12098
+1x L official=[56, 103, 63, 112] owned=[56, 103, 63, 112] abs_error=408 reference_ink=4960
+1x root official=[84, 135, 101, 158] owned=[84, 135, 101, 158] abs_error=544 reference_ink=11419
+1x rule official=[105, 134, 174, 135] owned=[105, 134, 174, 135] abs_error=0 reference_ink=17080
+1x r official=[103, 146, 112, 156] owned=[103, 145, 112, 156] abs_error=418 reference_ink=6261
+1x power official=[114, 138, 121, 149] owned=[114, 138, 121, 149] abs_error=700 reference_ink=7155
+4x 圆 official=[99, 78, 184, 172] owned=[99, 78, 184, 172] abs_error=0 reference_ink=742547
+4x 弦15 official=[269, 277, 325, 331] owned=[269, 277, 325, 332] abs_error=7670 reference_ink=201847
+4x L official=[224, 413, 253, 451] owned=[224, 413, 253, 451] abs_error=2659 reference_ink=78459
+4x root official=[336, 538, 407, 633] owned=[336, 538, 407, 633] abs_error=2951 reference_ink=184109
+4x rule official=[420, 537, 699, 541] owned=[420, 537, 699, 541] abs_error=0 reference_ink=285600
+4x r official=[412, 583, 451, 626] owned=[412, 583, 451, 626] abs_error=3683 reference_ink=104018
+4x power official=[458, 553, 487, 597] owned=[458, 553, 487, 597] abs_error=5911 reference_ink=116818
