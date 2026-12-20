@@ -2,6 +2,7 @@
 
 This is a manual review procedure. A merge, CI success or an agent handoff does not authorize publication.
 
+- [ ] Confirm the [issue-first workflow](../WORKFLOW.md) and required checks for each included change.
 - [ ] Verify the milestone gates in the [roadmap](roadmap.md) against a fresh clone. Record the exact revision and toolchain.
 - [ ] Run `bash scripts/check.sh` and inspect Linux, macOS, Windows and dependency checks for that revision. Re-run the README commands. Verify the CLI and help output match both READMEs.
 - [ ] Inspect unexpected changes to pixels, supported features and failure behavior. Record architecture, operating system, peak memory methodology and unresolved issues.

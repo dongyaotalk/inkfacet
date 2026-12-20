@@ -1,0 +1,49 @@
+# Issue first, then a pull request
+
+Every change to `main` starts with one earlier, open, claimed [implementation task](https://github.com/dongyaotalk/inkfacet/issues/new?template=work-item.yml). This applies to code, documentation, workflows and AI-assisted changes. Suggestions and bug reports may lead to a separate, bounded implementation task.
+
+## 1. Claim the task
+
+- Search for an existing task. Use the task form or the [Markdown task brief](docs/task-template.md). State an observable problem and how to verify the fix.
+- Keep the headings `### Task ID`, `### Owner`, `### Branch` and `### Allowed write files`. Give a stable lowercase slug, the PR author's `@login`, the exact source branch and one exact repository-relative file per line. No lists, globs or directories. Include both sides of renames.
+- Wait for a maintainer to check ownership, overlap and scope and add `claimed`. Only one writer should own a path at a time. If the scope changes, agree on it and edit the task before expanding the patch. Keep unrelated tasks separate.
+
+## 2. Work from accepted main
+
+Fetch the upstream `main`, check your worktree and create the named branch. For example, for an existing task owned by you in a clone of the upstream repository:
+
+```sh
+git status --short --branch
+git fetch origin main
+git switch --no-track -c fix/clipped-image origin/main
+```
+
+In a fork, start from the upstream remote and push only the topic branch to your fork. Use focused commits such as `fix(cpu): align the image with the viewport`. Run `bash scripts/check.sh` and inspect `git diff --check`, the staged patch and untracked files. Keep private inputs out of Git.
+
+## 3. Open one PR
+
+Target `main`. Fill the [PR template](.github/PULL_REQUEST_TEMPLATE.md) and place one real GitHub closing line at the top. For example, if the task is issue 42 with task ID `clipped-image`, start the body with the following text.
+
+```text
+Closes #42
+
+### Task ID
+
+clipped-image
+
+### Change / 变更
+```
+
+A plain mention, a code block or a later Issue cannot establish the required relationship. A late Issue requires a new PR. Treat automated dependency PRs without prior tasks as suggestions. Claim a task first and submit a separate compliant PR for any update you adopt. No bot exemption is built in.
+
+## 4. Verify and merge
+
+The [contract workflow](.github/workflows/pr-contract.yml) runs only the base revision's [validator](scripts/check_pr_contract.py) with read-only access. It checks the native closing relation, timestamps, open state, claimed label, author, branch, task ID and paginated file list. It never checks out the proposed code. To reproduce against an open PR on a trusted checkout, log in to GitHub CLI and run `python3 scripts/check_pr_contract.py 42` using the **PR** number.
+
+PR edits and new commits trigger validation. Issue-only edits may leave an earlier result visible. After any task change, edit the PR description to trigger a fresh run and recheck before merge. No status check substitutes for reviewing the actual scope or behavior.
+
+Protect `main` against direct pushes, deletions and force pushes. Require an up-to-date branch and green `pr-contract`, `Linux checks`, `Tests on macos-latest`, `Tests on windows-latest` and `Licenses, sources and advisories`. Resolve conversations before merging. Do not invent a human approval or use a bypass. The repository owner can merge a fully checked PR without self-approval. Merge only with authorization. Confirm the issue closed and verify the resulting main checks.
+
+## 中文速查
+
+先创建或认领开发任务 Issue，填写负责人、分支、任务 ID 和逐行精确文件清单。维护者确认并添加 `claimed` 后，从最新主分支创建任务分支。按范围开发和测试，提交 PR 时单独写一行 `Closes #编号`，并填写同一任务 ID。先开 PR 后补 Issue 无效。更新任务范围后重新触发检查。通过全部必需检查并获得合并授权后才可合并，不直接推送主分支。

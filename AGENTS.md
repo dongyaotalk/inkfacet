@@ -2,6 +2,10 @@
 
 Read the [README](README.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and the nearest applicable instructions. Check `git status --short --branch` and preserve work already in progress. Match the contributor's language. English and Chinese are welcome.
 
+## Issue first
+
+Follow [WORKFLOW.md](WORKFLOW.md) for every change. Before implementation obtain one earlier open issue labeled `claimed`, with the PR author, task ID, exact branch and declared file paths. Start from fresh main. Push only the declared topic branch. A PR must have a standalone `Closes #N` line and the exact task ID. Verify the PR contract and all required checks before an authorized merge. Never push directly to main or bypass checks.
+
 ## Before editing
 
 - Reproduce the requested behavior or identify an acceptance test. Use [the task brief](docs/task-template.md) for work spanning several steps.

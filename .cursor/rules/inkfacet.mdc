@@ -3,4 +3,4 @@ description: Shared InkFacet repository instructions
 alwaysApply: true
 ---
 
-Follow the repository root AGENTS.md. Use docs/architecture.md for crate boundaries and docs/roadmap.md for the active milestone. Add focused tests and run bash scripts/check.sh. Do not replace a failed render with an upstream image or overwrite an existing reference.
+Follow the repository root AGENTS.md. Read WORKFLOW.md before editing. Start from an earlier claimed issue, observe its exact paths, then open a linked PR. Never push to main. Use docs/architecture.md for crate boundaries and docs/roadmap.md for the active milestone. Add focused tests and run bash scripts/check.sh. Do not replace a failed render with an upstream image or overwrite an existing reference.
