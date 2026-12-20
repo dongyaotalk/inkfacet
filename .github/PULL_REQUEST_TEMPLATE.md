@@ -1,13 +1,18 @@
-## Change / 变更
+Closes #<issue-number>
 
-Describe the user-visible result, motivation and related issue.
+### Task ID
 
-## Verification / 验证
+<copy the exact slug from the claimed task>
 
-List the commands, platform, outcomes and any checks you skipped.
-For rendering changes, include the affected object, scale, before/after evidence and regression test.
+### Change / 变更
 
-- [ ] The patch is scoped and I reviewed the entire diff, including generated code.
-- [ ] Tests and documentation reflect the behavior I changed.
-- [ ] New assets have a source, redistribution terms and a reproducible generation path.
-- [ ] No private files, tokens or personal machine paths are included.
+Explain the result, motivation and exclusions. Keep the standalone closing line above.
+
+### Verification / 验证
+
+List commands, platform, outcomes and skipped checks. For rendering changes, include the object, scale, before/after evidence and regression test.
+
+- [ ] The open task predates the PR, is labeled claimed and identifies my GitHub login and branch.
+- [ ] Every changed path, including both sides of renames, is declared in the task.
+- [ ] I reviewed the entire diff, including generated code. Tests and documentation reflect the change.
+- [ ] New assets have sources and redistribution terms. No private files or credentials are included.

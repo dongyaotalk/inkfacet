@@ -1,0 +1,57 @@
+name: Implementation task / 开发任务
+description: Claim one scoped task before opening a pull request.
+title: "[Task] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the [workflow](https://github.com/dongyaotalk/inkfacet/blob/main/WORKFLOW.md).
+        Ask a maintainer to apply the claimed label before starting work.
+  - type: input
+    id: task
+    attributes:
+      label: Task ID
+      description: A short stable slug in lowercase letters, digits and hyphens.
+      placeholder: clipped-image
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Owner
+      description: GitHub login of the person who will open the PR.
+      placeholder: "@username"
+    validations:
+      required: true
+  - type: input
+    id: branch
+    attributes:
+      label: Branch
+      description: Exact head branch without the fork name.
+      placeholder: fix/clipped-image
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Allowed write files
+      description: Exact repository paths, one per line. Include both paths for renames. No globs, directories or bullets.
+      placeholder: |
+        crates/render-cpu/src/lib.rs
+        crates/render-cpu/tests/raster.rs
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and evidence
+      description: Give a minimal reproduction or a concrete use case.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: State the checks and any changes that are out of scope.
+    validations:
+      required: true

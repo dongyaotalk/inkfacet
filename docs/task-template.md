@@ -1,5 +1,24 @@
 # Task brief / 任务单
 
+Copy this template into a new task issue and replace the example values. Follow the [workflow](../WORKFLOW.md) and keep these four headings intact.
+
+### Task ID
+
+clipped-image
+
+### Owner
+
+@username
+
+### Branch
+
+fix/clipped-image
+
+### Allowed write files
+
+crates/render-cpu/src/lib.rs
+crates/render-cpu/tests/raster.rs
+
 ## Outcome / 目标
 
 Who needs this, what is the observable result, and what should stay unchanged?

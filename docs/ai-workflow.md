@@ -4,10 +4,10 @@
 
 ## 一次任务怎样开始
 
-1. 查看 [README](../README.zh-CN.md)、[架构](architecture.md)、[当前路线](roadmap.md) 和 `git status -sb`，确认已有改动。选定一个可以观察或复现的目标。
+1. 先按[协作流程](../WORKFLOW.md)认领一个在先 Issue。确认 `claimed`、任务 ID、负责人、分支和精确文件清单，再创建任务分支。查看 [README](../README.zh-CN.md)、[架构](architecture.md)、[当前路线](roadmap.md) 和 `git status -sb`，确认已有改动。选定一个可以观察或复现的目标。
 2. 复制[任务单](task-template.md)到本地忽略的 `private/` 目录，或直接把内容附在公开 issue。公开任务不得含私人数据。
 3. 先用最小测试证明问题存在。改动后跑同一个测试，说明前后差异。再跑 `bash scripts/check.sh`。命令失败时记录首个实际错误，保持测试的原始含义。
-4. 检查 `git diff`、`git diff --cached` 和未跟踪文件。交接时附环境、命令、证据和未验证项。需要长期保存的结论写入路线图或决定记录，临时会话内容留在本地。
+4. 检查 `git diff`、`git diff --cached` 和未跟踪文件。交接时附环境、命令、证据和未验证项。PR 首行写 `Closes #编号`，保留任务 ID，确认所有必需检查通过。不直接推送 main。需要长期保存的结论写入路线图或决定记录，临时会话内容留在本地。
 
 ## 可直接使用的任务
 

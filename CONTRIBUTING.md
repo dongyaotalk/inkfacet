@@ -2,6 +2,12 @@
 
 Contributions and reports are welcome in English or Chinese. 欢迎使用中文提交问题和贡献。请先阅读[开发路线](docs/roadmap.md)，用最小可公开样例复现问题，并在提交前运行本页的检查命令。
 
+## Start with one task issue
+
+Follow [WORKFLOW.md](WORKFLOW.md) before editing. Claim an [implementation task](https://github.com/dongyaotalk/inkfacet/issues/new?template=work-item.yml), record the owner, branch, task ID and exact paths, then wait for the `claimed` label. Open one PR against main with a standalone `Closes #N` line and the matching task ID. Never push directly to main.
+
+先认领任务 Issue，写明负责人、分支和文件范围，获得 `claimed` 标签后再开发。PR 必须关闭唯一的在先任务。详见[协作流程](WORKFLOW.md)。
+
 ## Pick a small change
 
 Read the [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). A useful first contribution is a tiny hand-built page in [raster tests](crates/render-cpu/tests/raster.rs) that exposes a specific drawing error. For a change to the scene model, new dependency or feature spanning several crates, start with a proposal describing the use case and a testable result.
@@ -20,6 +26,7 @@ bash scripts/check.sh
 Without Bash, run the following commands and check a fresh demo output using the [README](README.md).
 
 ```sh
+python3 -m unittest discover -s scripts/tests
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
