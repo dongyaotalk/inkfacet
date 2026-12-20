@@ -1,0 +1,47 @@
+name: Reference experiments
+on:
+  pull_request:
+    paths: &inputs
+      - 'tools/reference/**'
+      - 'examples/fonts/**'
+      - 'crates/scene/**'
+      - 'crates/render-cpu/**'
+      - '.github/workflows/reference.yml'
+      - 'rust-toolchain.toml'
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    name: Fixed Typst fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/reference
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/reference
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/reference
+          key: reference-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'tools/reference/Cargo.lock') }}
+          restore-keys: reference-${{ runner.os }}-${{ runner.arch }}-
+      - run: |
+          uname -sm
+          cat /etc/os-release
+          rustc -Vv
+          cargo -V
+          cargo fmt --check
+          sha256sum -c evidence/inputs.sha256
+          cargo test --locked
+          cargo run --locked -- "$RUNNER_TEMP/experiment"
+          diff -u evidence/manifest.txt "$RUNNER_TEMP/experiment/manifest.txt"

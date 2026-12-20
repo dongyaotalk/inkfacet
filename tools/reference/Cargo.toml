@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "inkfacet-reference"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-render = "=0.15.1"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
+tiny-skia = "0.12"
+sha2 = "0.10"
+
+[profile.dev]
+debug = 0
