@@ -7,7 +7,7 @@
 
 InkFacet is an experimental Rust renderer for fixed pages. Give it an owned scene of positioned glyphs, shapes and images. It can draw the entire page or a rectangular region on the CPU, with no PDF intermediary.
 
-**Try the built-in page.** The example below is the actual PNG produced by the CLI. The text and formula are positioned by hand. Typst import is the next experiment.
+**Try the built-in page.** The example below is the actual PNG produced by the CLI. The text and formula are positioned by hand. The [separate Typst experiment](tools/reference/README.md) compiles an original page and generates official reference images. The CLI still accepts only the built-in scene.
 
 ![Circle and chord. A Chinese geometry page shows that a circle of radius 5 with a chord 3 units from its center has chord length 8.](examples/circle-and-chord.png)
 

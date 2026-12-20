@@ -12,3 +12,9 @@
 Use `cargo metadata --locked --format-version 1` for the complete resolved package list and declared licenses. [Dependency policy](deny.toml) is enforced by [CI](.github/workflows/dependencies.yml). Before distributing a binary, collect the actual copyright and license notices from the exact linked crates, including transitive dependencies. Include the font notice and license. A license identifier list alone is insufficient.
 
 The font parsing dependency graph includes yoke, yoke-derive, zerofrom, zerofrom-derive and unicode-ident under [Unicode-3.0](https://spdx.org/licenses/Unicode-3.0.html). The last also carries MIT OR Apache-2.0 terms. Preserve the corresponding upstream copyright and permission notices with distributed copies or their accompanying documentation.
+
+## Independent reference experiment
+
+The original [Typst inputs](tools/reference/fixtures/chord.typ) and generated marker are project work. The labeled reference images are their outputs from typst-render. This [separate lockfile](tools/reference/Cargo.lock) includes typst-assets 0.15.1. Its [NOTICE](https://github.com/typst/typst-assets/blob/ab9eed7b046c6a29f6cdb8566f4b44fb46a2f57f/NOTICE) covers Libertinus Serif Regular (SIL OFL 1.1) and NewCMMath Regular (GUST Font License 1.0). No additional font files or reference executables are distributed here. A build with the fonts feature embeds other bundled assets too. Review the complete upstream notices before redistributing any such binary.
+
+The experimental Typst stack also pulls in ttf-parser 0.25.1 transitively. Keep this trusted-fixture tool outside the production workspace and its dependency audit. See the [parser decision](docs/decisions/0001-scene.md).
