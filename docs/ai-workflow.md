@@ -2,6 +2,10 @@
 
 [AGENTS.md](../AGENTS.md) 是项目规则的统一入口。Codex 直接读取它。Claude Code、Gemini CLI、GitHub Copilot 和 Cursor 分别有简短的入口文件。若工具没有自动载入指令，请在当前会话中明确提供根目录的文件。仓库不存放模型密钥、个人权限配置或自动批准规则。
 
+## DeepSeek
+
+按[接入指引](../DEEPSEEK.md)从项目根目录运行 `python3 scripts/deepseek.py --check` 离线确认环境。使用 Claude Code 时可用 `--ask-key` 在终端输入本次会话密钥。避免向提供商发送私有材料。使用其他客户端时，手动确认已加载下方的 Issue 与 PR 规则。
+
 ## 一次任务怎样开始
 
 1. 先按[协作流程](../WORKFLOW.md)认领一个在先 Issue。确认 `claimed`、任务 ID、负责人、分支和精确文件清单，再创建任务分支。查看 [README](../README.zh-CN.md)、[架构](architecture.md)、[当前路线](roadmap.md) 和 `git status -sb`，确认已有改动。选定一个可以观察或复现的目标。

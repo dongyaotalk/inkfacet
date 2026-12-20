@@ -22,3 +22,5 @@
 .cursor/*.local.*
 /.codex/
 /.aider*
+.deepseek/
+.dsh/
