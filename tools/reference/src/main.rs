@@ -1,5 +1,7 @@
 //! Independent, fixed-input experiments. Never link this tool into the CLI.
+mod measure;
 mod replay;
+mod viewport;
 mod world;
 
 use std::{fmt::Write, fs, path::Path};
@@ -132,6 +134,10 @@ fn references(out: &Path) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--measure")) {
+        measure::run(&std::env::args().nth(2).expect("missing route"));
+        return;
+    }
     let dir = std::env::args_os()
         .nth(1)
         .expect("provide a new output directory");
@@ -139,6 +145,7 @@ fn main() {
     fs::create_dir(out).expect("output directory must be new");
     references(out);
     replay::experiment(out);
+    viewport::experiment(out);
 }
 
 #[test]

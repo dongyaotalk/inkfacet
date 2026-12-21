@@ -51,3 +51,40 @@ Only an InkFacet PageScene crosses the extraction scope. It holds three separate
 In the overlays red indicates excess official ink, cyan excess InkFacet ink. [Probe records](evidence/replay.txt) use inclusive full-page bounds at darkness ≥32/255 in seven fixed windows. The checks require ink in both images, at most one pixel per edge and summed absolute darkness error below 20% of official ink per window. This fixture-specific guard leaves margin over the measured maximum of 13.1% at 1× and 5.1% at 4×. Wider calibration and fault injection remain for M0c.
 
 The 15 pt 弦 has larger differences along thin strokes at 1×. Typst 0.15.1 uses pixglyph for these small upright runs, while InkFacet fills unhinted outlines. At 4× the 26 pt title passes Typst's 100 px outline threshold and the 圆 window matches exactly. The root descends from its high origin, the bar matches exactly at both scales and each exponent sits 6.936 pt above its base. Tests compare selected IDs, sizes and ordered baselines to A1 within 0.0001 pt.
+
+## A3 · Local surfaces and the retained Page alternative
+
+The same run writes [per-layer results](evidence/viewport.txt). Compare the [small viewport](evidence/small.png), [large viewport](evidence/large.png) and [panned viewport](evidence/pan.png). Two original half-point lines intersect, two 36 pt sample glyphs cross the window edges and a four-colour premultiplied image crosses a circular clip. The [implementation](src/viewport.rs) generates all inputs from primitives and the A1 CJK face. Production drawing still uses the existing CPU renderer.
+
+For the 192 pt square, compare the central 128 pt at 1.25 and 2 px/pt with the same region of a full render. Repeat with 8 and 24 device pixels of padding per side. The [1.25× difference](evidence/crop-diff.png) shows the unpadded composite. For the 4096 pt square use the same objects translated by 2000 pt per axis, checking against the small full render at 4× with the translation removed. The second viewport moves by (48,32) pixels. Red and green quadrants and an excluded sample have independent coordinate checks.
+
+For official comparisons, retain A1's Page, repeat the full render and put its original frame at a negative offset in a new hard frame. Keep the resolved page background. Test the A2 column and a 48 pt diagram square starting at (318,98), crossing the image, circle and chord. See the [2× diagram difference](evidence/window-diff.png). Both A3 difference images amplify absolute RGB errors by 16 with saturation. Raw counts use unamplified premultiplied pixels. The edge count includes the outermost pixel ring. Max is the largest channel difference. Simple rectangles, flat backgrounds and repeated full renders require equality. A coarse guard rejects ≥3% changed pixels, a channel delta above 64 or any alpha change on the remaining cases. The observed maxima were 2.29% and 64. Passing this guard does not establish seamless tiling.
+
+### Reproduce the timing samples
+
+From the repository root on macOS or Linux with Bash and /usr/bin/time, run the following with an unused output name. The tool is built before timing.
+
+```sh
+mkdir -p target
+bash tools/reference/measure.sh > target/trial.tsv
+```
+
+[Raw measurements](evidence/measurements.tsv) use the A1 Mac, Intel Core i7-8700B, 8 GiB, release profile and RAYON_NUM_THREADS=1. Each row is a new process. Peak RSS covers the lifetime including compilation, any coexistence of page and copied fonts, encoding and all repetitions. It does not isolate the peak of each stage. The [measurement code](src/measure.rs) starts timing after argument parsing. Inputs are embedded. Compile includes building the World. Setup is owned extraction or hand construction. Drop includes memo eviction. Total ends at first in-memory PNG, excluding process launch and disk I/O. Cold results and totals are medians of five, in milliseconds.
+
+| Route | Compile | Setup | Drop | First draw | PNG | Total | Median peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| full | 20.222 | 0 | 0 | 3.282 | 3.378 | 26.755 | 19.422 |
+| window | 18.516 | 0 | 0 | 1.439 | 3.401 | 23.301 | 13.117 |
+| owned | 20.389 | 3.095 | 0.158 | 3.450 | 3.623 | 29.558 | 14.930 |
+| large | 0 | 0.050 | 0 | 3.080 | 5.034 | 8.165 | 5.945 |
+
+Full includes cropping. Window includes constructing the translated frame. Owned draws only the A2 subset. These three return the same 224 × 150 pt region with a first draw at 2×. Large uses the independent 512 px viewport and a fixed 4× scale. Each series gets five warm-ups and 50 timed redraws per process, without PNG. Pool each column's 250 comma-separated nanosecond values per route. Divide the median and the 238th sorted value (nearest-rank P95) by one million for milliseconds.
+
+| Route | Fixed median / P95 | Zoom median / P95 |
+| --- | ---: | ---: |
+| full | 0.750 / 1.532 | 0.963 / 7.801 |
+| window | 0.191 / 0.250 | 0.201 / 1.350 |
+| owned | 2.328 / 3.294 | 2.376 / 5.850 |
+| large | 1.842 / 2.918 | 2.146 / 4.285 |
+
+Fixed repeats 2× and zoom cycles 1, 2, 4, 2. For large these columns instead repeat the first origin and alternate the two origins. Its slowest panning sample was 78.187 ms. No latency guarantee follows from this single-host trial. See the [phase decision](../../docs/decisions/0002-phase-a.md).

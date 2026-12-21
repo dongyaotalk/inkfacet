@@ -27,3 +27,7 @@ Each positive scaled dimension is rounded once with a minimum of one pixel. A re
 The first importer should use the complete Typst Page for background and dimensions, distinguish physical order from printed page numbers and enumerate every visible item. It must retain resource data independently of the compiler and fail on unsupported visible features. Keep links and reading positions separate from drawing. Official renderers may provide independent comparisons only.
 
 A future reflowable edition needs stable content identifiers and source-to-layout mappings. It cannot be derived reliably from raster output. PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).
+
+## Phase A evidence
+
+The [isolated tool](../tools/reference/README.md) compares retained Typst pages with an owned text column. Its imports point toward the production crates only. The CPU renderer exposes an optional `render_observed` callback at explicit target and clip-mask requests. A rejected target produces no events. These events exclude allocator overhead, resources, backend scratch space and encoding. The [decision](decisions/0002-phase-a.md) records residual coverage differences, separate RSS measurements and when to reconsider full import.

@@ -41,6 +41,8 @@ Scale is measured in pixels per point. The second image is 1920 × 1080. The CLI
 
 The Rust interfaces are internal and may change. The target pixel limit does not cap total process memory. Typst, PDF, EPUB, Web reflow, GPU rendering and reader integration remain on the [roadmap](docs/roadmap.md).
 
+[Phase A results](docs/decisions/0002-phase-a.md) include allocation traces for two panned viewports. Each used a 1 MiB target and 256 KiB mask. Thin strokes and clip boundaries still show differences from full-page crops.
+
 ## Develop
 
 ```sh
