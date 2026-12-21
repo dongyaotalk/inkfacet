@@ -35,7 +35,7 @@ cargo run --locked -- --help
 | 模块 | 已实现 |
 | --- | --- |
 | [页面场景](crates/scene/src/lib.rs) | 有序绘制指令、独立资源、画布尺寸和像素预算预检 |
-| [CPU 绘制](crates/render-cpu/src/lib.rs) | 静态字形轮廓、圆、折线、描边、嵌套裁剪、预乘 RGBA 图片、PNG 编码 |
+| [CPU 绘制](crates/render-cpu/src/lib.rs) | 静态字形轮廓、仿射变换组、圆、折线、贝塞尔路径、描边端点与连接、嵌套裁剪、预乘 RGBA 图片、PNG 编码 |
 | [局部绘制测试](crates/render-cpu/tests/raster.rs) | 在整页 16,384 × 16,384 像素超过预算时，直接绘制 512 × 512 的可见区域 |
 | [示例源代码](crates/cli/src/demo.rs) | 可在不同倍率下重绘的中文几何图文页 |
 

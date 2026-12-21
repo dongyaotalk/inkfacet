@@ -17,6 +17,8 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 
 [B1](decisions/0004-prepared.md) adds immutable CPU snapshots, validation, active surface limits and opt-in reuse within one view.
 
+[B2](../crates/render-cpu/tests/geometry.rs) covers transformed clips, curves, fill rules, solid stroke styles and transparent image composition.
+
 ## Initial contributions
 
 - Measure edge differences after moving objects relative to the fixed grid.

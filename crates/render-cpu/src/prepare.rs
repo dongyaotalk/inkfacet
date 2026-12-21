@@ -1,12 +1,14 @@
 //! Resolve sources once. Compiled commands contain no borrows into a caller's scene.
 use super::*;
+use inkfacet_scene::{Affine, Cap, Join};
 use std::{collections::HashMap, sync::Arc};
 use tiny_skia::Path as Shape;
 
 pub(super) enum Command {
-    Fill(Arc<Shape>, Color, Transform),
-    Stroke(Shape, Color, f32),
-    Clip(Shape, Vec<Command>),
+    Group(Transform, Vec<Command>),
+    Fill(Arc<Shape>, Color, Transform, FillRule),
+    Stroke(Shape, Color, Stroke),
+    Clip(Shape, FillRule, Vec<Command>),
     Image(Arc<Pixmap>, Transform),
 }
 
@@ -77,17 +79,50 @@ impl Builder {
         let mut out = Vec::new();
         for item in items {
             match item {
+                Item::Group {
+                    transform: Affine([a, b, c, d, e, f]),
+                    items,
+                } => out.push(Command::Group(
+                    Transform::from_row(*a, *b, *c, *d, *e, *f),
+                    self.compile(page, items)?,
+                )),
+                Item::StyledStroke(shape, color, style) => {
+                    let stroke = Stroke {
+                        width: style.width,
+                        miter_limit: style.miter_limit,
+                        line_cap: match style.cap {
+                            Cap::Butt => tiny_skia::LineCap::Butt,
+                            Cap::Round => tiny_skia::LineCap::Round,
+                            Cap::Square => tiny_skia::LineCap::Square,
+                        },
+                        line_join: match style.join {
+                            Join::Miter => tiny_skia::LineJoin::Miter,
+                            Join::Round => tiny_skia::LineJoin::Round,
+                            Join::Bevel => tiny_skia::LineJoin::Bevel,
+                        },
+                        dash: None,
+                    };
+                    out.push(Command::Stroke(path(shape)?, *color, stroke))
+                }
                 Item::Fill(shape, color) => out.push(Command::Fill(
                     Arc::new(path(shape)?),
                     *color,
                     Transform::identity(),
+                    rule(shape),
                 )),
-                Item::Stroke(shape, color, width) => {
-                    out.push(Command::Stroke(path(shape)?, *color, *width))
-                }
-                Item::Clip(shape, items) => {
-                    out.push(Command::Clip(path(shape)?, self.compile(page, items)?))
-                }
+                Item::Stroke(shape, color, width) => out.push(Command::Stroke(
+                    path(shape)?,
+                    *color,
+                    Stroke {
+                        width: *width,
+                        ..Default::default()
+                    },
+                )),
+                Item::Clip(shape, items) => out.push(Command::Clip(
+                    path(shape)?,
+                    rule(shape),
+                    self.compile(page, items)?,
+                )),
                 Item::Image {
                     image,
                     origin,
@@ -142,7 +177,12 @@ impl Builder {
                         };
                         let (x, y) = g.baseline;
                         let placement = Transform::from_translate(x, y).pre_scale(s, -s);
-                        out.push(Command::Fill(Arc::clone(outline), *color, placement));
+                        out.push(Command::Fill(
+                            Arc::clone(outline),
+                            *color,
+                            placement,
+                            FillRule::Winding,
+                        ));
                     }
                 }
             }
