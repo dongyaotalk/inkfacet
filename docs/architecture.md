@@ -4,7 +4,7 @@ A page knows where ink belongs. A renderer decides how to draw that ink at a req
 
 ```text
 Today       demo builder ──► PageScene ──► render(page, request) ──► Raster ──► PNG
-Planned     Typst World → PagedDocument → Page ──► importer ──► PageScene
+Rust API    Typst World → PagedDocument → Page ──► importer ──► PageScene
 Later       structured source → templates → fixed layout or semantic HTML
 ```
 
@@ -27,7 +27,7 @@ Each positive scaled dimension is rounded once with a minimum of one pixel. A re
 
 [Compilation policy](decisions/0007-typst.md) defines the project root, explicit font set, fixed date and input limits.
 
-The first importer should use the complete Typst Page for background and dimensions, distinguish physical order from printed page numbers and enumerate every visible item. It must retain resource data independently of the compiler and fail on unsupported visible features. Keep links and reading positions separate from drawing. Official renderers may provide independent comparisons only.
+The [page importer](../crates/import-typst/src/import.rs) reads the full selected Page and copies drawing commands and resource data. The caller may drop the document before drawing. Each group maps its local frame into its parent, including any clip. Links and tags are counted separately. Unsupported visible features return the physical page and a zero-based frame path. Official output appears only in [comparison tests](../crates/import-typst/tests/import.rs).
 
 A future reflowable edition needs stable content identifiers and source-to-layout mappings. It cannot be derived reliably from raster output. PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).
 

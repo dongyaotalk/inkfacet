@@ -1,6 +1,6 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. Scene conversion and CLI integration remain open.
+**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. [C2](../crates/import-typst/tests/import.rs) imports and independently redraws all visible objects in the sample. CLI integration is next.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | A1 · reference captured | Compile a small original Chinese Typst page using pinned static fonts, fixed date and no system font discovery | Reproducible tool versions, font manifest, warnings, page size, object counts and official references at 1, 2 and 4 px/pt |
 | A2 · [column replayed](../tools/reference/README.md#a2--owned-text-column) | Extract Chinese, Latin, radical and superscript outlines from that page | Drop compiler and document objects, replay using owned resources, compare IDs, baselines and ink regions |
 | A3 · measured | Compare retained upstream page, a cropped upstream view and an owned scene | Equal regions, import cost, peak memory and timings for repeated zooms. Record which approach meets actual requirements |
-| M0b | Implement the real one-page Typst adapter if the experiments justify it | A fresh clone renders the example through InkFacet with no intermediate PDF, system fonts or hidden reference fallback |
+| M0b | Expose the one-page Typst adapter through the CLI | A fresh clone renders the example through InkFacet with no intermediate PDF, system fonts or hidden reference fallback |
 | M0c | Validate fidelity and resource use | Tests catch a deleted glyph, broken line, shifted object and missing clip. Record seam differences, limits and untested platforms |
 | v0.1 candidate | Reproduce the full path | Document clean builds, supported features, licenses, limitations and actual CLI output. Follow the [release checklist](release.md) |
 | M1 | One source, two editions | A Chinese chapter can change print template and Web font size while preserving references and locating repeated sentences |
@@ -25,4 +25,4 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 - Repeat the [long-page experiment](decisions/0006-long-page.md) on imported pages.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，已开始第三阶段，完成本地编译与选页。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，已开始第三阶段，已验证可信本地编译、选页与整页独立重绘。
