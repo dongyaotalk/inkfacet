@@ -1,6 +1,7 @@
 //! A small, owned display list. Points start at the top left and Y grows downwards.
 //! The scene has no dependency on a layout engine, font parser or raster backend.
 
+mod validate;
 use std::fmt;
 
 pub type Point = (f32, f32);
@@ -38,14 +39,14 @@ pub enum Item {
 }
 
 /// Premultiplied RGBA8, tightly packed in row-major order.
-#[derive(Debug)]
+#[derive(Debug, Hash, PartialEq, Eq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Hash, PartialEq, Eq)]
 pub struct Font {
     pub bytes: Vec<u8>,
     pub index: u32,
@@ -92,6 +93,8 @@ pub enum Error {
     Geometry,
     InvalidRegion,
     PixelBudget { requested: u64, limit: u64 },
+    SurfaceBudget { requested: u64, limit: u64 },
+    WorkBudget { requested: u64, limit: u64 },
     Font(usize),
     Glyph { font: usize, id: u16 },
     Image(usize),
@@ -107,6 +110,13 @@ impl fmt::Display for Error {
             Self::PixelBudget { requested, limit } => {
                 write!(f, "target needs {requested} pixels, limit is {limit}")
             }
+            Self::SurfaceBudget { requested, limit } => {
+                write!(f, "surface needs {requested} bytes, limit is {limit}")
+            }
+            Self::WorkBudget { requested, limit } => write!(
+                f,
+                "active surfaces need {requested} bytes, limit is {limit}"
+            ),
             Self::Font(id) => write!(f, "missing or invalid font {id}"),
             Self::Glyph { font, id } => write!(f, "missing outline for glyph {id} in font {font}"),
             Self::Image(id) => write!(f, "missing or invalid image {id}"),

@@ -1,6 +1,6 @@
 //! One workload per process so RSS cannot leak across routes.
 use crate::{official, replay, viewport, world};
-use inkfacet_render_cpu::render;
+use inkfacet_render_cpu::{PreparedPage, render};
 use inkfacet_scene::Request;
 use std::{hint::black_box, time::Instant};
 
@@ -42,8 +42,9 @@ fn record<T>(
 
 pub fn run(mode: &str) {
     let start = Instant::now();
-    if mode == "large" {
-        let (scene, setup) = timed(|| viewport::fixture(true, "all"));
+    if matches!(mode, "large" | "pan") {
+        let (scene, setup) = timed(|| PreparedPage::new(&viewport::fixture(true, "all")).unwrap());
+        let mut view = scene.view(Default::default(), 4 << 20);
         record(
             start,
             0,
@@ -52,13 +53,15 @@ pub fn run(mode: &str) {
             |step| {
                 // Hold the scale at four. Switch origins on the zoom series.
                 let region = Some(viewport::large_region(step != 2));
-                render(
-                    &scene,
-                    Request {
-                        region,
-                        ..viewport::LARGE
-                    },
-                )
+                let req = Request {
+                    region,
+                    ..viewport::LARGE
+                };
+                if mode == "pan" {
+                    view.render(req)
+                } else {
+                    scene.render(req)
+                }
                 .unwrap()
             },
             |r| r.png().unwrap(),
@@ -67,6 +70,34 @@ pub fn run(mode: &str) {
     }
     let (page, compile) = timed(|| world::compile(world::CHORD));
     match mode {
+        "prepared" | "view" => {
+            let (scene, setup) = timed(|| PreparedPage::new(&replay::extract(&page)).unwrap());
+            let (_, release) = timed(|| {
+                drop(page);
+                typst::comemo::evict(0);
+            });
+            let mut view = scene.view(Default::default(), 4 << 20);
+            record(
+                start,
+                compile,
+                setup,
+                release,
+                |scale| {
+                    let req = Request {
+                        scale: scale as f32,
+                        region: Some(replay::column(scale)),
+                        ..Default::default()
+                    };
+                    if mode == "view" {
+                        view.render(req)
+                    } else {
+                        scene.render(req)
+                    }
+                    .unwrap()
+                },
+                |r| r.png().unwrap(),
+            );
+        }
         "owned" => {
             let (scene, import) = timed(|| replay::extract(&page));
             let (_, release) = timed(|| {

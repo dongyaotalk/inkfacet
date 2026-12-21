@@ -43,6 +43,8 @@ Rust 接口尚未稳定，画布预算不代表整个进程的内存上限。通
 
 [第一阶段实测](docs/decisions/0002-phase-a.md)记录了两个平移视口的分配。每次目标画布占 1 MiB，遮罩占 256 KiB。第二阶段采用[固定栅格](docs/decisions/0003-grid.md)，增加临时分块缓冲，同页拼接和裁切用例已逐像素一致。
 
+重复绘制可用 [PreparedPage](crates/render-cpu/src/prepare.rs) 复用字形轮廓和图片，连续平移可选择保留当前视口的分块。详见[实测与预算](docs/decisions/0004-prepared.md)。
+
 ## 参与开发
 
 ```sh

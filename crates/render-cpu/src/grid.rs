@@ -2,10 +2,11 @@
 use inkfacet_scene::Region;
 use tiny_skia::Pixmap;
 
-const STEP: u32 = 256;
+pub(crate) const STEP: u32 = 256;
 const MARGIN: u32 = 24;
 
 pub(crate) struct Cell {
+    pub key: (u32, u32),
     pub surface: Region,
     core: Region,
 }
@@ -25,6 +26,7 @@ pub(crate) fn cells(full: Region, r: Region) -> impl Iterator<Item = Cell> {
             let (cx, cw, sx, sw) = span(r.x, r.x + r.width, full.width, x);
             let (cy, ch, sy, sh) = span(r.y, r.y + r.height, full.height, y);
             Cell {
+                key: (x, y),
                 surface: Region {
                     x: sx,
                     y: sy,

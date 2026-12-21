@@ -15,6 +15,8 @@
 
 PDF and LaTeX input, EPUB, other raster backends and reader integration are separate investigations. They are not prerequisites for the first candidate.
 
+[B1](decisions/0004-prepared.md) adds immutable CPU snapshots, validation, active surface limits and opt-in reuse within one view.
+
 ## Initial contributions
 
 - Measure edge differences after moving objects relative to the fixed grid.

@@ -1,12 +1,15 @@
 //! CPU drawing for trusted, in-memory scenes.
 mod grid;
+mod prepare;
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
+use prepare::Command;
+pub use prepare::{PreparedPage, Resources};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, Size},
     outline::{DrawSettings, OutlinePen},
 };
-use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapRef, Stroke, Transform};
+use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 /// A tightly packed premultiplied RGBA8 surface. PNG encoding unpremultiplies once.
 pub struct Raster(Pixmap);
@@ -42,49 +45,279 @@ pub enum Surface {
 pub fn render_observed(
     page: &PageScene,
     request: Request,
-    mut observe: impl FnMut(Surface, u32, u32),
+    observe: impl FnMut(Surface, u32, u32),
 ) -> Result<Raster, Error> {
-    let r = request.target(page.size)?;
-    let full = Request {
-        region: None,
-        max_pixels: u64::MAX,
-        ..request
-    }
-    .target(page.size)?;
-    observe(Surface::Target, r.width, r.height);
-    let mut target = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
-    for cell in grid::cells(full, r) {
-        let area = cell.surface;
-        if area == r && r == full && r.width <= 256 && r.height <= 256 {
-            draw_cell(&mut target, page, request, r, &mut observe)?;
-        } else {
-            observe(Surface::Tile, area.width, area.height);
-            let mut tile = Pixmap::new(area.width, area.height).ok_or(Error::Geometry)?;
-            draw_cell(&mut tile, page, request, area, &mut observe)?;
-            cell.copy(&tile, &mut target, r);
-        }
-    }
-    Ok(Raster(target))
+    request.target(page.size)?;
+    PreparedPage::new(page)?.render_with(request, Limits::default(), observe)
 }
 
-fn draw_cell(
+/// Explicit raster byte limits. Resource storage, encoding and backend internals are separate.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub max_surface_bytes: u64,
+    pub max_work_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_surface_bytes: 64 << 20,
+            max_work_bytes: 128 << 20,
+        }
+    }
+}
+
+/// Optional short-lived state for a single immutable page. Only cells touching
+/// the current view at the current scale survive a successful render.
+pub struct View<'a> {
+    page: &'a PreparedPage,
+    retained: u64,
+    cells: std::collections::HashMap<(u32, u32), Pixmap>,
+    scale: f32,
+    limits: Limits,
+    capacity: u64,
+}
+
+impl View<'_> {
+    pub fn retained_bytes(&self) -> u64 {
+        self.retained
+    }
+
+    pub fn render(&mut self, request: Request) -> Result<Raster, Error> {
+        self.render_observed(request, |_, _, _| {})
+    }
+    pub fn render_observed(
+        &mut self,
+        request: Request,
+        observer: impl FnMut(Surface, u32, u32),
+    ) -> Result<Raster, Error> {
+        self.page.run(request, self.limits, observer, Some(self))
+    }
+    fn trim(&mut self, scale: f32, r: inkfacet_scene::Region, free: u64) {
+        if self.scale != scale {
+            self.cells.clear();
+            self.scale = scale;
+        }
+        self.retained = 0;
+        self.cells.retain(|&(x, y), pix| {
+            let visible = x < r.x + r.width
+                && x + grid::STEP > r.x
+                && y < r.y + r.height
+                && y + grid::STEP > r.y;
+            let total = self.retained + pix.data().len() as u64;
+            if !visible || total > free {
+                return false;
+            }
+            self.retained = total;
+            true
+        });
+    }
+}
+
+impl PreparedPage {
+    pub fn view(&self, limits: Limits, capacity: u64) -> View<'_> {
+        View {
+            page: self,
+            retained: 0,
+            cells: Default::default(),
+            scale: 0.,
+            limits,
+            capacity,
+        }
+    }
+
+    pub fn render(&self, request: Request) -> Result<Raster, Error> {
+        self.render_with(request, Limits::default(), |_, _, _| {})
+    }
+
+    pub fn render_with(
+        &self,
+        request: Request,
+        limits: Limits,
+        observe: impl FnMut(Surface, u32, u32),
+    ) -> Result<Raster, Error> {
+        self.run(request, limits, observe, None)
+    }
+
+    fn run(
+        &self,
+        request: Request,
+        limits: Limits,
+        mut observe: impl FnMut(Surface, u32, u32),
+        mut view: Option<&mut View<'_>>,
+    ) -> Result<Raster, Error> {
+        let r = request.target(self.size)?;
+        let full = Request {
+            region: None,
+            max_pixels: u64::MAX,
+            ..request
+        }
+        .target(self.size)?;
+        // f32 must distinguish consecutive integer origins.
+        if full.width > 1 << 24 || full.height > 1 << 24 {
+            return Err(Error::Geometry);
+        }
+        let scale = Transform::from_scale(request.scale, request.scale);
+        preflight(&self.commands, scale)?;
+        let direct = full == r && r.width <= grid::STEP && r.height <= grid::STEP;
+        let target_bytes = u64::from(r.width) * u64::from(r.height) * 4;
+        let single = limits.max_surface_bytes.min(isize::MAX as u64);
+        let check = |bytes| {
+            if bytes > single {
+                Err(Error::SurfaceBudget {
+                    requested: bytes,
+                    limit: single,
+                })
+            } else {
+                Ok(())
+            }
+        };
+        check(target_bytes)?;
+        let area = grid::cells(full, r)
+            .map(|c| u64::from(c.surface.width) * u64::from(c.surface.height))
+            .max()
+            .ok_or(Error::Geometry)?;
+        let tile = if direct { 0 } else { 4 * area };
+        check(tile)?;
+        let peak = target_bytes + tile + area * u64::from(self.depth);
+        if peak > limits.max_work_bytes {
+            return Err(Error::WorkBudget {
+                requested: peak,
+                limit: limits.max_work_bytes,
+            });
+        }
+        // Reserve the worst-case live surfaces even on a hit, then use only
+        // the remaining bytes for previously rendered tiles.
+        let free = limits.max_work_bytes - peak;
+        if let Some(v) = view.as_deref_mut() {
+            v.trim(request.scale, r, if direct { 0 } else { free });
+        }
+        observe(Surface::Target, r.width, r.height);
+        let mut target = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
+        for cell in grid::cells(full, r) {
+            let area = cell.surface;
+            let rasterize = |p: &mut Pixmap, observer: &mut dyn FnMut(Surface, u32, u32)| {
+                let [red, green, blue, alpha] = self.background;
+                p.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
+                let transform = scale.post_translate(-(area.x as f32), -(area.y as f32));
+                draw(p, &self.commands, transform, None, observer)
+            };
+            if direct {
+                rasterize(&mut target, &mut observe)?;
+            } else {
+                if let Some(tile) = view.as_ref().and_then(|v| v.cells.get(&cell.key)) {
+                    cell.copy(tile, &mut target, r);
+                    continue;
+                }
+                observe(Surface::Tile, area.width, area.height);
+                let mut tile = Pixmap::new(area.width, area.height).ok_or(Error::Geometry)?;
+                rasterize(&mut tile, &mut observe)?;
+                cell.copy(&tile, &mut target, r);
+                if let Some(v) = view.as_deref_mut() {
+                    let next = v.retained + tile.data().len() as u64;
+                    if next <= free.min(v.capacity) {
+                        v.retained = next;
+                        v.cells.insert(cell.key, tile);
+                    }
+                }
+            }
+        }
+        Ok(Raster(target))
+    }
+}
+
+fn bounds(shape: &tiny_skia::Path, ts: Transform) -> Result<tiny_skia::Rect, Error> {
+    if !ts.is_valid() {
+        return Err(Error::Geometry);
+    }
+    shape.bounds().transform(ts).ok_or(Error::Geometry)
+}
+
+fn preflight(items: &[Command], ts: Transform) -> Result<(), Error> {
+    for item in items {
+        let rect = match item {
+            Command::Fill(shape, _, placement) => bounds(shape, ts.pre_concat(*placement))?,
+            Command::Stroke(shape, _, w) => {
+                if !(w * ts.sx).is_finite() || w * ts.sx > 16777216. {
+                    return Err(Error::Geometry);
+                }
+                bounds(shape, ts)?
+            }
+            Command::Clip(shape, children) => {
+                preflight(children, ts)?;
+                bounds(shape, ts)?
+            }
+            Command::Image(src, placement) => {
+                let t = ts.pre_concat(*placement);
+                if !t.is_valid() {
+                    return Err(Error::Geometry);
+                }
+                tiny_skia::Rect::from_xywh(0., 0., src.width() as f32, src.height() as f32)
+                    .and_then(|b| b.transform(t))
+                    .ok_or(Error::Geometry)?
+            }
+        };
+        if [rect.left(), rect.right(), rect.top(), rect.bottom()]
+            .iter()
+            .any(|x| x.abs() > 16777216.)
+        {
+            return Err(Error::Geometry);
+        }
+    }
+    Ok(())
+}
+
+fn draw(
     canvas: &mut Pixmap,
-    page: &PageScene,
-    request: Request,
-    r: inkfacet_scene::Region,
-    observe: &mut impl FnMut(Surface, u32, u32),
+    items: &[Command],
+    ts: Transform,
+    mask: Option<&Mask>,
+    observe: &mut dyn FnMut(Surface, u32, u32),
 ) -> Result<(), Error> {
-    let [red, green, blue, alpha] = page.background;
-    canvas.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
-    let transform = Transform::from_row(
-        request.scale,
-        0.0,
-        0.0,
-        request.scale,
-        -(r.x as f32),
-        -(r.y as f32),
-    );
-    draw(canvas, page, &page.items, transform, None, 0, observe)?;
+    for item in items {
+        match item {
+            Command::Fill(shape, color, placement) => {
+                let t = ts.pre_concat(*placement);
+                let b = bounds(shape, t)?;
+                if b.right() < -1.
+                    || b.bottom() < -1.
+                    || b.left() > canvas.width() as f32 + 1.
+                    || b.top() > canvas.height() as f32 + 1.
+                {
+                    continue;
+                }
+                canvas.fill_path(shape, &paint(*color), FillRule::Winding, t, mask);
+            }
+            Command::Stroke(shape, color, width) => {
+                let stroke = Stroke {
+                    width: *width,
+                    ..Default::default()
+                };
+                canvas.stroke_path(shape, &paint(*color), &stroke, ts, mask);
+            }
+            Command::Clip(shape, children) => {
+                observe(Surface::Mask, canvas.width(), canvas.height());
+                let mut next = Mask::new(canvas.width(), canvas.height()).ok_or(Error::Geometry)?;
+                next.fill_path(shape, FillRule::Winding, true, ts);
+                if let Some(parent) = mask {
+                    for (dst, &src) in next.data_mut().iter_mut().zip(parent.data()) {
+                        *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
+                    }
+                }
+                draw(canvas, children, ts, Some(&next), observe)?;
+            }
+            Command::Image(pix, placement) => {
+                canvas.draw_pixmap(
+                    0,
+                    0,
+                    pix.as_ref().as_ref(),
+                    &Default::default(),
+                    ts.pre_concat(*placement),
+                    mask,
+                );
+            }
+        }
+    }
     Ok(())
 }
 
@@ -119,134 +352,6 @@ fn path(input: &Path) -> Result<tiny_skia::Path, Error> {
             path.finish().ok_or(Error::Geometry)
         }
     }
-}
-
-fn draw(
-    canvas: &mut Pixmap,
-    page: &PageScene,
-    items: &[Item],
-    transform: Transform,
-    mask: Option<&Mask>,
-    depth: u8,
-    observe: &mut impl FnMut(Surface, u32, u32),
-) -> Result<(), Error> {
-    for item in items {
-        match item {
-            Item::Fill(shape, color) => canvas.fill_path(
-                &path(shape)?,
-                &paint(*color),
-                FillRule::Winding,
-                transform,
-                mask,
-            ),
-            Item::Stroke(shape, color, width) => {
-                if !width.is_finite() || *width <= 0.0 {
-                    return Err(Error::Geometry);
-                }
-                let stroke = Stroke {
-                    width: *width,
-                    ..Default::default()
-                };
-                canvas.stroke_path(&path(shape)?, &paint(*color), &stroke, transform, mask);
-            }
-            Item::Clip(shape, children) => {
-                if depth >= 8 {
-                    return Err(Error::ClipDepth);
-                }
-                let clip = path(shape)?;
-                observe(Surface::Mask, canvas.width(), canvas.height());
-                let mut next = Mask::new(canvas.width(), canvas.height()).ok_or(Error::Geometry)?;
-                next.fill_path(&clip, FillRule::Winding, true, transform);
-                if let Some(parent) = mask {
-                    for (dst, &src) in next.data_mut().iter_mut().zip(parent.data()) {
-                        *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
-                    }
-                }
-                draw(
-                    canvas,
-                    page,
-                    children,
-                    transform,
-                    Some(&next),
-                    depth + 1,
-                    observe,
-                )?;
-            }
-            Item::Glyphs {
-                font,
-                size,
-                color,
-                glyphs,
-            } => {
-                let face = page
-                    .fonts
-                    .get(*font)
-                    .and_then(|f| FontRef::from_index(&f.bytes, f.index).ok())
-                    .ok_or(Error::Font(*font))?;
-                if !size.is_finite() || *size <= 0.0 {
-                    return Err(Error::Geometry);
-                }
-                let location = LocationRef::default();
-                let metrics = face.metrics(Size::unscaled(), location);
-                if metrics.units_per_em == 0 {
-                    return Err(Error::Font(*font));
-                }
-                let s = size / f32::from(metrics.units_per_em);
-                let outlines = face.outline_glyphs();
-                for glyph in glyphs {
-                    if !finite(glyph.baseline) {
-                        return Err(Error::Geometry);
-                    }
-                    let error = || Error::Glyph {
-                        font: *font,
-                        id: glyph.id,
-                    };
-                    if glyph.id == 0 || u32::from(glyph.id) >= metrics.glyph_count {
-                        return Err(error());
-                    }
-                    let mut builder = Outline(PathBuilder::new());
-                    let entry = outlines
-                        .get(GlyphId::new(u32::from(glyph.id)))
-                        .ok_or_else(error)?;
-                    let settings = DrawSettings::unhinted(Size::unscaled(), location);
-                    entry.draw(settings, &mut builder).map_err(|_| error())?;
-                    let outline = builder.0.finish().ok_or_else(error)?;
-                    let (x, y) = glyph.baseline;
-                    // The baseline is already in page coordinates. Only the font outline is Y-up.
-                    let placement = transform.pre_translate(x, y).pre_scale(s, -s);
-                    canvas.fill_path(&outline, &paint(*color), FillRule::Winding, placement, mask);
-                }
-            }
-            Item::Image {
-                image,
-                origin,
-                size,
-            } => {
-                let src = page.images.get(*image).ok_or(Error::Image(*image))?;
-                if !finite(*origin) || !finite(*size) || size.0 <= 0.0 || size.1 <= 0.0 {
-                    return Err(Error::Geometry);
-                }
-                let pixels = PixmapRef::from_bytes(&src.pixels, src.width, src.height)
-                    .ok_or(Error::Image(*image))?;
-                if (u64::from(src.width) * u64::from(src.height)).checked_mul(4)
-                    != Some(src.pixels.len() as u64)
-                    || src
-                        .pixels
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .any(|p| p[..3].iter().any(|&v| v > p[3]))
-                {
-                    return Err(Error::Image(*image));
-                }
-                let ts = transform
-                    .pre_translate(origin.0, origin.1)
-                    .pre_scale(size.0 / src.width as f32, size.1 / src.height as f32);
-                canvas.draw_pixmap(0, 0, pixels, &Default::default(), ts, mask);
-            }
-        }
-    }
-    Ok(())
 }
 
 struct Outline(PathBuilder);
