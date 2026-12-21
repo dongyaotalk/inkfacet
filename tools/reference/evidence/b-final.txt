@@ -1,0 +1,41 @@
+1.25 simple 160x160 changed=0 edge=0 max=0
+1.25 lines 160x160 changed=0 edge=0 max=0
+1.25 text 160x160 changed=0 edge=0 max=0
+1.25 image 160x160 changed=0 edge=0 max=0
+1.25 all 160x160 changed=0 edge=0 max=0
+1.25 padded 8 160x160 changed=0 edge=0 max=0
+1.25 padded 24 160x160 changed=0 edge=0 max=0
+2 simple 256x256 changed=0 edge=0 max=0
+2 lines 256x256 changed=0 edge=0 max=0
+2 text 256x256 changed=0 edge=0 max=0
+2 image 256x256 changed=0 edge=0 max=0
+2 all 256x256 changed=0 edge=0 max=0
+2 padded 8 256x256 changed=0 edge=0 max=0
+2 padded 24 256x256 changed=0 edge=0 max=0
+16384x16384 target=1073741824 limit=33554432 rejected, surface requests=0
+large origin=(8128, 8128) target=1048576 cells=9 tile=369664 mask=92416 peak=1510656
+large 512x512 changed=86 edge=0 max=16
+pan origin=(8176, 8160) target=1048576 cells=9 tile=369664 mask=92416 peak=1510656
+pan 512x512 changed=95 edge=0 max=16
+pan overlap 464x480 changed=0 edge=0 max=0
+official 1 column 224x150 changed=0 edge=0 max=0
+official 1 diagram 48x48 changed=48 edge=39 max=58
+official 2 column 448x300 changed=42 edge=0 max=1
+official 2 diagram 96x96 changed=31 edge=4 max=48
+official 4 column 896x600 changed=223 edge=0 max=1
+official 4 diagram 192x192 changed=45 edge=3 max=64
+Owned font bytes 1663988. Replay 1,4,1 identical at 1.
+1x 圆 official=[24, 19, 45, 42] owned=[24, 19, 45, 42] abs_error=4547 reference_ink=45689
+1x 弦15 official=[67, 69, 81, 82] owned=[67, 69, 81, 82] abs_error=1577 reference_ink=12098
+1x L official=[56, 103, 63, 112] owned=[56, 103, 63, 112] abs_error=408 reference_ink=4960
+1x root official=[84, 135, 101, 158] owned=[84, 135, 101, 158] abs_error=544 reference_ink=11419
+1x rule official=[105, 134, 174, 135] owned=[105, 134, 174, 135] abs_error=0 reference_ink=17080
+1x r official=[103, 146, 112, 156] owned=[103, 145, 112, 156] abs_error=418 reference_ink=6261
+1x power official=[114, 138, 121, 149] owned=[114, 138, 121, 149] abs_error=700 reference_ink=7155
+4x 圆 official=[99, 78, 184, 172] owned=[99, 78, 184, 172] abs_error=0 reference_ink=742547
+4x 弦15 official=[269, 277, 325, 331] owned=[269, 277, 325, 332] abs_error=7670 reference_ink=201847
+4x L official=[224, 413, 253, 451] owned=[224, 413, 253, 451] abs_error=2675 reference_ink=78459
+4x root official=[336, 538, 407, 633] owned=[336, 538, 407, 633] abs_error=2951 reference_ink=184109
+4x rule official=[420, 537, 699, 541] owned=[420, 537, 699, 541] abs_error=0 reference_ink=285600
+4x r official=[412, 583, 451, 626] owned=[412, 583, 451, 626] abs_error=3683 reference_ink=104018
+4x power official=[458, 553, 487, 597] owned=[458, 553, 487, 597] abs_error=5911 reference_ink=116818

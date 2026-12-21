@@ -67,11 +67,6 @@ pub fn extract(page: &Page) -> PageScene {
                     ];
                     let baseline = position(&mut pen, base, offset, advance);
                     assert_ne!(g.id, 0);
-                    // Only the known blank from InkFacet Sample has no ink.
-                    if &text.text[g.range()] == " " {
-                        assert_eq!((font, g.id), (0, 1));
-                        continue;
-                    }
                     glyphs.push(Glyph { id: g.id, baseline });
                 }
                 scene.items.push(Item::Glyphs {
@@ -246,7 +241,7 @@ fn vertical_advance_affects_only_the_following_glyph() {
 }
 
 #[test]
-fn selected_origins_follow_the_reviewed_a1_manifest() {
+fn all_origins_follow_the_reviewed_a1_manifest() {
     let scene = extract(&world::compile(world::CHORD));
     let mut origins = vec![];
     for item in &scene.items {
@@ -259,22 +254,94 @@ fn selected_origins_follow_the_reviewed_a1_manifest() {
             }
         }
     }
-    assert_eq!(origins.len(), 37);
-    let mut rest = origins.iter();
-    // Sequential lookup checks reading order as well as font-local IDs.
-    for (slot, id, pt, x, y) in [
-        (0, 108, 26., 22., 40.954),
-        (0, 109, 15., 67., 81.935),
-        (1, 45, 15., 55.84, 112.935),
-        (2, 1001, 24., 82.34933, 135.3584),
-        (2, 3566, 24., 102.34133, 156.392),
-        (2, 5533, 16.8, 113.47733, 149.456),
-        (2, 3553, 24., 153.7192, 156.392),
-        (2, 5533, 16.8, 166.7752, 149.456),
-    ] {
-        let (_, _, _, (bx, by)) = rest
-            .find(|&&(f, g, s, _)| (f, g, s) == (slot, id, pt))
-            .unwrap();
-        assert!((bx - x).abs() < 0.0001 && (by - y).abs() < 0.0001);
+    assert_eq!(origins.len(), 44);
+    assert_eq!(
+        origins
+            .iter()
+            .filter(|&&(f, g, _, _)| (f, g) == (0, 1))
+            .count(),
+        7
+    );
+    // Compare each positioned glyph, including spaces, with the independent
+    // A1 report. Read coordinates from the right so quoted blanks stay intact.
+    let mut actual = origins.into_iter();
+    let mut face = None;
+    for line in include_str!("../evidence/manifest.txt").lines() {
+        if let Some((name, rest)) = line.split_once(" index=0 size=") {
+            let slot = match name.trim() {
+                "InkFacetSample-Regular" => 0,
+                "LibertinusSerif-Regular" => 1,
+                "NewCMMath-Regular" => 2,
+                _ => panic!("unexpected face {name}"),
+            };
+            let pt = rest.split_once("pt ").unwrap().0.parse::<f32>().unwrap();
+            face = Some((slot, pt));
+        } else if let Some(glyph) = line.strip_prefix("    ") {
+            let (font, id, size, (bx, by)) = actual.next().unwrap();
+            let mut fields = glyph.split_whitespace();
+            let expected = fields.next().unwrap().parse::<u16>().unwrap();
+            let y = fields.next_back().unwrap().parse::<f32>().unwrap();
+            let x = fields.next_back().unwrap().parse::<f32>().unwrap();
+            assert_eq!(Some((font, size)), face, "{line}");
+            assert_eq!(id, expected, "{line}");
+            assert!((bx - x).abs() < 0.0001 && (by - y).abs() < 0.0001, "{line}");
+        }
     }
+    assert!(actual.next().is_none());
+}
+
+#[test]
+fn positioned_combining_acute_uses_its_own_offsets() {
+    // Reuse A1's pinned Latin face. No shaping: two manually placed glyphs.
+    let page = world::compile(world::CHORD);
+    let mut latin = None;
+    walk(&page.frame, Point::zero(), &mut |_, item| {
+        if let FrameItem::Text(t) = item
+            && t.text.as_str() == "L"
+        {
+            latin = Some(t.font.clone());
+        }
+    });
+    let face = latin.unwrap();
+    assert_eq!(
+        face.font().post_script_name().unwrap(),
+        "LibertinusSerif-Regular"
+    );
+    let gid = |ch| face.ttf().glyph_index(ch).unwrap().0;
+    let mut pen = [0.; 2];
+    let base = [12., 48.];
+    let e = Glyph {
+        id: gid('e'),
+        baseline: position(&mut pen, base, [0., 0.], [18., 0.]),
+    };
+    let mark = Glyph {
+        id: gid('\u{301}'),
+        baseline: position(&mut pen, base, [-1., 3.], [0., 0.]),
+    };
+    assert_eq!(e.baseline, (12., 48.));
+    assert_eq!(mark.baseline, (29., 45.));
+    assert_eq!(pen, [18., 0.]);
+    let scene = PageScene {
+        size: (60., 60.),
+        background: [255; 4],
+        images: vec![],
+        fonts: vec![Font {
+            bytes: face.font().data().as_slice().to_vec(),
+            index: face.font().index(),
+        }],
+        items: vec![Item::Glyphs {
+            font: 0,
+            size: 40.,
+            glyphs: vec![e, mark],
+            color: BLACK,
+        }],
+    };
+    let raster = render(&scene, Request::default()).unwrap();
+    // The mark sits above the e. Its right edge and top row distinguish
+    // the specified offset from an unadjusted (30,48) baseline.
+    let ink = |x: usize, y: usize| raster.pixels()[4 * (y * 60 + x)] < 200;
+    assert!(ink(23, 16) && ink(19, 22));
+    assert!((0..60).all(|x| (23..30).all(|y| !ink(x, y))));
+    assert!((30..48).all(|y| (12..30).any(|x| ink(x, y))));
+    assert!(ink(14, 38) && !ink(20, 41));
 }

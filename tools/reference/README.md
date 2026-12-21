@@ -96,3 +96,17 @@ The A sections above document historical measurements at commit 3a466fd. The cur
 ## B1 · Redraw costs
 
 The measurement script now also runs prepared text and two optional views, with a 4 MiB per-view retention ceiling. The large baseline uses a prepared hand-built scene. Compare [raw rows](evidence/b-perf.tsv) with [cold and warm statistics](../../docs/decisions/0004-prepared.md). The route labels are owned (one-shot text), prepared (text redraw), view (text reuse), large (large redraw) and pan (large reuse). Full and window remain independent controls.
+
+## B3 · Hand-built acceptance
+
+The A2 extraction now passes all 44 positioned glyphs to the renderer, including seven spaces. The isolated replay tests also position a separate combining acute above a Latin letter using the same pinned Libertinus face. The production workspace uses only the bundled subset for its [formula and error tests](../../crates/render-cpu/tests/text.rs).
+
+From the repository root, use a fresh output directory. The combined text report concatenates viewport and replay results in that order. Compare it to [the final report](evidence/b-final.txt). The [release samples](evidence/b-final.tsv) use the B1 routes and A3 statistics. See [phase B](../../docs/decisions/0005-phase-b.md) for interpretation.
+
+```sh
+cargo test --locked -p inkfacet-render-cpu --test text
+cargo test --locked --manifest-path tools/reference/Cargo.toml replay::
+cargo run --release --locked --manifest-path tools/reference/Cargo.toml -- target/b-check
+cat target/b-check/viewport.txt target/b-check/replay.txt
+bash tools/reference/measure.sh > target/b-times.tsv
+```

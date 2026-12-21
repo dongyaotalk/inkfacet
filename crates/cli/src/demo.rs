@@ -31,12 +31,10 @@ fn text(
     for ch in content.chars() {
         let gid = map.map(ch).ok_or(Error::Glyph { font: 0, id: 0 })?;
         let id = u16::try_from(gid.to_u32()).map_err(|_| Error::Font(0))?;
-        if ch != ' ' {
-            glyphs.push(Glyph {
-                id,
-                baseline: (x, y),
-            });
-        }
+        glyphs.push(Glyph {
+            id,
+            baseline: (x, y),
+        });
         let advance = metrics
             .advance_width(gid)
             .ok_or(Error::Glyph { font: 0, id })?;

@@ -45,6 +45,8 @@ The Rust interfaces are internal and may change. The target pixel limit does not
 
 For repeated draws use [PreparedPage](crates/render-cpu/src/prepare.rs). An optional bounded view reuses visible cells while panning. See [measurements and memory limits](docs/decisions/0004-prepared.md).
 
+[Phase B results](docs/decisions/0005-phase-b.md) cover hand-placed formulas, combining marks and ordinary spaces. The renderer accepts positioned static outlines only. Variable, color, SVG and bitmap faces are outside this subset.
+
 ## Develop
 
 ```sh

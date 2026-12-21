@@ -45,6 +45,8 @@ Rust 接口尚未稳定，画布预算不代表整个进程的内存上限。通
 
 重复绘制可用 [PreparedPage](crates/render-cpu/src/prepare.rs) 复用字形轮廓和图片，连续平移可选择保留当前视口的分块。详见[实测与预算](docs/decisions/0004-prepared.md)。
 
+[第二阶段结果](docs/decisions/0005-phase-b.md)涵盖手工定位的多段公式、组合重音和普通空格。当前绘制器只接收已定位的静态字形轮廓，暂不支持可变、彩色、SVG 或位图字体。
+
 ## 参与开发
 
 ```sh

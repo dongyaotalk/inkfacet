@@ -141,6 +141,7 @@ pub enum Error {
     SurfaceBudget { requested: u64, limit: u64 },
     WorkBudget { requested: u64, limit: u64 },
     Font(usize),
+    UnsupportedFont(usize),
     Glyph { font: usize, id: u16 },
     Image(usize),
     ClipDepth,
@@ -164,6 +165,7 @@ impl fmt::Display for Error {
                 "active surfaces need {requested} bytes, limit is {limit}"
             ),
             Self::Font(id) => write!(f, "missing or invalid font {id}"),
+            Self::UnsupportedFont(id) => write!(f, "unsupported font format at index {id}"),
             Self::Glyph { font, id } => write!(f, "missing outline for glyph {id} in font {font}"),
             Self::Image(id) => write!(f, "missing or invalid image {id}"),
             Self::GroupDepth => write!(f, "more than 32 transform groups"),
