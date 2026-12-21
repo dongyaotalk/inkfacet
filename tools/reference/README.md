@@ -92,3 +92,7 @@ Fixed repeats 2× and zoom cycles 1, 2, 4, 2. For large these columns instead re
 ## B0 · Same-page reassembly
 
 The A sections above document historical measurements at commit 3a466fd. The current command enforces exact equality on the small scene and on the 464 × 480 overlapping pixels after panning. The large-versus-small comparison translates all objects by 8,000 device pixels on a different page, changing their alignment with the grid. See [B0 records](evidence/b-grid.txt) and [the allocation tradeoff](../../docs/decisions/0003-grid.md). Run `cargo test --locked -p inkfacet-render-cpu --test seams` in the root workspace to check four asymmetric pieces and line continuity.
+
+## B1 · Redraw costs
+
+The measurement script now also runs prepared text and two optional views, with a 4 MiB per-view retention ceiling. The large baseline uses a prepared hand-built scene. Compare [raw rows](evidence/b-perf.tsv) with [cold and warm statistics](../../docs/decisions/0004-prepared.md). The route labels are owned (one-shot text), prepared (text redraw), view (text reuse), large (large redraw) and pan (large reuse). Full and window remain independent controls.

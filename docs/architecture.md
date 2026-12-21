@@ -31,3 +31,7 @@ A future reflowable edition needs stable content identifiers and source-to-layou
 ## Phase A evidence
 
 The [isolated tool](../tools/reference/README.md) compares retained Typst pages with an owned text column. Its imports point toward the production crates only. The CPU renderer exposes an optional `render_observed` callback at explicit target and clip-mask requests. A rejected target produces no events. These events exclude allocator overhead, resources, backend scratch space and encoding. The [decision](decisions/0002-phase-a.md) records residual coverage differences, separate RSS measurements and when to reconsider full import.
+
+## CPU snapshots
+
+[PreparedPage](../crates/render-cpu/src/prepare.rs) resolves an immutable drawing list from validated inputs. It owns image pixels and font outlines. [Limits](../crates/render-cpu/src/lib.rs) default to 64 MiB per explicit raster surface and 128 MiB for active surfaces together, subject to the request's own target pixel limit. The working total includes the output, a 304 × 304 RGBA tile at most, mask stack and optional retained view pixels. Source data, prepared commands, other outstanding rasters, PNG buffers and backend internals are excluded. Scaled page dimensions and mapped path coordinates must remain within 2²⁴ for integer device origins. See [B1](decisions/0004-prepared.md) for measured tradeoffs.

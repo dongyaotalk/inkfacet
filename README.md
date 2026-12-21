@@ -43,6 +43,8 @@ The Rust interfaces are internal and may change. The target pixel limit does not
 
 [Phase A results](docs/decisions/0002-phase-a.md) include allocation traces for two panned viewports. Each used a 1 MiB target and 256 KiB mask. The [fixed grid](docs/decisions/0003-grid.md) now matches same-page crops exactly in the tested cases, with additional temporary tile storage.
 
+For repeated draws use [PreparedPage](crates/render-cpu/src/prepare.rs). An optional bounded view reuses visible cells while panning. See [measurements and memory limits](docs/decisions/0004-prepared.md).
+
 ## Develop
 
 ```sh

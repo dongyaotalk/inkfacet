@@ -10,7 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 bin="$CARGO_TARGET_DIR/release/inkfacet-reference"
 printf 'run\troute\tpeak_rss_bytes\tcompile_ns\tsetup_ns\tdrop_ns\tfirst_ns\tpng_ns\ttotal_ns\tfixed_ns\tzoom_ns\n'
 for run in 1 2 3 4 5; do
-    for route in full window owned large; do
+    for route in full window owned prepared view large pan; do
         case "$(uname)" in
             Darwin)
                 /usr/bin/time -l "$bin" --measure "$route" >"$tmp/data" 2>"$tmp/time"
