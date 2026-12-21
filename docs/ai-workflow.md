@@ -1,10 +1,27 @@
 # AI 辅助开发 · AI-assisted development
 
-[AGENTS.md](../AGENTS.md) 是项目规则的统一入口。Codex 直接读取它。Claude Code、Gemini CLI、GitHub Copilot 和 Cursor 分别有简短的入口文件。若工具没有自动载入指令，请在当前会话中明确提供根目录的文件。仓库不存放模型密钥、个人权限配置或自动批准规则。
+## Choose a client · 选择客户端
 
-## DeepSeek
+Rendering and tests run without a model. Configure your account, endpoint and model in your coding client. This repository provides task context. Only the optional DeepSeek helper sets provider variables for a child process.
 
-按[接入指引](../DEEPSEEK.md)从项目根目录运行 `python3 scripts/deepseek.py --check` 离线确认环境。使用 Claude Code 时可用 `--ask-key` 在终端输入本次会话密钥。避免向提供商发送私有材料。使用其他客户端时，手动确认已加载下方的 Issue 与 PR 规则。
+| Client | Repository instructions | 开始方式 |
+| --- | --- | --- |
+| OpenAI Codex | [AGENTS.md](../AGENTS.md) | 在仓库根目录开始任务，核对当前分支与文件范围 |
+| Claude Code | [CLAUDE.md](../CLAUDE.md) | 核对引用的项目规则，按客户端配置使用 Claude 或下方的 DeepSeek 启动器 |
+| Gemini CLI | [GEMINI.md](../GEMINI.md) | 核对共享指令和任务目标 |
+| GitHub Copilot | [Copilot instructions](../.github/copilot-instructions.md) | 检查本次会话引用的仓库指令 |
+| Cursor | [Project rule](../.cursor/rules/inkfacet.mdc) | 在项目工作区核对规则和选定的上下文 |
+| Other clients, including local models | [AGENTS.md](../AGENTS.md) · [WORKFLOW.md](../WORKFLOW.md) | 手动附上规则、任务编号与最小复现 |
+
+Before editing, ask the assistant to identify the claimed issue, allowed files and verification commands. If instructions are missing, supply them explicitly. Only share public samples. Check which files, tool outputs and credentials the client or its plugins can access. Git ignore rules do not prevent local tools from reading a file.
+
+先确认客户端连接的服务商和模型，以及它能读取的文件、工具输出和插件。账号、密钥与自动批准设置留在仓库外。远程会话可能产生费用，私有输入请用最小公开样本替代。首次可先要求助手只复述任务范围和验证命令。
+
+### DeepSeek via Claude Code
+
+Follow the [launcher guide](../DEEPSEEK.md). Run `python3 scripts/deepseek.py --check` to inspect the local client and environment without sending a prompt. Use `--ask-key` for a session key only when ready to connect. This helper does not configure other clients.
+
+离线检查返回 1 时，请核对客户端和环境密钥。检查成功仅说明本地条件齐备。真实模型访问和费用需在对应服务商处确认。
 
 ## 一次任务怎样开始
 

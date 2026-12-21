@@ -3,65 +3,62 @@
 [English](README.md) · [架构](docs/architecture.md) · [开发路线](docs/roadmap.md) · [贡献指南](CONTRIBUTING.md)
 
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
-[![依赖检查](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
+[![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-墨棱是一个使用 Rust 开发的实验性固定页渲染引擎。它接收已经定位的字形、图形和图片，通过 CPU 直接绘制整页或局部区域，无需生成中间 PDF。
+**一页内容排好版，既能导出整页，也能单独放大其中一小块。** 墨棱是为文档预览器和阅读器开发的 Rust 绘制库。它接收已经定位的文字、公式、图形和图片，在 CPU 上绘制整页或屏幕可见区域，输出像素或 PNG。
 
-**下面是第一阶段命令行程序绘制的《圆与弦》。** 示例使用手工定位的文字和公式，[独立的 Typst 对照实验](tools/reference/README.md)可编译原创页面，对照官方参考图验证文字与公式片段的独立重绘。CLI 仍只支持内置场景。
+比如，读者放大下面这道几何题的根号时，应用可以用更高分辨率重绘公式。弦和标注仍在原来的页面坐标上，整个过程无需重新排版或生成中间 PDF。
 
-![圆与弦。半径为 5，圆心到弦的距离为 3，弦长为 8。](examples/circle-and-chord.png)
+![《圆与弦》用公式和带标注的圆说明半径、弦心距与弦长的关系。](examples/circle-and-chord.png)
 
-## 绘制第一页
+*图为[手工定位的内置示例](crates/cli/src/demo.rs)。保留的早期预览与当前输出在少数抗锯齿边缘有差异。*
 
-使用 [rustup](https://rustup.rs/) 安装 Rust，并准备系统链接器。工程通过 [rust-toolchain.toml](rust-toolchain.toml) 固定工具链。首次构建需要下载依赖，示例已内嵌所需的字体子集。
+## 生成上面的示例
+
+安装 [Rust](https://rustup.rs/) 和系统链接器。仓库[固定了工具链](rust-toolchain.toml)，首次构建会下载依赖，示例字体已随仓库提供。
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
 cd inkfacet
 cargo run --locked -- demo circle.png
-```
-
-打开当前目录的 `circle.png`，默认尺寸为 960 × 540 像素。每次运行请使用新的文件名，程序会拒绝覆盖已有文件。
-
-```sh
 cargo run --locked -- demo circle-2x.png --scale 2
-cargo run --locked -- --help
 ```
 
-倍率表示每个排版点对应的像素数。第二张图片的尺寸为 1920 × 1080。CLI 当前只绘制内置示例，目标画布上限为 16,777,216 像素，不读取外部文档。
+打开当前目录下的两张图。同一页宽 960 pt、高 540 pt，分别生成 960 × 540 和 1920 × 1080 像素的 PNG。倍率表示每点对应的像素数。再次运行时请更换输出文件名，程序会保护已有文件。
 
-## 当前进度
+## 按用途选择入口
 
-| 模块 | 已实现 |
+| 想做什么 | 从这里开始 |
 | --- | --- |
-| [页面场景](crates/scene/src/lib.rs) | 有序绘制指令、独立资源、画布尺寸和像素预算预检 |
-| [CPU 绘制](crates/render-cpu/src/lib.rs) | 静态字形轮廓、仿射变换组、圆、折线、贝塞尔路径、描边端点与连接、嵌套裁剪、预乘 RGBA 图片、PNG 编码 |
-| [局部绘制测试](crates/render-cpu/tests/raster.rs) | 在整页 16,384 × 16,384 像素超过预算时，直接绘制 512 × 512 的可见区域 |
-| [示例源代码](crates/cli/src/demo.rs) | 可在不同倍率下重绘的中文几何图文页 |
+| 生成示例 PNG | CLI 当前仅绘制内置页面，目标上限为 16,777,216 像素。 |
+| 在 Rust 程序里画一页 | 用 [PageScene](crates/scene/src/lib.rs) 组合已定位的静态字形、路径、裁剪和预乘图片，调用 [render](crates/render-cpu/src/lib.rs)，指定倍率和可选的局部区域。 |
+| 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
+| 了解 Typst 进度 | [独立实验](tools/reference/README.md)用官方参考图对照固定文字和公式片段。整页文档导入仍在开发中。 |
 
-Rust 接口尚未稳定，画布预算不代表整个进程的内存上限。通用文字塑形、Typst 导入、PDF、EPUB、网页重排、GPU 和阅读器集成都在[后续计划](docs/roadmap.md)中。
+**只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 
-[第一阶段实测](docs/decisions/0002-phase-a.md)记录了两个平移视口的分配。每次目标画布占 1 MiB，遮罩占 256 KiB。第二阶段采用[固定栅格](docs/decisions/0003-grid.md)，增加临时分块缓冲，同页拼接和裁切用例已逐像素一致。
+Rust 接口仍处于实验阶段，仅用于可信输入。当前不支持 PDF 或 EPUB 导入、网页重排、GPU 绘制、可变字体和彩色字形。
 
-重复绘制可用 [PreparedPage](crates/render-cpu/src/prepare.rs) 复用字形轮廓和图片，连续平移可选择保留当前视口的分块。详见[实测与预算](docs/decisions/0004-prepared.md)。
+## 参与开发与可选的 AI 工具
 
-[第二阶段结果](docs/decisions/0005-phase-b.md)涵盖手工定位的多段公式、组合重音和普通空格。当前绘制器只接收已定位的静态字形轮廓，暂不支持可变、彩色、SVG 或位图字体。
+**构建、绘制和测试都不需要模型账号。** 如需 AI 辅助开发，请在自己的客户端选择模型并配置凭据。仓库提供统一的协作规则，以及可选的 DeepSeek 启动器。
 
-## 参与开发
+| 开发工具或模型 | 仓库接入方式 |
+| --- | --- |
+| OpenAI Codex | [AGENTS.md](AGENTS.md) |
+| Claude Code · Claude | [CLAUDE.md](CLAUDE.md) |
+| Gemini CLI · Gemini | [GEMINI.md](GEMINI.md) |
+| GitHub Copilot · Cursor | [Copilot](.github/copilot-instructions.md) · [Cursor](.cursor/rules/inkfacet.mdc) |
+| DeepSeek 通过 Claude Code 使用 | [会话启动器与离线自检](DEEPSEEK.md) |
+| 其他客户端或本地模型 | 在会话中手动提供[同一份规则](AGENTS.md)。 |
+
+请勿将密钥或私有文档放入提示词。先看[数据边界和任务示例](docs/ai-workflow.md)，按[流程](WORKFLOW.md)先认领 Issue 再提交关联 PR。提交前用 Bash 和 Python 3.10 以上版本执行检查。
 
 ```sh
 cargo test --workspace --locked
 bash scripts/check.sh
 ```
 
-完整检查需要 Bash、Python 3.10 以上版本、Git、rustfmt 和 Clippy。脚本执行测试、Release 构建、CLI 正反例、文档链接与样本校验。
+## 许可与安全
 
-欢迎用中文或英文提交问题和贡献。可从[贡献指南](CONTRIBUTING.md)、[AI 辅助开发手册](docs/ai-workflow.md)或[安全报告指引](SECURITY.md)开始。
-
-## 使用 DeepSeek 辅助开发
-
-[DeepSeek 使用说明](DEEPSEEK.md)提供 Claude Code 单次会话启动器、离线自检及其他客户端的配置参考。请先阅读 [AGENTS.md](AGENTS.md) 和[协作流程](WORKFLOW.md)，认领 Issue 后再开发，提交 PR 前运行 `bash scripts/check.sh`。运行渲染器无需模型密钥。
-
-## 许可
-
-原创代码和文档采用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 双许可，可任选其一。[示例字体](examples/fonts/README.md) 单独遵循 SIL OFL 1.1，详见[第三方材料说明](THIRD_PARTY.md)。
+原创代码和文档可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。[示例字体](examples/fonts/README.md)遵循 SIL OFL 1.1。另见[第三方材料](THIRD_PARTY.md)与[安全报告](SECURITY.md)。
