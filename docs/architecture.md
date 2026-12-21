@@ -16,7 +16,7 @@ Later       structured source → templates → fixed layout or semantic HTML
 
 ## Invariants
 
-Coordinates are points from the top left, positive Y down. A positioned glyph references one font table entry and a font-local glyph ID. Its baseline is already in page space. The renderer flips the outline's Y axis once. Spaces in the demo advance the pen without emitting an outline. The demo's simple character mapping is only appropriate for its fixed repertoire.
+Coordinates are points from the top left, positive Y down. A positioned glyph references one font table entry and a font-local glyph ID. Its baseline is already positioned in the local group, or in page space at the root. The renderer flips the outline's Y axis once. The demo includes spaces and advances the pen upstream. A successfully drawn empty glyph is accepted only when the face maps U+0020 to that valid nonzero ID. Missing glyphs, invalid font resources and unsupported face formats have separate errors. To avoid silently changing visible glyphs, the prototype rejects entire faces advertising variable, color, SVG or embedded bitmap tables, even if a particular outline could be drawn. The demo's simple character mapping is only appropriate for its fixed repertoire.
 
 The background and shape colors are straight sRGB RGBA. Image resources and render buffers use tightly packed premultiplied RGBA8. Alpha is unpremultiplied once by PNG encoding. Commands run in order. Child clips intersect ancestor coverage and expire on return. At most eight clip levels are supported.
 
@@ -30,7 +30,7 @@ A future reflowable edition needs stable content identifiers and source-to-layou
 
 ## Phase A evidence
 
-The [isolated tool](../tools/reference/README.md) compares retained Typst pages with an owned text column. Its imports point toward the production crates only. The CPU renderer exposes an optional `render_observed` callback at explicit target and clip-mask requests. A rejected target produces no events. These events exclude allocator overhead, resources, backend scratch space and encoding. The [decision](decisions/0002-phase-a.md) records residual coverage differences, separate RSS measurements and when to reconsider full import.
+The [isolated tool](../tools/reference/README.md) compares retained Typst pages with an owned text column. Its imports point toward the production crates only. The CPU renderer exposes an optional `render_observed` callback at explicit target, tile and clip-mask requests. A rejected target produces no events. These events exclude allocator overhead, resources, backend scratch space and encoding. The [decision](decisions/0002-phase-a.md) records residual coverage differences, separate RSS measurements and when to reconsider full import.
 
 ## CPU snapshots
 

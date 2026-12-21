@@ -143,6 +143,16 @@ impl Builder {
                     let data = &page.fonts[slot];
                     let face = FontRef::from_index(&data.bytes, data.index)
                         .map_err(|_| Error::Font(*font))?;
+                    // Reject the whole face if an outline could silently replace
+                    // variable, color, SVG or embedded bitmap content.
+                    if face.table_directory().table_records().iter().any(|r| {
+                        matches!(
+                            &r.tag().to_be_bytes(),
+                            b"fvar" | b"COLR" | b"SVG " | b"sbix" | b"CBDT" | b"EBDT" | b"bdat"
+                        )
+                    }) {
+                        return Err(Error::UnsupportedFont(*font));
+                    }
                     let location = LocationRef::default();
                     let metrics = face.metrics(Size::unscaled(), location);
                     if metrics.units_per_em == 0 {
@@ -150,6 +160,9 @@ impl Builder {
                     }
                     let s = size / f32::from(metrics.units_per_em);
                     let outlines = face.outline_glyphs();
+                    if outlines.format().is_none() {
+                        return Err(Error::Font(*font));
+                    }
                     for g in glyphs {
                         let error = || Error::Glyph {
                             font: *font,
@@ -163,15 +176,19 @@ impl Builder {
                             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 let mut builder = Outline(PathBuilder::new());
-                                let glyph = outlines
-                                    .get(GlyphId::new(u32::from(g.id)))
-                                    .ok_or_else(error)?;
+                                let gid = GlyphId::new(u32::from(g.id));
+                                let glyph = outlines.get(gid).ok_or_else(error)?;
                                 glyph
                                     .draw(
                                         DrawSettings::unhinted(Size::unscaled(), location),
                                         &mut builder,
                                     )
                                     .map_err(|_| error())?;
+                                // Only a successfully drawn, genuinely empty U+0020
+                                // can be omitted. Placement is already absolute.
+                                if builder.0.is_empty() && face.charmap().map(' ') == Some(gid) {
+                                    continue;
+                                }
                                 e.insert(Arc::new(builder.0.finish().ok_or_else(error)?))
                             }
                         };

@@ -1,10 +1,10 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. The hand-built scene demonstrates a portion of M0. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. Production import remains open.
+**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. Production import remains open.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
-| M0a · prototype | Finish hand-built scene coverage | Capture repeated renders and fractional-scale edge cases, transformed clips, resource failures and explicit allocation limits |
+| M0a · hand-built cases verified | Draw validated scenes at multiple scales | [Repeated draws and formulas](../crates/render-cpu/tests/text.rs), [transformed clips](../crates/render-cpu/tests/geometry.rs), [resource and allocation limits](../crates/render-cpu/tests/prepared.rs) and [fractional reassembly](../crates/render-cpu/tests/seams.rs) |
 | A1 · reference captured | Compile a small original Chinese Typst page using pinned static fonts, fixed date and no system font discovery | Reproducible tool versions, font manifest, warnings, page size, object counts and official references at 1, 2 and 4 px/pt |
 | A2 · [column replayed](../tools/reference/README.md#a2--owned-text-column) | Extract Chinese, Latin, radical and superscript outlines from that page | Drop compiler and document objects, replay using owned resources, compare IDs, baselines and ink regions |
 | A3 · measured | Compare retained upstream page, a cropped upstream view and an owned scene | Equal regions, import cost, peak memory and timings for repeated zooms. Record which approach meets actual requirements |
@@ -22,7 +22,7 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 ## Initial contributions
 
 - Measure edge differences after moving objects relative to the fixed grid.
-- Verify explicit errors for unsupported glyph outlines and deeply nested clips.
+- Measure cold zoom and distant pans on a longer page, including first draw and peak RSS.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接，整页导入待决策。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。冷启动与跨倍率成本仍需优化，整页导入待决策。
