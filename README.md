@@ -35,7 +35,7 @@ Scale is measured in pixels per point. The second image is 1920 × 1080. The CLI
 | Layer | Available in the prototype |
 | --- | --- |
 | [Scene](crates/scene/src/lib.rs) | Ordered drawing commands, owned resources and checked target dimensions |
-| [CPU renderer](crates/render-cpu/src/lib.rs) | Static outline glyphs, circles, polylines, strokes, nested clips, premultiplied RGBA images and PNG encoding |
+| [CPU renderer](crates/render-cpu/src/lib.rs) | Static outline glyphs, affine groups, circles, polylines, Bézier paths, stroke caps and joins, nested clips, premultiplied RGBA images and PNG encoding |
 | [Rust tests](crates/render-cpu/tests/raster.rs) | An example of drawing a 512 × 512 region of a 16,384 × 16,384 pixel page within a target budget |
 | [CLI sample](crates/cli/src/demo.rs) | A reproducible Chinese geometry plate at different scales |
 

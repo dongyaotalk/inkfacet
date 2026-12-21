@@ -13,6 +13,35 @@ fn valid(ok: bool) -> Result<(), Error> {
 impl Path {
     fn validate(&self) -> Result<(), Error> {
         valid(match self {
+            Path::Curve { segments, .. } => {
+                let mut open = false;
+                let mut ink = false;
+                for &seg in segments {
+                    match seg {
+                        Segment::Move(p) => {
+                            valid(finite(p) && (!open || ink))?;
+                            open = true;
+                            ink = false;
+                        }
+                        Segment::Close => {
+                            valid(open && ink)?;
+                            open = false;
+                        }
+                        command => {
+                            valid(
+                                open && match command {
+                                    Segment::Line(p) => finite(p),
+                                    Segment::Quad(a, b) => finite(a) && finite(b),
+                                    Segment::Cubic(a, b, c) => finite(a) && finite(b) && finite(c),
+                                    _ => false,
+                                },
+                            )?;
+                            ink = true;
+                        }
+                    }
+                }
+                ink
+            }
             Path::Circle { center, radius } => finite(*center) && positive(*radius),
             Path::Polyline { points, .. } => {
                 points.len() >= 2 && points.iter().copied().all(finite)
@@ -41,12 +70,31 @@ impl PageScene {
                 return Err(Error::Image(i));
             }
         }
-        self.validate_items(&self.items, 0)
+        self.validate_items(&self.items, 0, 0)
     }
-    fn validate_items(&self, items: &[Item], depth: u8) -> Result<u8, Error> {
+    fn validate_items(&self, items: &[Item], depth: u8, groups: u8) -> Result<u8, Error> {
         let mut peak = depth;
         for item in items {
             match item {
+                Item::Group {
+                    transform: Affine(m),
+                    items,
+                } => {
+                    if groups >= 32 {
+                        return Err(Error::GroupDepth);
+                    }
+                    let determinant = m[0] * m[3] - m[1] * m[2];
+                    valid(
+                        m.iter().all(|x| x.is_finite())
+                            && determinant.is_finite()
+                            && determinant != 0.,
+                    )?;
+                    peak = peak.max(self.validate_items(items, depth, groups + 1)?);
+                }
+                Item::StyledStroke(shape, _, s) => {
+                    valid(positive(s.width) && positive(s.miter_limit) && s.miter_limit >= 1.)?;
+                    shape.validate()?;
+                }
                 Item::Fill(shape, _) => shape.validate()?,
                 Item::Stroke(shape, _, width) => {
                     valid(positive(*width))?;
@@ -57,7 +105,7 @@ impl PageScene {
                         return Err(Error::ClipDepth);
                     }
                     shape.validate()?;
-                    peak = peak.max(self.validate_items(children, depth + 1)?);
+                    peak = peak.max(self.validate_items(children, depth + 1, groups)?);
                 }
                 Item::Glyphs {
                     font, size, glyphs, ..

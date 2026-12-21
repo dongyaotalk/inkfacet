@@ -35,3 +35,9 @@ The [isolated tool](../tools/reference/README.md) compares retained Typst pages 
 ## CPU snapshots
 
 [PreparedPage](../crates/render-cpu/src/prepare.rs) resolves an immutable drawing list from validated inputs. It owns image pixels and font outlines. [Limits](../crates/render-cpu/src/lib.rs) default to 64 MiB per explicit raster surface and 128 MiB for active surfaces together, subject to the request's own target pixel limit. The working total includes the output, a 304 × 304 RGBA tile at most, mask stack and optional retained view pixels. Source data, prepared commands, other outstanding rasters, PNG buffers and backend internals are excluded. Scaled page dimensions and mapped path coordinates must remain within 2²⁴ for integer device origins. See [B1](decisions/0004-prepared.md) for measured tradeoffs.
+
+## Local geometry
+
+Each group maps local points to its parent by `(ax + cy + e, bx + dy + f)`. The page scale and tile translation apply last. Groups restore the incoming transform on return. Singular transforms and more than 32 nested groups fail. Clip depth is counted independently. The same nonzero or even-odd rule applies when a curve is painted or used as a mask. Quadratic and cubic segments use absolute local coordinates. Solid strokes have local widths, caps, joins and miter limits. Dashed strokes are outside this subset.
+
+[Geometry tests](../crates/render-cpu/tests/geometry.rs) check the intersection of two transformed clips against hand-computed coordinates, transparent PNG samples after decoding to premultiplied pixels, curved strokes across cells and failure before target allocation.

@@ -236,14 +236,25 @@ fn bounds(shape: &tiny_skia::Path, ts: Transform) -> Result<tiny_skia::Rect, Err
 fn preflight(items: &[Command], ts: Transform) -> Result<(), Error> {
     for item in items {
         let rect = match item {
-            Command::Fill(shape, _, placement) => bounds(shape, ts.pre_concat(*placement))?,
-            Command::Stroke(shape, _, w) => {
-                if !(w * ts.sx).is_finite() || w * ts.sx > 16777216. {
+            Command::Group(local, children) => {
+                let t = ts.pre_concat(*local);
+                let det = t.sx * t.sy - t.kx * t.ky;
+                if !t.is_valid() || !det.is_finite() || det == 0. {
+                    return Err(Error::Geometry);
+                }
+                preflight(children, t)?;
+                continue;
+            }
+            Command::Fill(shape, _, placement, _) => bounds(shape, ts.pre_concat(*placement))?,
+            Command::Stroke(shape, _, style) => {
+                let (sx, sy) = ts.get_scale();
+                let extent = style.width * sx.max(sy) * style.miter_limit;
+                if !extent.is_finite() || extent > 16777216. {
                     return Err(Error::Geometry);
                 }
                 bounds(shape, ts)?
             }
-            Command::Clip(shape, children) => {
+            Command::Clip(shape, _, children) => {
                 preflight(children, ts)?;
                 bounds(shape, ts)?
             }
@@ -276,7 +287,10 @@ fn draw(
 ) -> Result<(), Error> {
     for item in items {
         match item {
-            Command::Fill(shape, color, placement) => {
+            Command::Group(local, children) => {
+                draw(canvas, children, ts.pre_concat(*local), mask, observe)?
+            }
+            Command::Fill(shape, color, placement, rule) => {
                 let t = ts.pre_concat(*placement);
                 let b = bounds(shape, t)?;
                 if b.right() < -1.
@@ -286,19 +300,15 @@ fn draw(
                 {
                     continue;
                 }
-                canvas.fill_path(shape, &paint(*color), FillRule::Winding, t, mask);
+                canvas.fill_path(shape, &paint(*color), *rule, t, mask);
             }
-            Command::Stroke(shape, color, width) => {
-                let stroke = Stroke {
-                    width: *width,
-                    ..Default::default()
-                };
-                canvas.stroke_path(shape, &paint(*color), &stroke, ts, mask);
+            Command::Stroke(shape, color, stroke) => {
+                canvas.stroke_path(shape, &paint(*color), stroke, ts, mask)
             }
-            Command::Clip(shape, children) => {
+            Command::Clip(shape, rule, children) => {
                 observe(Surface::Mask, canvas.width(), canvas.height());
                 let mut next = Mask::new(canvas.width(), canvas.height()).ok_or(Error::Geometry)?;
-                next.fill_path(shape, FillRule::Winding, true, ts);
+                next.fill_path(shape, *rule, true, ts);
                 if let Some(parent) = mask {
                     for (dst, &src) in next.data_mut().iter_mut().zip(parent.data()) {
                         *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
@@ -331,8 +341,36 @@ fn finite((x, y): Point) -> bool {
     x.is_finite() && y.is_finite()
 }
 
+fn rule(input: &Path) -> FillRule {
+    if matches!(
+        input,
+        Path::Curve {
+            rule: inkfacet_scene::Rule::EvenOdd,
+            ..
+        }
+    ) {
+        FillRule::EvenOdd
+    } else {
+        FillRule::Winding
+    }
+}
+
 fn path(input: &Path) -> Result<tiny_skia::Path, Error> {
     match input {
+        Path::Curve { segments, .. } => {
+            use inkfacet_scene::Segment::*;
+            let mut path = PathBuilder::new();
+            for &seg in segments {
+                match seg {
+                    Move((x, y)) => path.move_to(x, y),
+                    Line((x, y)) => path.line_to(x, y),
+                    Quad((a, b), (x, y)) => path.quad_to(a, b, x, y),
+                    Cubic((a, b), (c, d), (x, y)) => path.cubic_to(a, b, c, d, x, y),
+                    Close => path.close(),
+                }
+            }
+            path.finish().ok_or(Error::Geometry)
+        }
         Path::Circle {
             center: (x, y),
             radius,

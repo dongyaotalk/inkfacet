@@ -8,8 +8,48 @@ pub type Point = (f32, f32);
 /// Straight RGBA in sRGB order.
 pub type Color = [u8; 4];
 
+/// [a,b,c,d,e,f] maps (x,y) to (a*x+c*y+e, b*x+d*y+f).
+#[derive(Clone, Copy, Debug)]
+pub struct Affine(pub [f32; 6]);
+
+#[derive(Clone, Copy, Debug)]
+pub enum Rule {
+    NonZero,
+    EvenOdd,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Segment {
+    Move(Point),
+    Line(Point),
+    Quad(Point, Point),
+    Cubic(Point, Point, Point),
+    Close,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Cap {
+    Butt,
+    Round,
+    Square,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Join {
+    Miter,
+    Round,
+    Bevel,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct StrokeStyle {
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    pub miter_limit: f32,
+}
+
 #[derive(Clone, Debug)]
 pub enum Path {
+    Curve { segments: Vec<Segment>, rule: Rule },
     Circle { center: Point, radius: f32 },
     Polyline { points: Vec<Point>, closed: bool },
 }
@@ -22,6 +62,11 @@ pub struct Glyph {
 
 #[derive(Debug)]
 pub enum Item {
+    Group {
+        transform: Affine,
+        items: Vec<Item>,
+    },
+    StyledStroke(Path, Color, StrokeStyle),
     Fill(Path, Color),
     Stroke(Path, Color, f32),
     Clip(Path, Vec<Item>),
@@ -99,6 +144,7 @@ pub enum Error {
     Glyph { font: usize, id: u16 },
     Image(usize),
     ClipDepth,
+    GroupDepth,
     Encoding,
 }
 
@@ -120,6 +166,7 @@ impl fmt::Display for Error {
             Self::Font(id) => write!(f, "missing or invalid font {id}"),
             Self::Glyph { font, id } => write!(f, "missing outline for glyph {id} in font {font}"),
             Self::Image(id) => write!(f, "missing or invalid image {id}"),
+            Self::GroupDepth => write!(f, "more than 32 transform groups"),
             Self::ClipDepth => write!(f, "more than eight nested clips"),
             Self::Encoding => write!(f, "failed to encode PNG"),
         }
