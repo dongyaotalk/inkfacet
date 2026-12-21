@@ -22,7 +22,7 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 ## Initial contributions
 
 - Measure edge differences after moving objects relative to the fixed grid.
-- Measure cold zoom and distant pans on a longer page, including first draw and peak RSS.
+- Repeat the [long-page experiment](decisions/0006-long-page.md) on imported pages.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。冷启动与跨倍率成本仍需优化，整页导入待决策。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，整页导入待决策。
