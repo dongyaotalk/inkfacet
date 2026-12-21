@@ -39,6 +39,8 @@ Open both files in the current directory. The same 960 × 540 pt page becomes a 
 
 The Rust interfaces are experimental. Use trusted inputs. PDF and EPUB import, browser reflow, GPU drawing, variable fonts and color glyphs are outside the current scope.
 
+[Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page.
+
 ## Contribute with or without AI
 
 **Building, rendering and testing require no model account.** For coding assistance, choose a client and configure the model and credentials in that client. The repository supplies shared instructions and an optional DeepSeek launcher.

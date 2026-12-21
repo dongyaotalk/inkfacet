@@ -1,5 +1,6 @@
 //! CPU drawing for trusted, in-memory scenes.
 mod grid;
+mod index;
 mod prepare;
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
 use prepare::Command;
@@ -158,7 +159,7 @@ impl PreparedPage {
             return Err(Error::Geometry);
         }
         let scale = Transform::from_scale(request.scale, request.scale);
-        preflight(&self.commands, scale)?;
+        let index = index::Index::checked(&self.commands, scale)?;
         let direct = full == r && r.width <= grid::STEP && r.height <= grid::STEP;
         let target_bytes = u64::from(r.width) * u64::from(r.height) * 4;
         let single = limits.max_surface_bytes.min(isize::MAX as u64);
@@ -200,7 +201,15 @@ impl PreparedPage {
                 let [red, green, blue, alpha] = self.background;
                 p.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
                 let transform = scale.post_translate(-(area.x as f32), -(area.y as f32));
-                draw(p, &self.commands, transform, None, observer)
+                draw(
+                    p,
+                    &self.commands,
+                    transform,
+                    None,
+                    observer,
+                    &mut index.cursor(area),
+                    false,
+                )
             };
             if direct {
                 rasterize(&mut target, &mut observe)?;
@@ -233,63 +242,30 @@ fn bounds(shape: &tiny_skia::Path, ts: Transform) -> Result<tiny_skia::Rect, Err
     shape.bounds().transform(ts).ok_or(Error::Geometry)
 }
 
-fn preflight(items: &[Command], ts: Transform) -> Result<(), Error> {
-    for item in items {
-        let rect = match item {
-            Command::Group(local, children) => {
-                let t = ts.pre_concat(*local);
-                let det = t.sx * t.sy - t.kx * t.ky;
-                if !t.is_valid() || !det.is_finite() || det == 0. {
-                    return Err(Error::Geometry);
-                }
-                preflight(children, t)?;
-                continue;
-            }
-            Command::Fill(shape, _, placement, _) => bounds(shape, ts.pre_concat(*placement))?,
-            Command::Stroke(shape, _, style) => {
-                let (sx, sy) = ts.get_scale();
-                let extent = style.width * sx.max(sy) * style.miter_limit;
-                if !extent.is_finite() || extent > 16777216. {
-                    return Err(Error::Geometry);
-                }
-                bounds(shape, ts)?
-            }
-            Command::Clip(shape, _, children) => {
-                preflight(children, ts)?;
-                bounds(shape, ts)?
-            }
-            Command::Image(src, placement) => {
-                let t = ts.pre_concat(*placement);
-                if !t.is_valid() {
-                    return Err(Error::Geometry);
-                }
-                tiny_skia::Rect::from_xywh(0., 0., src.width() as f32, src.height() as f32)
-                    .and_then(|b| b.transform(t))
-                    .ok_or(Error::Geometry)?
-            }
-        };
-        if [rect.left(), rect.right(), rect.top(), rect.bottom()]
-            .iter()
-            .any(|x| x.abs() > 16777216.)
-        {
-            return Err(Error::Geometry);
-        }
-    }
-    Ok(())
-}
-
 fn draw(
     canvas: &mut Pixmap,
     items: &[Command],
     ts: Transform,
     mask: Option<&Mask>,
     observe: &mut dyn FnMut(Surface, u32, u32),
+    cursor: &mut index::Cursor<'_>,
+    parent_indexed: bool,
 ) -> Result<(), Error> {
+    let indexed = index::enabled(items, parent_indexed);
     for item in items {
+        if indexed && cursor.skip() {
+            continue;
+        }
         match item {
-            Command::Group(local, children) => {
-                draw(canvas, children, ts.pre_concat(*local), mask, observe)?
-            }
+            Command::Group(local, children) => draw(
+                canvas,
+                children,
+                ts.pre_concat(*local),
+                mask,
+                observe,
+                cursor,
+                indexed,
+            )?,
             Command::Fill(shape, color, placement, rule) => {
                 let t = ts.pre_concat(*placement);
                 let b = bounds(shape, t)?;
@@ -314,7 +290,7 @@ fn draw(
                         *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
                     }
                 }
-                draw(canvas, children, ts, Some(&next), observe)?;
+                draw(canvas, children, ts, Some(&next), observe, cursor, indexed)?;
             }
             Command::Image(pix, placement) => {
                 canvas.draw_pixmap(

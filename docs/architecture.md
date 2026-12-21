@@ -41,3 +41,5 @@ The [isolated tool](../tools/reference/README.md) compares retained Typst pages 
 Each group maps local points to its parent by `(ax + cy + e, bx + dy + f)`. The page scale and tile translation apply last. Groups restore the incoming transform on return. Singular transforms and more than 32 nested groups fail. Clip depth is counted independently. The same nonzero or even-odd rule applies when a curve is painted or used as a mask. Quadratic and cubic segments use absolute local coordinates. Solid strokes have local widths, caps, joins and miter limits. Dashed strokes are outside this subset.
 
 [Geometry tests](../crates/render-cpu/tests/geometry.rs) check the intersection of two transformed clips against hand-computed coordinates, transparent PNG samples after decoding to premultiplied pixels, curved strokes across cells and failure before target allocation.
+
+[Long-page preflight](decisions/0006-long-page.md) builds a request-local bounds index for lists of at least 32 commands and their descendants. It retains paint order and skips disjoint subtrees before mask allocation. Its storage is linear in indexed commands and separate from surface limits.
