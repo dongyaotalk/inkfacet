@@ -1024,6 +1024,9 @@ dependencies = [
 name = "inkfacet-import-typst"
 version = "0.1.0-dev"
 dependencies = [
+ "inkfacet-render-cpu",
+ "inkfacet-scene",
+ "tiny-skia",
  "typst",
  "typst-assets",
  "typst-layout",

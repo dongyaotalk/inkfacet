@@ -1,4 +1,8 @@
 //! Controlled project compilation for trusted local Typst documents.
+mod geometry;
+mod image;
+mod import;
+pub use import::{Counts, ImportLimits, Imported, Problem};
 use typst_layout::{Page, PagedDocument};
 
 pub struct Document {
@@ -23,6 +27,11 @@ impl Document {
 
 #[derive(Debug)]
 pub enum Error {
+    Import {
+        page: usize,
+        path: String,
+        problem: Problem,
+    },
     Input(String),
     Font(String),
     Compile {
@@ -84,6 +93,22 @@ pub fn compile(input: &Path, options: &Options) -> Result<Document, Error> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Import {
+                page,
+                path,
+                problem,
+            } => {
+                write!(f, "import page {page} at {path}: ")?;
+                match problem {
+                    Problem::Unsupported(kind) => write!(f, "unsupported {kind}"),
+                    Problem::Invalid(what) => write!(f, "{what}"),
+                    Problem::Limit {
+                        kind,
+                        requested,
+                        limit,
+                    } => write!(f, "{kind} needs {requested}, limit is {limit}"),
+                }
+            }
             Self::Input(message) => write!(f, "input: {message}"),
             Self::Font(message) => write!(f, "font: {message}"),
             Self::Page { physical, count } => {

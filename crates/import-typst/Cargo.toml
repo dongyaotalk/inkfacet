@@ -13,3 +13,8 @@ workspace = true
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
 typst-assets = { version = "=0.15.1", features = ["fonts"] }
+inkfacet-scene.workspace = true
+
+[dev-dependencies]
+inkfacet-render-cpu.workspace = true
+tiny-skia.workspace = true
