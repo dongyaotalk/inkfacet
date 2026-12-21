@@ -1,0 +1,174 @@
+use inkfacet_render_cpu::{Limits, Raster};
+use inkfacet_scene::Region;
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+const CHUNK: usize = 4096;
+
+pub fn check_budget(r: Region, limits: Limits) -> Result<(), String> {
+    let row = u64::from(r.width) * 4;
+    let target = row
+        .checked_mul(u64::from(r.height))
+        .ok_or("target byte overflow")?;
+    if target > limits.max_surface_bytes {
+        return Err(format!(
+            "target needs {target} bytes, surface limit is {}",
+            limits.max_surface_bytes
+        ));
+    }
+    // Target, one straight RGBA row, png 0.18.1's previous, current and
+    // filtered rows and one IDAT chunk. Compressor internals are separate.
+    let live = target
+        .checked_add(row * 4 + CHUNK as u64)
+        .ok_or("PNG byte overflow")?;
+    if live > limits.max_work_bytes {
+        return Err(format!(
+            "PNG encoding needs {live} bytes, limit is {}",
+            limits.max_work_bytes
+        ));
+    }
+    Ok(())
+}
+
+// png's chunk writer can flush during Drop. Keep those errors visible
+// even if a later write (for instance IEND) would have succeeded.
+struct Checked<W>(W, Option<io::Error>);
+impl<W: Write> Write for Checked<W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.1.is_none() {
+            self.1 = self.0.write_all(data).err()
+        }
+        self.flush_error()?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.1.is_none() {
+            self.1 = self.0.flush().err()
+        }
+        self.flush_error()
+    }
+}
+impl<W> Checked<W> {
+    fn flush_error(&self) -> io::Result<()> {
+        match &self.1 {
+            Some(e) => Err(io::Error::new(e.kind(), e.to_string())),
+            None => Ok(()),
+        }
+    }
+}
+
+fn encode(file: impl Write, raster: &Raster) -> io::Result<()> {
+    let mut sink = Checked(file, None);
+    let (w, h) = raster.size();
+    let mut encoder = png::Encoder::new(&mut sink, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    let mut stream = writer.stream_writer_with_size(CHUNK)?;
+    let stride = w as usize * 4;
+    let mut row = Vec::with_capacity(stride);
+    for source in raster.pixels().chunks_exact(stride) {
+        row.clear();
+        for &[r, g, b, a] in source.as_chunks::<4>().0 {
+            let color = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, a)
+                .ok_or_else(|| io::Error::other("invalid premultiplied pixel"))?
+                .demultiply();
+            row.extend_from_slice(&[color.red(), color.green(), color.blue(), a]);
+        }
+        stream.write_all(&row)?;
+    }
+    stream.finish()?;
+    writer.finish()?;
+    sink.flush_error()
+}
+
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_file(&self.0) {
+            eprintln!("warning: cannot remove {}: {e}", self.0.display());
+        }
+    }
+}
+
+fn publish(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    for id in 0..128 {
+        let name = path.with_file_name(format!(".inkfacet-{}-{id}.tmp", std::process::id()));
+        let handle = match File::create_new(&name) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let temp = Temp(name);
+        let mut file = handle;
+        write(&mut file)?;
+        file.sync_all()?;
+        drop(file);
+        // Unlike rename, this never replaces a destination created mid-write.
+        return fs::hard_link(&temp.0, path);
+    }
+    Err(io::Error::other("could not reserve a temporary file"))
+}
+
+pub fn save(path: &Path, raster: &Raster) -> io::Result<()> {
+    publish(path, |file| {
+        encode(file, raster).map_err(|e| io::Error::new(e.kind(), format!("PNG encoding: {e}")))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transient_idat_error_cannot_publish_a_truncated_png() {
+        struct FailOnce(bool);
+        impl Write for FailOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if !self.0 && bytes == b"IDAT" {
+                    self.0 = true;
+                    return Err(io::Error::other("injected write failure"));
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let page = crate::demo::circle_and_chord().unwrap();
+        let raster = inkfacet_render_cpu::render(
+            &page,
+            inkfacet_scene::Request {
+                scale: 0.1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut sink = FailOnce(false);
+        let result = encode(&mut sink, &raster);
+        assert!(sink.0 && result.is_err());
+    }
+
+    #[test]
+    fn failed_write_and_late_destination_leave_no_partial_file() {
+        let dir = std::env::temp_dir().join(format!("inkfacet-output-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("output.png");
+        let interrupted = publish(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(io::Error::other("interrupted"))
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let race = publish(&path, |file| {
+            file.write_all(b"ours")?;
+            fs::write(&path, b"existing")
+        });
+        assert!(race.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

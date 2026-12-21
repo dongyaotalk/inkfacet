@@ -5,32 +5,43 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-**Draw a page once, then zoom in on any part of it.** InkFacet is a Rust library for building document previews and readers. Give it a page with text, formulas, diagrams and images already in position. It draws the whole page or just the visible rectangle on the CPU and returns pixels or a PNG.
+**InkFacet turns a Typst page into a PNG and lets readers draw just the visible part of a page.** Use the CLI for a preview or illustration. Use the Rust library to keep the layout and redraw a region as the reader pans or zooms.
 
-Imagine a reader zooming in on the square root in this geometry lesson. You can redraw the formula at a higher resolution while keeping the chord and labels at the same page coordinates. No new layout pass or intermediate PDF is needed.
+InkFacet rendered this image directly from [a short geometry lesson](examples/chord.typ). Typst positions the text and math. InkFacet draws the glyphs, paths and images on the CPU. A reader can zoom in on the square root without moving the diagram or generating an intermediate PDF.
 
-![Circle and chord. A Chinese geometry lesson with a labeled diagram and the formula for chord length.](examples/circle-and-chord.png)
+![Circle and chord. A Chinese explanation and the chord length formula appear beside a circle, radius and chord.](examples/chord.png)
 
-*The built-in example uses [hand-positioned objects](crates/cli/src/demo.rs). This early preview differs slightly at antialiased edges from current output.*
+## Export your first page
 
-## Try the example
-
-Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads dependencies. The sample font is included.
+Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads and compiles Typst and other dependencies. Sample fonts are bundled.
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
 cd inkfacet
-cargo run --locked -- demo circle.png
-cargo run --locked -- demo circle-2x.png --scale 2
+cargo run --locked -- render examples/chord.typ chord.png
+cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 ```
 
-Open both files in the current directory. The same 960 × 540 pt page becomes a 960 × 540 or 1920 × 1080 pixel image. Scale is pixels per point. Choose new names on a second run. Existing files are protected.
+Open the two PNGs in the current directory. At the default 2 pixels per point the 400 × 200 pt page gives the 800 × 400 image above. The second command produces 1600 × 800 pixels. Use an output directory on a filesystem that supports hard links. Choose new filenames for repeat runs. Existing files are protected.
+
+### Try your own document
+
+Replace `examples/chord.typ` with a trusted local entry file. Its parent directory is the project root. InkFacet compiles the document and exports one physical page without bleed.
+
+| Option | Meaning and defaults |
+| --- | --- |
+| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2. |
+| `--font-dir` | Add static fonts from one directory. The Chinese sample font has very limited coverage. For your own text, supply fonts and set the family in the source. |
+| `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB by default. Imported font and image copies share 128 MiB. Pass both limits in bytes. |
+| `--max-pixels`, `--max-work-bytes` | Defaults are 16,777,216 pixels and 128 MiB of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
+
+The importer handles static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs. Image scaling uses nearest-neighbor sampling. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
 
 ## Choose an entry point
 
 | Goal | Start here |
 | --- | --- |
-| Produce a sample PNG | The CLI currently draws only the built-in page. The target limit is 16,777,216 pixels. |
+| Explore the CLI | Run `cargo run --locked -- --help` for options or `cargo run --locked -- demo circle.png` for the [hand-built scene](examples/README.md). |
 | Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
 | Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
 | Import a Typst page in Rust | [Compile](crates/import-typst/src/lib.rs) a trusted project, then call [Document::import](crates/import-typst/src/import.rs) with a one-based physical page. The [complete sample](examples/chord.typ) includes native math, paths and a transparent PNG. |

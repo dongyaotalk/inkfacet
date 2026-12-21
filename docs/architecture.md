@@ -3,8 +3,9 @@
 A page knows where ink belongs. A renderer decides how to draw that ink at a requested scale. Reflow belongs to a layout engine upstream.
 
 ```text
-Today       demo builder ──► PageScene ──► render(page, request) ──► Raster ──► PNG
-Rust API    Typst World → PagedDocument → Page ──► importer ──► PageScene
+render    Typst World → PagedDocument → physical page → importer ┐
+demo      hand-positioned objects ──────────────────────────────┴─► PageScene
+CPU       PageScene → PreparedPage → whole page or region → Raster → PNG
 Later       structured source → templates → fixed layout or semantic HTML
 ```
 
@@ -12,8 +13,8 @@ Later       structured source → templates → fixed layout or semantic HTML
 | --- | --- | --- |
 | [scene](../crates/scene/src/lib.rs) | Geometry, paint order, typed resource slots, target checks and errors | Backends, UI frameworks and document compiler types |
 | [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels and PNG bytes | File access, shaping, fallback fonts and layout |
-| [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics and physical page selection | Rasterization and external exporters |
-| [cli](../crates/cli/src/main.rs) | A built-in scene, argument parsing, process exit and output file handling | Backend-specific rendering behavior |
+| [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics, physical page selection and scene conversion | Rasterization and external exporters |
+| [cli](../crates/cli/src/main.rs) | Command selection, an optional built-in scene, arguments, exit status and streaming PNG output | Backend-specific rendering behavior |
 
 ## Invariants
 
@@ -22,6 +23,8 @@ Coordinates are points from the top left, positive Y down. A positioned glyph re
 The background and shape colors are straight sRGB RGBA. Image resources and render buffers use tightly packed premultiplied RGBA8. Alpha is unpremultiplied once by PNG encoding. Commands run in order. Child clips intersect ancestor coverage and expire on return. At most eight clip levels are supported.
 
 Each positive scaled dimension is rounded once with a minimum of one pixel. A region is a nonempty half-open rectangle in full-page device pixels. Only the selected target counts against `max_pixels`. The [fixed grid](decisions/0003-grid.md) subtracts each cell origin after scaling and copies only the requested intersection. Tile and mask memory is separate from the target.
+
+The [CLI](decisions/0008-phase-c.md) streams straight RGBA rows into a temporary PNG file. The library also supports returning encoded bytes in memory. The CLI checks live raster surfaces and PNG buffers at separate stages.
 
 ## Typst boundary
 
