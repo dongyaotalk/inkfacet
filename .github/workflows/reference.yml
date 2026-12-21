@@ -4,6 +4,10 @@ on:
     paths: &inputs
       - 'tools/reference/**'
       - 'examples/fonts/**'
+      - 'examples/chapter/**'
+      - 'examples/chord.typ'
+      - 'examples/mark.png'
+      - 'crates/import-typst/**'
       - 'crates/scene/**'
       - 'crates/render-cpu/**'
       - '.github/workflows/reference.yml'
@@ -42,6 +46,11 @@ jobs:
           cargo -V
           cargo fmt --check
           sha256sum -c evidence/inputs.sha256
+          sha256sum -c evidence/m0c-inputs.sha256
+          python3 m0c.py --summarize evidence/m0c.tsv "$RUNNER_TEMP/recomputed.tsv"
+          diff -u evidence/m0c-summary.tsv "$RUNNER_TEMP/recomputed.tsv"
+          cargo check --locked --features peak_alloc
           cargo test --locked
           cargo run --locked -- "$RUNNER_TEMP/experiment"
           diff -u evidence/manifest.txt "$RUNNER_TEMP/experiment/manifest.txt"
+          cargo run --locked -- --compare-m0c "$RUNNER_TEMP/m0c"
