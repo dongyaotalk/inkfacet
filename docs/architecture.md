@@ -20,7 +20,7 @@ Coordinates are points from the top left, positive Y down. A positioned glyph re
 
 The background and shape colors are straight sRGB RGBA. Image resources and render buffers use tightly packed premultiplied RGBA8. Alpha is unpremultiplied once by PNG encoding. Commands run in order. Child clips intersect ancestor coverage and expire on return. At most eight clip levels are supported.
 
-Each positive scaled dimension is rounded once with a minimum of one pixel. A region is a nonempty half-open rectangle in full-page device pixels. Only the selected target counts against `max_pixels`. Its origin is subtracted after scaling. The renderer still traverses all items. It does not cache tiles or promise identical antialiasing at every seam.
+Each positive scaled dimension is rounded once with a minimum of one pixel. A region is a nonempty half-open rectangle in full-page device pixels. Only the selected target counts against `max_pixels`. The [fixed grid](decisions/0003-grid.md) subtracts each cell origin after scaling and copies only the requested intersection. Tile and mask memory is separate from the target.
 
 ## Next boundary
 

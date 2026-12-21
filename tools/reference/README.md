@@ -88,3 +88,7 @@ Full includes cropping. Window includes constructing the translated frame. Owned
 | large | 1.842 / 2.918 | 2.146 / 4.285 |
 
 Fixed repeats 2× and zoom cycles 1, 2, 4, 2. For large these columns instead repeat the first origin and alternate the two origins. Its slowest panning sample was 78.187 ms. No latency guarantee follows from this single-host trial. See the [phase decision](../../docs/decisions/0002-phase-a.md).
+
+## B0 · Same-page reassembly
+
+The A sections above document historical measurements at commit 3a466fd. The current command enforces exact equality on the small scene and on the 464 × 480 overlapping pixels after panning. The large-versus-small comparison translates all objects by 8,000 device pixels on a different page, changing their alignment with the grid. See [B0 records](evidence/b-grid.txt) and [the allocation tradeoff](../../docs/decisions/0003-grid.md). Run `cargo test --locked -p inkfacet-render-cpu --test seams` in the root workspace to check four asymmetric pieces and line continuity.

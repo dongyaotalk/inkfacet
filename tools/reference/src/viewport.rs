@@ -173,9 +173,10 @@ fn small(out: &std::path::Path, log: &mut String) {
             let actual = draw(Some(region));
             let diff = difference(&expected, &actual, &format!("{scale} {layer}"), log);
             assert!(actual.data().iter().any(|&c| c < 200));
-            if layer == "simple" {
-                assert_eq!(actual.data(), expected.data());
-            }
+            assert!(
+                actual.data() == expected.data(),
+                "{scale} {layer} crop mismatch"
+            );
             if layer == "all" {
                 for margin in [8, 24] {
                     let padded = Region {
@@ -192,6 +193,7 @@ fn small(out: &std::path::Path, log: &mut String) {
                             ..region
                         },
                     );
+                    assert!(expected.data() == inner.data());
                     difference(&expected, &inner, &format!("{scale} padded {margin}"), log);
                 }
                 if scale == 1.25 {
@@ -242,6 +244,7 @@ fn large(out: &std::path::Path, log: &mut String) {
         },
     )
     .unwrap());
+    let mut previous: Option<Pixmap> = None;
     for pan in [false, true] {
         let r = large_region(pan);
         let mut events = vec![];
@@ -254,10 +257,11 @@ fn large(out: &std::path::Path, log: &mut String) {
             |k, w, h| events.push((k, w, h)),
         )
         .unwrap();
-        assert_eq!(
-            events,
-            [(Surface::Target, 512, 512), (Surface::Mask, 512, 512)]
-        );
+        assert_eq!(events[0], (Surface::Target, 512, 512));
+        assert_eq!(events.len(), 19);
+        for pair in events[1..].chunks_exact(2) {
+            assert_eq!(pair, [(Surface::Tile, 304, 304), (Surface::Mask, 304, 304)]);
+        }
         assert_eq!(result.pixels().len(), 1048576);
         let actual = pix(&result);
         let expected = replay::crop(
@@ -271,7 +275,7 @@ fn large(out: &std::path::Path, log: &mut String) {
         let label = if pan { "pan" } else { "large" };
         writeln!(
             log,
-            "{label} origin=({}, {}) {events:?} target=1048576 mask=262144 layers=0",
+            "{label} origin=({}, {}) target=1048576 cells=9 tile=369664 mask=92416 peak=1510656",
             r.x, r.y
         )
         .unwrap();
@@ -288,6 +292,29 @@ fn large(out: &std::path::Path, log: &mut String) {
         assert_eq!(sample(150, 136).red(), 127);
         assert_eq!(sample(112, 112).green(), 255);
         actual.save_png(out.join(format!("{label}.png"))).unwrap();
+        if let Some(first) = &previous {
+            let left = replay::crop(
+                first,
+                Region {
+                    x: 48,
+                    y: 32,
+                    width: 464,
+                    height: 480,
+                },
+            );
+            let right = replay::crop(
+                &actual,
+                Region {
+                    x: 0,
+                    y: 0,
+                    width: 464,
+                    height: 480,
+                },
+            );
+            assert!(left.data() == right.data());
+            difference(&left, &right, "pan overlap", log);
+        }
+        previous = Some(actual);
     }
 }
 

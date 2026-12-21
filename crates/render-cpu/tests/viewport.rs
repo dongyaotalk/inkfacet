@@ -37,12 +37,16 @@ fn allocation_events_follow_target_validation_and_local_clip_sizes() {
     });
     let raster = render_observed(&page, request, |kind, w, h| events.push((kind, w, h))).unwrap();
     assert_eq!(raster.size(), (512, 256));
-    assert_eq!(
-        events,
-        [
-            (Surface::Target, 512, 256),
-            (Surface::Mask, 512, 256),
-            (Surface::Mask, 512, 256)
-        ]
-    );
+    assert_eq!(events[0], (Surface::Target, 512, 256));
+    assert_eq!(events.len(), 1 + 6 * 3);
+    for cell in events[1..].as_chunks::<3>().0 {
+        assert_eq!(
+            cell,
+            &[
+                (Surface::Tile, 304, 304),
+                (Surface::Mask, 304, 304),
+                (Surface::Mask, 304, 304)
+            ]
+        );
+    }
 }

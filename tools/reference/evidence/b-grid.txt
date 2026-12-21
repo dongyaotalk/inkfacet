@@ -1,0 +1,26 @@
+1.25 simple 160x160 changed=0 edge=0 max=0
+1.25 lines 160x160 changed=0 edge=0 max=0
+1.25 text 160x160 changed=0 edge=0 max=0
+1.25 image 160x160 changed=0 edge=0 max=0
+1.25 all 160x160 changed=0 edge=0 max=0
+1.25 padded 8 160x160 changed=0 edge=0 max=0
+1.25 padded 24 160x160 changed=0 edge=0 max=0
+2 simple 256x256 changed=0 edge=0 max=0
+2 lines 256x256 changed=0 edge=0 max=0
+2 text 256x256 changed=0 edge=0 max=0
+2 image 256x256 changed=0 edge=0 max=0
+2 all 256x256 changed=0 edge=0 max=0
+2 padded 8 256x256 changed=0 edge=0 max=0
+2 padded 24 256x256 changed=0 edge=0 max=0
+16384x16384 target=1073741824 limit=33554432 rejected, surface requests=0
+large origin=(8128, 8128) target=1048576 cells=9 tile=369664 mask=92416 peak=1510656
+large 512x512 changed=86 edge=0 max=16
+pan origin=(8176, 8160) target=1048576 cells=9 tile=369664 mask=92416 peak=1510656
+pan 512x512 changed=95 edge=0 max=16
+pan overlap 464x480 changed=0 edge=0 max=0
+official 1 column 224x150 changed=0 edge=0 max=0
+official 1 diagram 48x48 changed=48 edge=39 max=58
+official 2 column 448x300 changed=42 edge=0 max=1
+official 2 diagram 96x96 changed=31 edge=4 max=48
+official 4 column 896x600 changed=223 edge=0 max=1
+official 4 diagram 192x192 changed=45 edge=3 max=64

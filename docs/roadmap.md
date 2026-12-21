@@ -1,6 +1,6 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. The hand-built scene demonstrates a portion of M0. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. Seamless tiling and production import remain open.
+**Current status** · Development snapshot. The hand-built scene demonstrates a portion of M0. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. Production import remains open.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
@@ -17,8 +17,8 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 
 ## Initial contributions
 
-- Isolate the remaining thin-line and clip differences in the [A3 views](../tools/reference/evidence/viewport.txt).
+- Measure edge differences after moving objects relative to the fixed grid.
 - Verify explicit errors for unsupported glyph outlines and deeply nested clips.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。接缝仍有误差，整页导入待决策。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接，整页导入待决策。
