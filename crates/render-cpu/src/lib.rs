@@ -1,4 +1,5 @@
 //! CPU drawing for trusted, in-memory scenes.
+mod grid;
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
@@ -32,6 +33,7 @@ pub fn render(page: &PageScene, request: Request) -> Result<Raster, Error> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
     Target,
+    Tile,
     Mask,
 }
 
@@ -43,8 +45,35 @@ pub fn render_observed(
     mut observe: impl FnMut(Surface, u32, u32),
 ) -> Result<Raster, Error> {
     let r = request.target(page.size)?;
+    let full = Request {
+        region: None,
+        max_pixels: u64::MAX,
+        ..request
+    }
+    .target(page.size)?;
     observe(Surface::Target, r.width, r.height);
-    let mut canvas = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
+    let mut target = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
+    for cell in grid::cells(full, r) {
+        let area = cell.surface;
+        if area == r && r == full && r.width <= 256 && r.height <= 256 {
+            draw_cell(&mut target, page, request, r, &mut observe)?;
+        } else {
+            observe(Surface::Tile, area.width, area.height);
+            let mut tile = Pixmap::new(area.width, area.height).ok_or(Error::Geometry)?;
+            draw_cell(&mut tile, page, request, area, &mut observe)?;
+            cell.copy(&tile, &mut target, r);
+        }
+    }
+    Ok(Raster(target))
+}
+
+fn draw_cell(
+    canvas: &mut Pixmap,
+    page: &PageScene,
+    request: Request,
+    r: inkfacet_scene::Region,
+    observe: &mut impl FnMut(Surface, u32, u32),
+) -> Result<(), Error> {
     let [red, green, blue, alpha] = page.background;
     canvas.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
     let transform = Transform::from_row(
@@ -55,16 +84,8 @@ pub fn render_observed(
         -(r.x as f32),
         -(r.y as f32),
     );
-    draw(
-        &mut canvas,
-        page,
-        &page.items,
-        transform,
-        None,
-        0,
-        &mut observe,
-    )?;
-    Ok(Raster(canvas))
+    draw(canvas, page, &page.items, transform, None, 0, observe)?;
+    Ok(())
 }
 
 fn paint([r, g, b, a]: Color) -> Paint<'static> {
