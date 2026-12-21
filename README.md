@@ -35,7 +35,7 @@ Replace `examples/chord.typ` with a trusted local entry file. Its parent directo
 | `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB by default. Imported font and image copies share 128 MiB. Pass both limits in bytes. |
 | `--max-pixels`, `--max-work-bytes` | Defaults are 16,777,216 pixels and 128 MiB of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
 
-The importer handles static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs. Image scaling uses nearest-neighbor sampling. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
+The importer handles static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs. Ordinary PNGs use bilinear enlargement and area reduction along aligned axes. Select `scaling: "pixelated"` in Typst for nearest-neighbor sampling. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
 
 [Try a five-page Chinese chapter](examples/chapter/README.md) with fractions, radicals and sums. Open page four with `cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4`.
 

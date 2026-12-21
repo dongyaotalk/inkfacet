@@ -29,9 +29,6 @@ impl Builder {
         if source.icc().is_some() {
             return Err(at.unsupported("image color profile"));
         }
-        if matches!(image.scaling(), Smart::Custom(ImageScaling::Smooth)) {
-            return Err(at.unsupported("smooth image scaling"));
-        }
         self.counts.images += 1;
         let id = if let Some(&id) = self.images.get(source.data()) {
             id
@@ -67,10 +64,19 @@ impl Builder {
             self.images.insert(source.data().clone(), id);
             id
         };
-        Ok(Item::Image {
-            image: id,
-            origin: point(origin),
-            size: size(dimensions),
+        let origin = point(origin);
+        let size = size(dimensions);
+        Ok(match image.scaling() {
+            Smart::Custom(ImageScaling::Pixelated) => Item::Image {
+                image: id,
+                origin,
+                size,
+            },
+            Smart::Auto | Smart::Custom(ImageScaling::Smooth) => Item::SmoothImage {
+                image: id,
+                origin,
+                size,
+            },
         })
     }
 }

@@ -2,9 +2,11 @@
 mod grid;
 mod index;
 mod prepare;
+mod sampling;
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
 use prepare::Command;
 pub use prepare::{PreparedPage, Resources};
+use sampling::Sampling;
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, Size},
@@ -292,15 +294,8 @@ fn draw(
                 }
                 draw(canvas, children, ts, Some(&next), observe, cursor, indexed)?;
             }
-            Command::Image(pix, placement) => {
-                canvas.draw_pixmap(
-                    0,
-                    0,
-                    pix.as_ref().as_ref(),
-                    &Default::default(),
-                    ts.pre_concat(*placement),
-                    mask,
-                );
+            Command::Image(pix, placement, filter) => {
+                filter.draw(canvas, pix, ts.pre_concat(*placement), mask);
             }
         }
     }

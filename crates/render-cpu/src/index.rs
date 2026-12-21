@@ -75,7 +75,7 @@ impl Index {
                     self.visit(children, ts, error, indexed)?;
                     bounds(shape, ts)?
                 }
-                Command::Image(src, placement) => {
+                Command::Image(src, placement, _) => {
                     let t = ts.pre_concat(*placement);
                     if !t.is_valid() {
                         return Err(Error::Geometry);

@@ -9,7 +9,7 @@ pub(super) enum Command {
     Fill(Arc<Shape>, Color, Transform, FillRule),
     Stroke(Shape, Color, Stroke),
     Clip(Shape, FillRule, Vec<Command>),
-    Image(Arc<Pixmap>, Transform),
+    Image(Arc<Pixmap>, Transform, Sampling),
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,12 @@ impl Builder {
                     rule(shape),
                     self.compile(page, items)?,
                 )),
-                Item::Image {
+                Item::SmoothImage {
+                    image,
+                    origin,
+                    size,
+                }
+                | Item::Image {
                     image,
                     origin,
                     size,
@@ -131,7 +136,12 @@ impl Builder {
                     let pix = &self.pixels[self.images[*image]];
                     let placement = Transform::from_translate(origin.0, origin.1)
                         .pre_scale(size.0 / pix.width() as f32, size.1 / pix.height() as f32);
-                    out.push(Command::Image(Arc::clone(pix), placement));
+                    let filter = if matches!(item, Item::SmoothImage { .. }) {
+                        Sampling::Smooth
+                    } else {
+                        Sampling::Nearest
+                    };
+                    out.push(Command::Image(Arc::clone(pix), placement, filter));
                 }
                 Item::Glyphs {
                     font,
