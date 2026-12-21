@@ -1,6 +1,6 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. Production import remains open.
+**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. Scene conversion and CLI integration remain open.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
@@ -25,4 +25,4 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 - Repeat the [long-page experiment](decisions/0006-long-page.md) on imported pages.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，整页导入待决策。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，已开始第三阶段，完成本地编译与选页。

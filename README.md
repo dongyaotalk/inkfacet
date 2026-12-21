@@ -33,7 +33,7 @@ Open both files in the current directory. The same 960 × 540 pt page becomes a 
 | Produce a sample PNG | The CLI currently draws only the built-in page. The target limit is 16,777,216 pixels. |
 | Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
 | Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
-| Evaluate Typst input | The [separate experiment](tools/reference/README.md) compares a fixed text and math fragment with official images. Document import is still in development. |
+| Evaluate Typst input | The [separate experiment](tools/reference/README.md) compares a fixed text and math fragment with official images. The [Rust compiler adapter](crates/import-typst/src/lib.rs) can also compile trusted projects and select a physical page. Conversion to drawing commands is in development. |
 
 **Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
 

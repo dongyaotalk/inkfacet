@@ -3,13 +3,40 @@ yanked = "deny"
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib"]
-# Unicode license notices are required for these transitive font dependencies.
+# Additional permissions by dependency. See THIRD_PARTY.md.
 exceptions = [
+    { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    { crate = "icu_collator", allow = ["Unicode-3.0"] },
+    { crate = "icu_collator_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_collections", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_core", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_fallback", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_fallback_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_provider", allow = ["Unicode-3.0"] },
+    { crate = "icu_provider_blob", allow = ["Unicode-3.0"] },
+    { crate = "icu_segmenter", allow = ["Unicode-3.0"] },
+    { crate = "icu_segmenter_data", allow = ["Unicode-3.0"] },
+    { crate = "litemap", allow = ["Unicode-3.0"] },
+    { crate = "potential_utf", allow = ["Unicode-3.0"] },
+    { crate = "roman-numerals-rs", allow = ["0BSD"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
     { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "unicode-normalization", allow = ["Unicode-3.0"] },
+    { crate = "unicode-properties", allow = ["Unicode-3.0"] },
+    { crate = "writeable", allow = ["Unicode-3.0"] },
     { crate = "yoke", allow = ["Unicode-3.0"] },
     { crate = "yoke-derive", allow = ["Unicode-3.0"] },
     { crate = "zerofrom", allow = ["Unicode-3.0"] },
     { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerotrie", allow = ["Unicode-3.0"] },
+    { crate = "zerovec", allow = ["Unicode-3.0"] },
+    { crate = "zerovec-derive", allow = ["Unicode-3.0"] },
 ]
 
 [bans]

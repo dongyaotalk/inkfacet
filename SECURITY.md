@@ -10,6 +10,6 @@ Include the commit, platform, minimal synthetic input, observed behavior and imp
 
 ## Trust boundary
 
-The CLI only draws a built-in scene. The library expects trusted scenes and resources. The pixel limit covers the render target. Decoded assets, clip masks, temporary buffers, font parsing and encoding can consume additional memory. No process isolation, execution timeout or total-memory guarantee is provided. Do not expose this prototype as an untrusted document service.
+The CLI only draws a built-in scene. The [compiler adapter](docs/decisions/0007-typst.md) is for trusted, stable local input trees and fonts. Typst still depends indirectly on the unmaintained ttf-parser. File canonicalization assumes no concurrent filesystem changes. The library expects trusted scenes and resources. The pixel limit covers the render target. Decoded assets, clip masks, temporary buffers, font parsing and encoding can consume additional memory. No process isolation, execution timeout or total-memory guarantee is provided. Do not expose this prototype as an untrusted document service.
 
 安全问题请使用上方私密报告入口，勿将敏感文件、个人路径或漏洞细节贴到公开讨论区。当前版本只用于可信场景。

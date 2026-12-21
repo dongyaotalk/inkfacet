@@ -12,6 +12,7 @@ Later       structured source → templates → fixed layout or semantic HTML
 | --- | --- | --- |
 | [scene](../crates/scene/src/lib.rs) | Geometry, paint order, typed resource slots, target checks and errors | Backends, UI frameworks and document compiler types |
 | [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels and PNG bytes | File access, shaping, fallback fonts and layout |
+| [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics and physical page selection | Rasterization and external exporters |
 | [cli](../crates/cli/src/main.rs) | A built-in scene, argument parsing, process exit and output file handling | Backend-specific rendering behavior |
 
 ## Invariants
@@ -22,7 +23,9 @@ The background and shape colors are straight sRGB RGBA. Image resources and rend
 
 Each positive scaled dimension is rounded once with a minimum of one pixel. A region is a nonempty half-open rectangle in full-page device pixels. Only the selected target counts against `max_pixels`. The [fixed grid](decisions/0003-grid.md) subtracts each cell origin after scaling and copies only the requested intersection. Tile and mask memory is separate from the target.
 
-## Next boundary
+## Typst boundary
+
+[Compilation policy](decisions/0007-typst.md) defines the project root, explicit font set, fixed date and input limits.
 
 The first importer should use the complete Typst Page for background and dimensions, distinguish physical order from printed page numbers and enumerate every visible item. It must retain resource data independently of the compiler and fail on unsupported visible features. Keep links and reading positions separate from drawing. Official renderers may provide independent comparisons only.
 

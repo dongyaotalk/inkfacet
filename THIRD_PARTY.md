@@ -7,11 +7,15 @@
 
 ## Rust dependencies
 
-[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct external libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, and [skrifa](https://crates.io/crates/skrifa) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
+[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct rendering libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, and [skrifa](https://crates.io/crates/skrifa) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
 
 Use `cargo metadata --locked --format-version 1` for the complete resolved package list and declared licenses. [Dependency policy](deny.toml) is enforced by [CI](.github/workflows/dependencies.yml). Before distributing a binary, collect the actual copyright and license notices from the exact linked crates, including transitive dependencies. Include the font notice and license. A license identifier list alone is insufficient.
 
 The font parsing dependency graph includes yoke, yoke-derive, zerofrom, zerofrom-derive and unicode-ident under [Unicode-3.0](https://spdx.org/licenses/Unicode-3.0.html). The last also carries MIT OR Apache-2.0 terms. Preserve the corresponding upstream copyright and permission notices with distributed copies or their accompanying documentation.
+
+## Typst compilation
+
+[The adapter](crates/import-typst/Cargo.toml) directly depends on typst, typst-layout and typst-assets 0.15.1 (Apache-2.0). Its three selected fonts are InkFacet Sample, Libertinus Serif Regular and New Computer Modern Math Regular. The upstream fonts feature embeds additional assets. Retain the [full upstream notices](https://github.com/typst/typst-assets/blob/ab9eed7b046c6a29f6cdb8566f4b44fb46a2f57f/NOTICE) with any redistribution. The locked dependencies add Unicode-3.0 data and libraries, roman-numerals-rs (0BSD option) and ar_archive_writer (Apache-2.0 WITH LLVM-exception). See [per-crate license entries](deny.toml) and [parser risk](docs/decisions/0007-typst.md).
 
 ## Independent reference experiment
 
