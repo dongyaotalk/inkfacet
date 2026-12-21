@@ -5,63 +5,60 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-InkFacet is an experimental Rust renderer for fixed pages. Give it an owned scene of positioned glyphs, shapes and images. It can draw the entire page or a rectangular region on the CPU, with no PDF intermediary.
+**Draw a page once, then zoom in on any part of it.** InkFacet is a Rust library for building document previews and readers. Give it a page with text, formulas, diagrams and images already in position. It draws the whole page or just the visible rectangle on the CPU and returns pixels or a PNG.
 
-**Try the built-in page.** The preview below comes from the phase A CLI. The text and formula are positioned by hand. The [separate Typst experiment](tools/reference/README.md) compiles an original page and compares an independently redrawn text and math fragment to official reference images. The CLI still accepts only the built-in scene.
+Imagine a reader zooming in on the square root in this geometry lesson. You can redraw the formula at a higher resolution while keeping the chord and labels at the same page coordinates. No new layout pass or intermediate PDF is needed.
 
-![Circle and chord. A Chinese geometry page shows that a circle of radius 5 with a chord 3 units from its center has chord length 8.](examples/circle-and-chord.png)
+![Circle and chord. A Chinese geometry lesson with a labeled diagram and the formula for chord length.](examples/circle-and-chord.png)
 
-## Draw your first page
+*The built-in example uses [hand-positioned objects](crates/cli/src/demo.rs). This early preview differs slightly at antialiased edges from current output.*
 
-Install [Rust with rustup](https://rustup.rs/) and a native linker. The checkout pins Rust in [rust-toolchain.toml](rust-toolchain.toml). The first build downloads dependencies. The demo embeds a small font subset and needs no system fonts.
+## Try the example
+
+Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads dependencies. The sample font is included.
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
 cd inkfacet
 cargo run --locked -- demo circle.png
-```
-
-Open `circle.png` in the current directory. The default page is 960 × 540 pixels. Use a fresh filename on each run. Existing files are protected.
-
-```sh
 cargo run --locked -- demo circle-2x.png --scale 2
-cargo run --locked -- --help
 ```
 
-Scale is measured in pixels per point. The second image is 1920 × 1080. The CLI accepts only the bundled demo and limits the target to 16,777,216 pixels. It does not load documents, shape arbitrary text or accept untrusted input.
+Open both files in the current directory. The same 960 × 540 pt page becomes a 960 × 540 or 1920 × 1080 pixel image. Scale is pixels per point. Choose new names on a second run. Existing files are protected.
 
-## What works today
+## Choose an entry point
 
-| Layer | Available in the prototype |
+| Goal | Start here |
 | --- | --- |
-| [Scene](crates/scene/src/lib.rs) | Ordered drawing commands, owned resources and checked target dimensions |
-| [CPU renderer](crates/render-cpu/src/lib.rs) | Static outline glyphs, affine groups, circles, polylines, Bézier paths, stroke caps and joins, nested clips, premultiplied RGBA images and PNG encoding |
-| [Rust tests](crates/render-cpu/tests/raster.rs) | An example of drawing a 512 × 512 region of a 16,384 × 16,384 pixel page within a target budget |
-| [CLI sample](crates/cli/src/demo.rs) | A reproducible Chinese geometry plate at different scales |
+| Produce a sample PNG | The CLI currently draws only the built-in page. The target limit is 16,777,216 pixels. |
+| Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
+| Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
+| Evaluate Typst input | The [separate experiment](tools/reference/README.md) compares a fixed text and math fragment with official images. Document import is still in development. |
 
-The Rust interfaces are internal and may change. The target pixel limit does not cap total process memory. Typst, PDF, EPUB, Web reflow, GPU rendering and reader integration remain on the [roadmap](docs/roadmap.md).
+**Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
 
-[Phase A results](docs/decisions/0002-phase-a.md) include allocation traces for two panned viewports. Each used a 1 MiB target and 256 KiB mask. The [fixed grid](docs/decisions/0003-grid.md) now matches same-page crops exactly in the tested cases, with additional temporary tile storage.
+The Rust interfaces are experimental. Use trusted inputs. PDF and EPUB import, browser reflow, GPU drawing, variable fonts and color glyphs are outside the current scope.
 
-For repeated draws use [PreparedPage](crates/render-cpu/src/prepare.rs). An optional bounded view reuses visible cells while panning. See [measurements and memory limits](docs/decisions/0004-prepared.md).
+## Contribute with or without AI
 
-[Phase B results](docs/decisions/0005-phase-b.md) cover hand-placed formulas, combining marks and ordinary spaces. The renderer accepts positioned static outlines only. Variable, color, SVG and bitmap faces are outside this subset.
+**Building, rendering and testing require no model account.** For coding assistance, choose a client and configure the model and credentials in that client. The repository supplies shared instructions and an optional DeepSeek launcher.
 
-## Develop
+| Coding tool or model | Project entry point |
+| --- | --- |
+| OpenAI Codex | [AGENTS.md](AGENTS.md) |
+| Claude Code · Claude | [CLAUDE.md](CLAUDE.md) |
+| Gemini CLI · Gemini | [GEMINI.md](GEMINI.md) |
+| GitHub Copilot · Cursor | [Copilot](.github/copilot-instructions.md) · [Cursor](.cursor/rules/inkfacet.mdc) |
+| DeepSeek via Claude Code | [Session launcher and offline check](DEEPSEEK.md) |
+| Other clients or local models | Supply [the same instructions](AGENTS.md) in the session. |
+
+Keep secrets and private documents out of prompts. Review [data boundaries and task examples](docs/ai-workflow.md). Start with a [claimed Issue](WORKFLOW.md), then open one linked PR. Run the checks with Bash and Python 3.10+ before submission.
 
 ```sh
 cargo test --workspace --locked
 bash scripts/check.sh
 ```
 
-The full check uses Bash, Python 3.10+, Git, rustfmt and Clippy. It runs tests, builds the release CLI, exercises a successful render and an over-budget request, and checks local documentation and fixtures.
+## License and security
 
-Start with the [contributor guide](CONTRIBUTING.md), [AI-assisted development guide](docs/ai-workflow.md) or [security policy](SECURITY.md).
-
-## Coding with DeepSeek
-
-See [DeepSeek setup](DEEPSEEK.md) for a session-only Claude Code launcher and an offline check. Follow [AGENTS.md](AGENTS.md) and the [issue-first workflow](WORKFLOW.md). Claim the task before editing and run `bash scripts/check.sh` before the PR. Rendering requires no model credentials.
-
-## License
-
-Original code and documentation are available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The [sample font](examples/fonts/README.md) has its own SIL OFL 1.1 terms. See [third-party notices](THIRD_PARTY.md).
+Original work is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The [sample font](examples/fonts/README.md) uses SIL OFL 1.1. See [third-party notices](THIRD_PARTY.md) and [security reporting](SECURITY.md).
