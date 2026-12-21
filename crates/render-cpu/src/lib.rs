@@ -25,7 +25,25 @@ impl Raster {
 }
 
 pub fn render(page: &PageScene, request: Request) -> Result<Raster, Error> {
+    render_observed(page, request, |_, _, _| {})
+}
+
+/// Explicit CPU surfaces, excluding source resources and backend scratch memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Target,
+    Mask,
+}
+
+/// Report each surface request immediately before allocation, after budget checks.
+/// The callback receives the kind and dimensions in pixels, including repeated masks.
+pub fn render_observed(
+    page: &PageScene,
+    request: Request,
+    mut observe: impl FnMut(Surface, u32, u32),
+) -> Result<Raster, Error> {
     let r = request.target(page.size)?;
+    observe(Surface::Target, r.width, r.height);
     let mut canvas = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
     let [red, green, blue, alpha] = page.background;
     canvas.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
@@ -37,7 +55,15 @@ pub fn render(page: &PageScene, request: Request) -> Result<Raster, Error> {
         -(r.x as f32),
         -(r.y as f32),
     );
-    draw(&mut canvas, page, &page.items, transform, None, 0)?;
+    draw(
+        &mut canvas,
+        page,
+        &page.items,
+        transform,
+        None,
+        0,
+        &mut observe,
+    )?;
     Ok(Raster(canvas))
 }
 
@@ -81,6 +107,7 @@ fn draw(
     transform: Transform,
     mask: Option<&Mask>,
     depth: u8,
+    observe: &mut impl FnMut(Surface, u32, u32),
 ) -> Result<(), Error> {
     for item in items {
         match item {
@@ -106,6 +133,7 @@ fn draw(
                     return Err(Error::ClipDepth);
                 }
                 let clip = path(shape)?;
+                observe(Surface::Mask, canvas.width(), canvas.height());
                 let mut next = Mask::new(canvas.width(), canvas.height()).ok_or(Error::Geometry)?;
                 next.fill_path(&clip, FillRule::Winding, true, transform);
                 if let Some(parent) = mask {
@@ -113,7 +141,15 @@ fn draw(
                         *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
                     }
                 }
-                draw(canvas, page, children, transform, Some(&next), depth + 1)?;
+                draw(
+                    canvas,
+                    page,
+                    children,
+                    transform,
+                    Some(&next),
+                    depth + 1,
+                    observe,
+                )?;
             }
             Item::Glyphs {
                 font,

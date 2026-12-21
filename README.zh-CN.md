@@ -41,6 +41,8 @@ cargo run --locked -- --help
 
 Rust 接口尚未稳定，画布预算不代表整个进程的内存上限。通用文字塑形、Typst 导入、PDF、EPUB、网页重排、GPU 和阅读器集成都在[后续计划](docs/roadmap.md)中。
 
+[第一阶段实测](docs/decisions/0002-phase-a.md)记录了两个平移视口的分配。每次目标画布占 1 MiB，遮罩占 256 KiB。细线和裁剪边缘与整页裁切仍有像素差异。
+
 ## 参与开发
 
 ```sh
