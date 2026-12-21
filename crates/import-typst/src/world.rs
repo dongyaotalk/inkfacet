@@ -10,7 +10,7 @@ use typst::{
     Library, LibraryExt, World, WorldExt,
     diag::{FileError, FileResult, SourceDiagnostic},
     foundations::{Bytes, Datetime, Duration},
-    syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot},
+    syntax::{FileId, LinkedNode, RootedPath, Side, Source, VirtualPath, VirtualRoot, ast},
     text::{Font, FontBook},
     utils::LazyHash,
 };
@@ -152,6 +152,18 @@ impl Project {
                 && let Some((line, col)) = source.lines().byte_to_line_column(range.start)
             {
                 out.push_str(&format!(":{}:{}", line + 1, col + 1));
+                // Typst's decode error can omit the name of the broken asset.
+                // Report only an explicit literal, never arbitrary source text.
+                if let Some(leaf) = LinkedNode::new(source.root()).leaf_at(range.start, Side::After)
+                    && leaf
+                        .get()
+                        .cast::<ast::Ident>()
+                        .is_some_and(|id| id.as_str() == "image")
+                    && let Some(call) = leaf.parent().and_then(|p| p.get().cast::<ast::FuncCall>())
+                    && let Some(ast::Arg::Pos(ast::Expr::Str(name))) = call.args().items().next()
+                {
+                    out.push_str(&format!(" (image {:?})", name.get()));
+                }
             }
             out.push_str(": ");
         }

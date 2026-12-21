@@ -1,6 +1,6 @@
 # 0007 · Compile trusted local projects with Typst
 
-**Status** · Accepted for C1
+**Status** · Accepted for C1 and C2
 
 ## Problem and constraints
 

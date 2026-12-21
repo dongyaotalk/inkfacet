@@ -14,9 +14,9 @@ name = "inkfacet"
 path = "src/main.rs"
 
 [dependencies]
+inkfacet-import-typst.workspace = true
+png = "0.18"
 inkfacet-scene.workspace = true
 inkfacet-render-cpu.workspace = true
 skrifa.workspace = true
-
-[dev-dependencies]
 tiny-skia.workspace = true

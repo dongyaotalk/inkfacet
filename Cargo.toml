@@ -10,6 +10,7 @@ repository = "https://github.com/dongyaotalk/inkfacet"
 publish = false
 
 [workspace.dependencies]
+inkfacet-import-typst = { path = "crates/import-typst" }
 inkfacet-scene = { path = "crates/scene" }
 inkfacet-render-cpu = { path = "crates/render-cpu" }
 tiny-skia = "0.12"

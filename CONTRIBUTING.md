@@ -23,7 +23,7 @@ cargo test --locked -p inkfacet-render-cpu
 bash scripts/check.sh
 ```
 
-Without Bash, run the following commands and check a fresh demo output using the [README](README.md).
+Without Bash, run the following commands and check a fresh Typst page and demo output using the [README](README.md).
 
 ```sh
 python3 -m unittest discover -s scripts/tests

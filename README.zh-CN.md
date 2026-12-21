@@ -5,32 +5,43 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-**一页内容排好版，既能导出整页，也能单独放大其中一小块。** 墨棱是为文档预览器和阅读器开发的 Rust 绘制库。它接收已经定位的文字、公式、图形和图片，在 CPU 上绘制整页或屏幕可见区域，输出像素或 PNG。
+**墨棱把 Typst 文档的一页画成 PNG，也能为阅读器单独绘制屏幕上可见的部分。** 命令行适合导出插图和页面预览。Rust 库可以保留排版结果，平移或放大时只重绘需要的区域。
 
-比如，读者放大下面这道几何题的根号时，应用可以用更高分辨率重绘公式。弦和标注仍在原来的页面坐标上，整个过程无需重新排版或生成中间 PDF。
+下面是墨棱从[《圆与弦》源码](examples/chord.typ)直接生成的图片。Typst 负责文字排版和公式布局，墨棱在 CPU 上绘制字形、线条和图片。放大根号时，公式与右侧图形的相对位置保持不变，整个过程无需中间 PDF。
 
-![《圆与弦》用公式和带标注的圆说明半径、弦心距与弦长的关系。](examples/circle-and-chord.png)
+![圆与弦。左侧是中文讲解和弦长公式，右侧用圆、半径和弦说明几何关系。](examples/chord.png)
 
-*图为[手工定位的内置示例](crates/cli/src/demo.rs)。保留的早期预览与当前输出在少数抗锯齿边缘有差异。*
+## 导出第一张图
 
-## 生成上面的示例
-
-安装 [Rust](https://rustup.rs/) 和系统链接器。仓库[固定了工具链](rust-toolchain.toml)，首次构建会下载依赖，示例字体已随仓库提供。
+安装 [Rust](https://rustup.rs/) 和系统链接器。[工具链](rust-toolchain.toml)版本已固定，首次构建会下载并编译 Typst 等依赖，示例字体已备好。
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
 cd inkfacet
-cargo run --locked -- demo circle.png
-cargo run --locked -- demo circle-2x.png --scale 2
+cargo run --locked -- render examples/chord.typ chord.png
+cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 ```
 
-打开当前目录下的两张图。同一页宽 960 pt、高 540 pt，分别生成 960 × 540 和 1920 × 1080 像素的 PNG。倍率表示每点对应的像素数。再次运行时请更换输出文件名，程序会保护已有文件。
+打开当前目录的两张图片。原页为 400 × 200 pt，默认每点 2 像素，得到上图的 800 × 400 像素。第二条绘制命令输出 1600 × 800 像素。请使用支持硬链接的输出目录，重复运行时换一个文件名，程序会保护已有文件。
+
+### 换成自己的文档
+
+将 `examples/chord.typ` 换成可信本地工程的入口文件，入口所在目录就是项目根目录。程序编译完整文档，导出指定的一个物理页，不含出血。
+
+| 参数 | 用法和默认值 |
+| --- | --- |
+| `--page`、`--scale` | 物理页从 1 开始，与印刷页码无关。倍率可用小数，默认 2。 |
+| `--font-dir` | 从指定目录加载静态字体。内置中文字体只覆盖示例所需的少量字符，绘制自己的中文文档通常需要提供字体，并在源码中指定字体家族。 |
+| `--max-input-bytes`、`--max-resource-bytes` | 工程文件和外加字体默认共 64 MiB，导入时复制的字体与图片默认共 128 MiB，参数单位均为字节。 |
+| `--max-pixels`、`--max-work-bytes` | 默认 16,777,216 像素和 128 MiB 工作缓冲，单个绘制缓冲上限为 64 MiB。编译、解码等内存另计。 |
+
+支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG。放大图片使用最近邻采样。当前不搜索系统字体，不下载外部包。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 等会报错。详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 
 ## 按用途选择入口
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 生成示例 PNG | CLI 当前仅绘制内置页面，目标上限为 16,777,216 像素。 |
+| 查看命令说明或手写示例 | 用 `cargo run --locked -- --help` 查看选项，`cargo run --locked -- demo circle.png` 可绘制[手工定位的样例](examples/README.md)。 |
 | 在 Rust 程序里画一页 | 用 [PageScene](crates/scene/src/lib.rs) 组合已定位的静态字形、路径、裁剪和预乘图片，调用 [render](crates/render-cpu/src/lib.rs)，指定倍率和可选的局部区域。 |
 | 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
 | 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。 |
