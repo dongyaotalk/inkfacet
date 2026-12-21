@@ -20,3 +20,7 @@ unsafe_code = "forbid"
 
 [profile.dev]
 debug = 0
+
+# Remove when a crates.io release includes typst/citationberg#44.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
