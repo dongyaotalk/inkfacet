@@ -8,6 +8,8 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+inkfacet-import-typst = { path = "../../crates/import-typst" }
+peak_alloc = { version = "=0.3.0", optional = true }
 inkfacet-scene = { path = "../../crates/scene" }
 inkfacet-render-cpu = { path = "../../crates/render-cpu" }
 typst = "=0.15.1"
@@ -19,3 +21,7 @@ sha2 = "0.10"
 
 [profile.dev]
 debug = 0
+
+# Remove when a crates.io release includes typst/citationberg#44.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }

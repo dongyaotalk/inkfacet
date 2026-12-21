@@ -30,7 +30,7 @@ The [CLI](decisions/0008-phase-c.md) streams straight RGBA rows into a temporary
 
 [Compilation policy](decisions/0007-typst.md) defines the project root, explicit font set, fixed date and input limits.
 
-The [page importer](../crates/import-typst/src/import.rs) reads the full selected Page and copies drawing commands and resource data. The caller may drop the document before drawing. Each group maps its local frame into its parent, including any clip. Links and tags are counted separately. Unsupported visible features return the physical page and a zero-based frame path. Official output appears only in [comparison tests](../crates/import-typst/tests/import.rs).
+The [page importer](../crates/import-typst/src/import.rs) reads the full selected Page and copies drawing commands and resource data. The caller may drop the document before drawing. Each group maps its local frame into its parent, including any clip. Links and tags are counted separately. Unsupported visible features return the physical page and a zero-based frame path. Official output appears only in [comparison tests](../crates/import-typst/tests/import.rs) and the [isolated reference tool](../tools/reference/README.md).
 
 A future reflowable edition needs stable content identifiers and source-to-layout mappings. It cannot be derived reliably from raster output. PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).
 

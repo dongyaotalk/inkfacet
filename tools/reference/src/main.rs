@@ -1,4 +1,6 @@
 //! Independent, fixed-input experiments. Never link this tool into the CLI.
+mod compare;
+mod m0c;
 mod measure;
 mod replay;
 mod viewport;
@@ -134,6 +136,16 @@ fn references(out: &Path) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--compare-m0c")) {
+        let out = std::env::args_os().nth(2).expect("new output directory");
+        compare::run(Path::new(&out));
+        return;
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--m0c")) {
+        let mut args = std::env::args().skip(2);
+        m0c::run(&args.next().unwrap(), &args.next().unwrap());
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--measure")) {
         measure::run(&std::env::args().nth(2).expect("missing route"));
         return;

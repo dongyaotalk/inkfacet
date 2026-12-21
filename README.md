@@ -54,6 +54,8 @@ The Rust interfaces are experimental. Use trusted inputs. PDF and EPUB import, b
 
 [Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page.
 
+[Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. On the fourth page at 2×, median repeated CPU drawing took 35.45 ms here versus 1.34 ms with the retained Typst page on one Intel Mac.
+
 ## Contribute with or without AI
 
 **Building, rendering and testing require no model account.** For coding assistance, choose a client and configure the model and credentials in that client. The repository supplies shared instructions and an optional DeepSeek launcher.

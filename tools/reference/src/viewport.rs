@@ -114,8 +114,10 @@ fn difference(a: &Pixmap, b: &Pixmap, label: &str, log: &mut String) -> Pixmap {
     let (mut changed, mut edge, mut max) = (0u32, 0u32, 0u8);
     for (i, (p, q)) in a
         .data()
-        .chunks_exact(4)
-        .zip(b.data().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.data().as_chunks::<4>().0)
         .enumerate()
     {
         if p != q {
@@ -259,7 +261,7 @@ fn large(out: &std::path::Path, log: &mut String) {
         .unwrap();
         assert_eq!(events[0], (Surface::Target, 512, 512));
         assert_eq!(events.len(), 19);
-        for pair in events[1..].chunks_exact(2) {
+        for &pair in events[1..].as_chunks::<2>().0 {
             assert_eq!(pair, [(Surface::Tile, 304, 304), (Surface::Mask, 304, 304)]);
         }
         assert_eq!(result.pixels().len(), 1048576);

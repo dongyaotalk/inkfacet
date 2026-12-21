@@ -1,6 +1,6 @@
 # 圆与弦 · Independent Typst comparison
 
-This is a fixed-input experiment with its own [lockfile](Cargo.lock). The production CLI does not compile Typst or depend on this tool. Only run the embedded, trusted samples. The root dependency policy covers the production workspace. See the [separate notices](../../THIRD_PARTY.md) before redistributing tools.
+This is a fixed-input experiment with its own [lockfile](Cargo.lock). The CLI compiles Typst locally. Only this experiment links the official rasterizer and optional heap probe. Use the trusted samples in this repository. The root dependency policy covers the production workspace. See the [separate notices](../../THIRD_PARTY.md) before redistributing tools.
 
 ## A1 · Reproduce from the repository root
 
@@ -110,3 +110,25 @@ cargo run --release --locked --manifest-path tools/reference/Cargo.toml -- targe
 cat target/b-check/viewport.txt target/b-check/replay.txt
 bash tools/reference/measure.sh > target/b-times.tsv
 ```
+
+## M0c · Full pages, real text and working memory
+
+From the repository root, with new output directories, a release-capable Rust toolchain and Python 3.12 on macOS or Linux, run
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/reference"
+cargo run --locked --release --manifest-path tools/reference/Cargo.toml -- --compare-m0c target/m0c-images
+python3 tools/reference/m0c.py target/m0c-times
+python3 tools/reference/m0c.py --summarize tools/reference/evidence/m0c.tsv target/recomputed.tsv
+diff -u tools/reference/evidence/m0c-summary.tsv target/recomputed.tsv
+```
+
+The [comparison](src/compare.rs) draws the same compiled physical page with typst-render and the production importer/CPU. It checks four regions against the InkFacet full page separately. [Measurements](m0c.py) use five independent trials per route and sequence. Each normal process runs once with /usr/bin/time (GNU time on Linux). A separate build enables [peak_alloc 0.3.0](https://crates.io/crates/peak_alloc) under MIT. It changes reallocation behaviour, so its timings are discarded. Both builds use a single Rayon thread. The optional probe has no dependency path from the CLI.
+
+- [Raw rows](evidence/m0c.tsv) contain point and initial pixel dimensions, copied resource bytes, glyph counts and peak explicit surfaces on the first draw. Zero in these three fields on the official routes means uninstrumented. Heap and RSS columns are bytes. The Rust harness uses nanoseconds for timings.
+- [Stage and batch summary](evidence/m0c-summary.tsv) uses medians across five processes. Each total includes one local read and compilation, import where applicable, snapshot construction, document release and the first N draws. Each draw drops its target. PNG timing is a separate in-memory encode at the starting scale after all draws. The optional CLI columns measure the actual default export with streaming encoding, synchronization and publication including process launch and the time wrapper.
+- Each batch has 20 draws. Five additional warmups precede 50 samples. Pool 250 warm samples per sequence for median and nearest-rank P95. Fixed is 2 px/pt. Zoom repeats 2, 1, 4, 2. The scrolling chapter uses 1.25 in place of 1 to retain 512 px width. Giant uses 4 only.
+- Official and owned draw the full lesson. Crop, window and region produce the same 224 × 150 pt column by full raster then crop, shifted upstream frame, or direct prepared view. Chapter and official-chapter draw physical page 4 of 5. Scroll replaces the chapter page declaration and footer with a single auto-height page and alternates between its top and bottom. Giant draws the center of the 4096 pt second plate page.
+- Heap columns include the compile peak, absolute setup peak while holding both representations, retained heap and a ps RSS snapshot after dropping the document and evicting memoized computations. The official path keeps a cloned Page. Each heap series reports extra peak live bytes above the start of that draw, including returned pixels. `max_extra_B` spans the initial batch and sampled warm draws. The plain build records the process high-water RSS for the entire sequence. Do not subtract values across these processes.
+
+See the [acceptance report](../../docs/decisions/0011-m0c.md) for interpretation, remaining limitations and independent imagery. The [input and evidence digests](evidence/m0c-inputs.sha256) are checked from this directory. The reference workspace now uses the same citationberg pin as the production workspace.
