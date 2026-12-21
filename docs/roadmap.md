@@ -1,6 +1,6 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. [C2](../crates/import-typst/tests/import.rs) imports and independently redraws all visible objects in the sample. [C3](decisions/0008-phase-c.md) exports a physical page through the CLI. Fidelity and memory checks on more imported pages are next.
+**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. [C2](../crates/import-typst/tests/import.rs) imports and independently redraws all visible objects in the sample. [C3](decisions/0008-phase-c.md) exports a physical page through the CLI. [D1](decisions/0009-chapter.md) checks natural pagination, seams, bounded views and four independent fault cases.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
@@ -25,4 +25,4 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 - Repeat the [long-page experiment](decisions/0006-long-page.md) on imported pages.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，第三阶段已贯通可信本地 Typst 编译、选页、整页独立重绘和命令行 PNG 导出。接下来验证更多导入页面的保真度与内存用量。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，第三阶段已贯通可信本地 Typst 编译、选页、整页独立重绘和命令行 PNG 导出。D1 已核对实排课文、分块接缝、局部预算和四项故障检测。

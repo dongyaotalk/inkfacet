@@ -37,6 +37,8 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG。放大图片使用最近邻采样。当前不搜索系统字体，不下载外部包。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 等会报错。详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 
+[五页中文章节](examples/chapter/README.md)展示分式、根式和求和。用 `cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4` 导出第四页。
+
 ## 按用途选择入口
 
 | 想做什么 | 从这里开始 |
