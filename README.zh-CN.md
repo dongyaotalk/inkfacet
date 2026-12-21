@@ -33,7 +33,7 @@ cargo run --locked -- demo circle-2x.png --scale 2
 | 生成示例 PNG | CLI 当前仅绘制内置页面，目标上限为 16,777,216 像素。 |
 | 在 Rust 程序里画一页 | 用 [PageScene](crates/scene/src/lib.rs) 组合已定位的静态字形、路径、裁剪和预乘图片，调用 [render](crates/render-cpu/src/lib.rs)，指定倍率和可选的局部区域。 |
 | 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
-| 了解 Typst 进度 | [独立实验](tools/reference/README.md)用官方参考图对照固定文字和公式片段。整页文档导入仍在开发中。 |
+| 了解 Typst 进度 | [独立实验](tools/reference/README.md)用官方参考图对照固定文字和公式片段。[Rust 编译适配器](crates/import-typst/src/lib.rs)已支持编译可信本地工程和按物理页选页。整页绘制指令转换仍在开发中。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 

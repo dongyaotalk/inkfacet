@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/scene", "crates/render-cpu", "crates/cli"]
+members = ["crates/scene", "crates/render-cpu", "crates/cli", "crates/import-typst"]
 resolver = "3"
 
 [workspace.package]
@@ -17,3 +17,10 @@ skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.dev]
+debug = 0
+
+# Remove when a crates.io release includes typst/citationberg#44.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }

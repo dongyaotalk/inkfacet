@@ -9,7 +9,7 @@ Follow [WORKFLOW.md](WORKFLOW.md) for every change. Before implementation obtain
 ## Before editing
 
 - Reproduce the requested behavior or identify an acceptance test. Use [the task brief](docs/task-template.md) for work spanning several steps.
-- Choose the smallest relevant crate. Scene owns data and validation. CPU draws existing commands. CLI handles arguments and output. There is no production Typst adapter yet.
+- Choose the smallest relevant crate. Scene owns data and validation. CPU draws existing commands. CLI handles arguments and output. The import-typst crate owns project compilation and physical page selection.
 - Use the existing toolchain and lockfile. Check upstream API signatures against the pinned source before using them. Only add a crate when it has working code.
 
 ## During implementation
