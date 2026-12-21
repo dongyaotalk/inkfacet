@@ -76,6 +76,13 @@ pub enum Item {
         color: Color,
         glyphs: Vec<Glyph>,
     },
+    /// Filter premultiplied pixels when rescaling a continuous-tone image.
+    SmoothImage {
+        image: usize,
+        origin: Point,
+        size: Point,
+    },
+    /// Preserve hard pixel edges with nearest-neighbor sampling.
     Image {
         image: usize,
         origin: Point,

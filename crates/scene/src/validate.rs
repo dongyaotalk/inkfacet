@@ -113,7 +113,12 @@ impl PageScene {
                     self.fonts.get(*font).ok_or(Error::Font(*font))?;
                     valid(positive(*size) && glyphs.iter().all(|g| finite(g.baseline)))?;
                 }
-                Item::Image {
+                Item::SmoothImage {
+                    image,
+                    origin,
+                    size,
+                }
+                | Item::Image {
                     image,
                     origin,
                     size,

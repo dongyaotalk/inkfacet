@@ -11,7 +11,7 @@ FIXTURES = {
     "examples/chapter/plate.typ": "2d2a36e28382f22df86b4bf276d56d65511d7ad4acbd700f9a56f2ec2cb67bde",
     "examples/chapter/InkFacetChapter.otf": "6e91571452320041ceab063e4324df2b2b1ba1f282218789f7698395ba3c63a4",
     "examples/chapter/OFL.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
-    "examples/chord.png": "9ea5104a7e289b6c753cf2b6d47194e2e8075c4cbb803d6f149dabec6ffc5691",
+    "examples/chord.png": "1510f73605b5dec6e9b2d10aadbdb2cdf13238c072cfa6f9244240f217bdf851",
     "examples/mark.png": "1822157fa630ad7bde1afb673afc1b762761387ffb373e2420d61b74e8e4ae91",
     "examples/circle-and-chord.png": "29b3dbdeecee9c94b2ff9c302064adb69f6db4000661c367cd5cdef248342356",
     "examples/fonts/InkFacetSample.otf": "fdc80abd0cefbaa74f1dd411bad7d853a75e6a129d5f5a395a45b79e39997eeb",

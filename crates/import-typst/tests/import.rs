@@ -180,6 +180,17 @@ fn whole_chord_page_outlives_the_compiler() {
                 "chord" | "circle" | "leader" => 40,
                 _ => 5,
             };
+            if name == "mark" {
+                // Separate the native image and enlarged edge from the surrounding circle.
+                // Old nearest sampling scored 11155 and 48485 at 2x and 4x locally.
+                let ceiling = match s {
+                    1 => 0,
+                    2 => 10000,
+                    4 => 40000,
+                    _ => unreachable!(),
+                };
+                assert!(diff <= ceiling, "marker RGB error at {s}x: {diff}");
+            }
             assert!(diff * factor < ink, "{name} at {s}x: {diff}/{ink}");
         }
     }
