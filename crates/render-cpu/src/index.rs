@@ -61,6 +61,11 @@ impl Index {
                     rounding += slack(t);
                     bounds(shape, t)?
                 }
+                Command::Glyph(glyph) => {
+                    let t = ts.pre_concat(glyph.placement);
+                    rounding += slack(t);
+                    bounds(&glyph.shape, t)?
+                }
                 Command::Stroke(shape, _, style) => {
                     let (sx, sy) = ts.get_scale();
                     let extent = style.width * sx.max(sy) * style.miter_limit;

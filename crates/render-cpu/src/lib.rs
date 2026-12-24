@@ -1,4 +1,5 @@
 //! CPU drawing for trusted, in-memory scenes.
+mod glyph;
 mod grid;
 mod index;
 mod prepare;
@@ -35,7 +36,7 @@ pub fn render(page: &PageScene, request: Request) -> Result<Raster, Error> {
     render_observed(page, request, |_, _, _| {})
 }
 
-/// Explicit CPU surfaces, excluding source resources and backend scratch memory.
+/// Explicit CPU surfaces, excluding source resources, internal caches and backend scratch memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
     Target,
@@ -195,6 +196,17 @@ impl PreparedPage {
         if let Some(v) = view.as_deref_mut() {
             v.trim(request.scale, r, if direct { 0 } else { free });
         }
+        // Cache memory shares `free` with retained view cells. View cells keep
+        // their existing priority; the cache receives only what remains.
+        let view_reserved = if direct {
+            0
+        } else {
+            view.as_ref().map_or(0, |v| v.retained)
+        };
+        let cache_capacity = free
+            .saturating_sub(view_reserved)
+            .min(glyph::MAX_CACHE_BYTES);
+        self.glyph_cache.borrow_mut().set_capacity(cache_capacity);
         observe(Surface::Target, r.width, r.height);
         let mut target = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
         for cell in grid::cells(full, r) {
@@ -203,15 +215,16 @@ impl PreparedPage {
                 let [red, green, blue, alpha] = self.background;
                 p.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
                 let transform = scale.post_translate(-(area.x as f32), -(area.y as f32));
-                draw(
-                    p,
-                    &self.commands,
-                    transform,
-                    None,
-                    observer,
-                    &mut index.cursor(area),
-                    false,
-                )
+                let mut cursor = index.cursor(area);
+                let mut state = DrawContext {
+                    observe: observer,
+                    cursor: &mut cursor,
+                    parent_indexed: false,
+                    full_ts: scale,
+                    tile: (area.x, area.y),
+                    cache: &self.glyph_cache,
+                };
+                draw(p, &self.commands, transform, None, &mut state)
             };
             if direct {
                 rasterize(&mut target, &mut observe)?;
@@ -227,6 +240,8 @@ impl PreparedPage {
                 if let Some(v) = view.as_deref_mut() {
                     let next = v.retained + tile.data().len() as u64;
                     if next <= free.min(v.capacity) {
+                        let remaining = free.saturating_sub(next).min(glyph::MAX_CACHE_BYTES);
+                        self.glyph_cache.borrow_mut().set_capacity(remaining);
                         v.retained = next;
                         v.cells.insert(cell.key, tile);
                     }
@@ -244,30 +259,38 @@ fn bounds(shape: &tiny_skia::Path, ts: Transform) -> Result<tiny_skia::Rect, Err
     shape.bounds().transform(ts).ok_or(Error::Geometry)
 }
 
+struct DrawContext<'a, 'b> {
+    observe: &'a mut dyn FnMut(Surface, u32, u32),
+    cursor: &'a mut index::Cursor<'b>,
+    parent_indexed: bool,
+    full_ts: Transform,
+    tile: (u32, u32),
+    cache: &'a std::cell::RefCell<glyph::Cache>,
+}
+
 fn draw(
     canvas: &mut Pixmap,
     items: &[Command],
     ts: Transform,
     mask: Option<&Mask>,
-    observe: &mut dyn FnMut(Surface, u32, u32),
-    cursor: &mut index::Cursor<'_>,
-    parent_indexed: bool,
+    state: &mut DrawContext<'_, '_>,
 ) -> Result<(), Error> {
-    let indexed = index::enabled(items, parent_indexed);
+    let indexed = index::enabled(items, state.parent_indexed);
     for item in items {
-        if indexed && cursor.skip() {
+        if indexed && state.cursor.skip() {
             continue;
         }
         match item {
-            Command::Group(local, children) => draw(
-                canvas,
-                children,
-                ts.pre_concat(*local),
-                mask,
-                observe,
-                cursor,
-                indexed,
-            )?,
+            Command::Group(local, children) => {
+                let previous_ts = state.full_ts;
+                let previous_indexed = state.parent_indexed;
+                state.full_ts = state.full_ts.pre_concat(*local);
+                state.parent_indexed = indexed;
+                let result = draw(canvas, children, ts.pre_concat(*local), mask, state);
+                state.full_ts = previous_ts;
+                state.parent_indexed = previous_indexed;
+                result?;
+            }
             Command::Fill(shape, color, placement, rule) => {
                 let t = ts.pre_concat(*placement);
                 let b = bounds(shape, t)?;
@@ -280,11 +303,41 @@ fn draw(
                 }
                 canvas.fill_path(shape, &paint(*color), *rule, t, mask);
             }
+            Command::Glyph(glyph) => {
+                let t = ts.pre_concat(glyph.placement);
+                let b = bounds(&glyph.shape, t)?;
+                if b.right() < -1.
+                    || b.bottom() < -1.
+                    || b.left() > canvas.width() as f32 + 1.
+                    || b.top() > canvas.height() as f32 + 1.
+                {
+                    continue;
+                }
+                let full_ts = state.full_ts;
+                let tile = state.tile;
+                let mut cache = state.cache.borrow_mut();
+                let mut context = glyph::Context {
+                    cache: &mut cache,
+                    full_ts,
+                    tile,
+                };
+                let drawn = glyph::try_draw(&mut context, canvas, glyph, mask);
+                drop(cache);
+                if !drawn {
+                    canvas.fill_path(
+                        &glyph.shape,
+                        &paint(glyph.color),
+                        FillRule::Winding,
+                        t,
+                        mask,
+                    );
+                }
+            }
             Command::Stroke(shape, color, stroke) => {
                 canvas.stroke_path(shape, &paint(*color), stroke, ts, mask)
             }
             Command::Clip(shape, rule, children) => {
-                observe(Surface::Mask, canvas.width(), canvas.height());
+                (state.observe)(Surface::Mask, canvas.width(), canvas.height());
                 let mut next = Mask::new(canvas.width(), canvas.height()).ok_or(Error::Geometry)?;
                 next.fill_path(shape, *rule, true, ts);
                 if let Some(parent) = mask {
@@ -292,7 +345,11 @@ fn draw(
                         *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
                     }
                 }
-                draw(canvas, children, ts, Some(&next), observe, cursor, indexed)?;
+                let previous_indexed = state.parent_indexed;
+                state.parent_indexed = indexed;
+                let result = draw(canvas, children, ts, Some(&next), state);
+                state.parent_indexed = previous_indexed;
+                result?;
             }
             Command::Image(pix, placement, filter) => {
                 filter.draw(canvas, pix, ts.pre_concat(*placement), mask);

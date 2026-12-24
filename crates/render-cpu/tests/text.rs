@@ -1,5 +1,5 @@
 //! Hand-positioned samples using only the bundled OFL subset.
-use inkfacet_render_cpu::{PreparedPage, Raster, render_observed};
+use inkfacet_render_cpu::{Limits, PreparedPage, Raster, render_observed};
 use inkfacet_scene::*;
 use skrifa::{FontRef, MetadataProvider};
 
@@ -208,4 +208,131 @@ fn hand_positioned_formula_survives_scale_changes() {
         }
     }
     assert_eq!(first.pixels(), draw(1).pixels());
+}
+
+const DIRECT_WORK: u64 = 180 * 90 * 4;
+
+fn render_limits(prepared: &PreparedPage, max_work_bytes: u64) -> Result<Raster, Error> {
+    prepared.render_with(
+        Request::default(),
+        Limits {
+            max_work_bytes,
+            ..Default::default()
+        },
+        |_, _, _| {},
+    )
+}
+
+fn has_ink(r: &Raster) -> bool {
+    r.pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|p| *p != [255, 255, 255, 255])
+}
+
+#[test]
+fn rotated_sheared_mirrored_and_oversized_glyphs_fall_back_exactly() {
+    let (cx, cy) = (90f32, 45f32);
+    let (sin, cos) = 0.35f32.sin_cos();
+    let around_center = |a: f32, b: f32, c: f32, d: f32| {
+        Affine([a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy])
+    };
+    let transforms = [
+        around_center(cos, sin, -sin, cos),
+        Affine([1., 0., 0.2, 1., -7., 0.]),
+        Affine([-1., 0., 0., 1., 180., 0.]),
+    ];
+    let make_run = || {
+        run(
+            26.,
+            &[('圆', (24., 44.)), ('L', (62., 44.)), ('圆', (96., 62.))],
+        )
+    };
+    for transform in transforms {
+        let scene = page(vec![Item::Group {
+            transform,
+            items: vec![make_run()],
+        }]);
+        let prepared = PreparedPage::new(&scene).unwrap();
+        let cached = prepared.render(Request::default()).unwrap();
+        let direct = render_limits(&prepared, DIRECT_WORK).unwrap();
+        assert!(has_ink(&cached));
+        assert_eq!(cached.pixels(), direct.pixels());
+    }
+    let oversized = page(vec![Item::Glyphs {
+        font: 0,
+        size: 160.,
+        color: BLACK,
+        glyphs: vec![Glyph {
+            id: id('圆'),
+            baseline: (90., 80.),
+        }],
+    }]);
+    let prepared = PreparedPage::new(&oversized).unwrap();
+    let cached = prepared.render(Request::default()).unwrap();
+    let direct = render_limits(&prepared, DIRECT_WORK).unwrap();
+    assert!(has_ink(&cached));
+    assert_eq!(cached.pixels(), direct.pixels());
+}
+
+#[test]
+fn repeated_translucent_glyphs_hit_the_cache_and_match_direct_phase() {
+    let glyphs = Item::Glyphs {
+        font: 0,
+        size: 28.,
+        color: [25, 100, 180, 140],
+        glyphs: [('圆', 20.), ('圆', 36.), ('L', 84.), ('L', 100.)]
+            .into_iter()
+            .map(|(ch, x)| Glyph {
+                id: id(ch),
+                baseline: (x, 48.),
+            })
+            .collect(),
+    };
+    let outer = Path::Polyline {
+        points: vec![(8., 10.), (172., 14.), (170., 82.), (12., 76.)],
+        closed: true,
+    };
+    let inner = Path::Polyline {
+        points: vec![(18., 18.), (162., 22.), (158., 72.), (22., 68.)],
+        closed: true,
+    };
+    let scene = page(vec![Item::Clip(
+        outer,
+        vec![Item::Clip(inner, vec![glyphs])],
+    )]);
+    let prepared = PreparedPage::new(&scene).unwrap();
+    let first = prepared.render(Request::default()).unwrap();
+    let second = prepared.render(Request::default()).unwrap();
+    assert!(has_ink(&first));
+    assert_eq!(first.pixels(), second.pixels());
+    let clipped_work = DIRECT_WORK + 2 * 180 * 90;
+    let direct = render_limits(&prepared, clipped_work).unwrap();
+    assert_eq!(
+        first.pixels(),
+        direct.pixels(),
+        "integer full-page phases should match outline filling exactly"
+    );
+}
+
+#[test]
+fn zero_byte_phase_budget_falls_back_to_direct_drawing() {
+    let scene = page(vec![run(28., &[('圆', (20.3, 48.7)), ('L', (78.6, 48.7))])]);
+    let prepared = PreparedPage::new(&scene).unwrap();
+    let bounds = render_limits(&prepared, DIRECT_WORK - 1);
+    assert_eq!(
+        bounds.err(),
+        Some(Error::WorkBudget {
+            requested: DIRECT_WORK,
+            limit: DIRECT_WORK - 1,
+        })
+    );
+    let zero = render_limits(&prepared, DIRECT_WORK).unwrap();
+    let one = render_limits(&prepared, DIRECT_WORK + 1).unwrap();
+    assert!(has_ink(&zero));
+    assert_eq!(zero.pixels(), one.pixels());
+    let cached = prepared.render(Request::default()).unwrap();
+    assert_eq!(cached.size(), zero.size());
+    assert!(has_ink(&cached));
 }

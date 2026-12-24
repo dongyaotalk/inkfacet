@@ -1,12 +1,22 @@
 //! Resolve sources once. Compiled commands contain no borrows into a caller's scene.
+use super::glyph::Cache;
 use super::*;
 use inkfacet_scene::{Affine, Cap, Join};
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use tiny_skia::Path as Shape;
+
+pub(super) struct GlyphCommand {
+    pub(super) shape: Arc<Shape>,
+    pub(super) color: Color,
+    pub(super) placement: Transform,
+    pub(super) font: usize,
+    pub(super) id: u16,
+}
 
 pub(super) enum Command {
     Group(Transform, Vec<Command>),
     Fill(Arc<Shape>, Color, Transform, FillRule),
+    Glyph(GlyphCommand),
     Stroke(Shape, Color, Stroke),
     Clip(Shape, FillRule, Vec<Command>),
     Image(Arc<Pixmap>, Transform, Sampling),
@@ -24,6 +34,7 @@ pub struct PreparedPage {
     pub(super) background: Color,
     pub(super) commands: Vec<Command>,
     pub(super) depth: u8,
+    pub(super) glyph_cache: RefCell<Cache>,
     resources: Resources,
 }
 
@@ -58,6 +69,7 @@ impl PreparedPage {
             background: page.background,
             commands,
             depth,
+            glyph_cache: RefCell::new(Cache::new()),
             resources,
         })
     }
@@ -204,12 +216,13 @@ impl Builder {
                         };
                         let (x, y) = g.baseline;
                         let placement = Transform::from_translate(x, y).pre_scale(s, -s);
-                        out.push(Command::Fill(
-                            Arc::clone(outline),
-                            *color,
+                        out.push(Command::Glyph(GlyphCommand {
+                            shape: Arc::clone(outline),
+                            color: *color,
                             placement,
-                            FillRule::Winding,
-                        ));
+                            font: slot,
+                            id: g.id,
+                        }));
                     }
                 }
             }
