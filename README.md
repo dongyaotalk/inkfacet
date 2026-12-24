@@ -30,10 +30,10 @@ Replace `examples/chord.typ` with a trusted local entry file. Its parent directo
 
 | Option | Meaning and defaults |
 | --- | --- |
-| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2. |
+| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2 for `render` and 1 for `demo`. |
 | `--font-dir` | Add static fonts from one directory. The Chinese sample font has very limited coverage. For your own text, supply fonts and set the family in the source. |
-| `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB by default. Imported font and image copies share 128 MiB. Pass both limits in bytes. |
-| `--max-pixels`, `--max-work-bytes` | Defaults are 16,777,216 pixels and 128 MiB of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
+| `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB (67108864 bytes) by default. Imported font and image copies share 128 MiB (134217728 bytes). Pass both limits in bytes. |
+| `--max-pixels`, `--max-work-bytes` | Defaults are 16777216 pixels and 128 MiB (134217728 bytes) of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
 
 The importer handles static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs. Ordinary PNGs use bilinear enlargement and area reduction along aligned axes. Select `scaling: "pixelated"` in Typst for nearest-neighbor sampling. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
 
@@ -43,7 +43,7 @@ The importer handles static outlines, native math, solid paths, transforms, clip
 
 | Goal | Start here |
 | --- | --- |
-| Explore the CLI | Run `cargo run --locked -- --help` for options or `cargo run --locked -- demo circle.png` for the [hand-built scene](examples/README.md). |
+| Explore the CLI | Run `cargo run --locked -- --help` for options, `cargo run --locked -- --version` for the version, or `cargo run --locked -- demo circle.png` for the [hand-built scene](examples/README.md). |
 | Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
 | Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
 | Import a Typst page in Rust | [Compile](crates/import-typst/src/lib.rs) a trusted project, then call [Document::import](crates/import-typst/src/import.rs) with a one-based physical page. The [complete sample](examples/chord.typ) includes native math, paths and a transparent PNG. |
@@ -54,7 +54,7 @@ The Rust interfaces are experimental. Use trusted inputs. PDF and EPUB import, b
 
 [Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page.
 
-[Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. On the fourth page at 2×, median repeated CPU drawing took 35.45 ms here versus 1.34 ms with the retained Typst page on one Intel Mac.
+[Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
 
 ## Contribute with or without AI
 

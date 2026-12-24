@@ -30,10 +30,10 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 | 参数 | 用法和默认值 |
 | --- | --- |
-| `--page`、`--scale` | 物理页从 1 开始，与印刷页码无关。倍率可用小数，默认 2。 |
+| `--page`、`--scale` | 物理页从 1 开始，与印刷页码无关。倍率可用小数，`render` 默认 2，`demo` 默认 1。 |
 | `--font-dir` | 从指定目录加载静态字体。内置中文字体只覆盖示例所需的少量字符，绘制自己的中文文档通常需要提供字体，并在源码中指定字体家族。 |
-| `--max-input-bytes`、`--max-resource-bytes` | 工程文件和外加字体默认共 64 MiB，导入时复制的字体与图片默认共 128 MiB，参数单位均为字节。 |
-| `--max-pixels`、`--max-work-bytes` | 默认 16,777,216 像素和 128 MiB 工作缓冲，单个绘制缓冲上限为 64 MiB。编译、解码等内存另计。 |
+| `--max-input-bytes`、`--max-resource-bytes` | 工程文件和外加字体默认共 64 MiB（67108864 字节），导入时复制的字体与图片默认共 128 MiB（134217728 字节），参数单位均为字节。 |
+| `--max-pixels`、`--max-work-bytes` | 默认 16777216 像素和 128 MiB（134217728 字节）工作缓冲，单个绘制缓冲上限为 64 MiB。编译、解码等内存另计。 |
 
 支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG。沿坐标轴缩放时，放大采用双线性插值，缩小按面积平均。在 Typst 中可用 `scaling: "pixelated"` 保留像素边缘。当前不搜索系统字体，不下载外部包。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 等会报错。详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 
@@ -43,7 +43,7 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 查看命令说明或手写示例 | 用 `cargo run --locked -- --help` 查看选项，`cargo run --locked -- demo circle.png` 可绘制[手工定位的样例](examples/README.md)。 |
+| 查看命令说明或手写示例 | 用 `cargo run --locked -- --help` 查看选项，`cargo run --locked -- --version` 查看版本，`cargo run --locked -- demo circle.png` 可绘制[手工定位的样例](examples/README.md)。 |
 | 在 Rust 程序里画一页 | 用 [PageScene](crates/scene/src/lib.rs) 组合已定位的静态字形、路径、裁剪和预乘图片，调用 [render](crates/render-cpu/src/lib.rs)，指定倍率和可选的局部区域。 |
 | 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
 | 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。 |
@@ -54,7 +54,7 @@ Rust 接口仍处于实验阶段，仅用于可信输入。当前不支持 PDF �
 
 [长页实测](docs/decisions/0006-long-page.md)记录了 512 行页面的首次绘制、远距离跳转和连续缩放。
 
-[实排验证报告](docs/decisions/0011-m0c.md)记录了五页中文课文、公式、图片和内存峰值。28 组页面与倍率组合的分块拼接均与整页一致。在一台 Intel Mac 上，课文第四页 2 倍重复绘制中位数为 35.45 毫秒，保留 Typst 页面后用官方绘制器重绘为 1.34 毫秒。
+[实排验证报告](docs/decisions/0011-m0c.md)记录了五页中文课文、公式、图片和内存峰值。28 组页面与倍率组合的分块拼接均与整页一致。加入[有界字形缓存](docs/decisions/0012-glyph-cache.md)后，课文第四页 2 倍重复绘制中位数为 2.33 毫秒，保留 Typst 页面后用官方绘制器重绘为 1.48 毫秒；首次绘制、命令行耗时和内存峰值取舍见两份报告。
 
 ## 参与开发与可选的 AI 工具
 
