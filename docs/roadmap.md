@@ -1,6 +1,6 @@
 # Roadmap and acceptance
 
-**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. [C2](../crates/import-typst/tests/import.rs) imports and independently redraws all visible objects in the sample. [C3](decisions/0008-phase-c.md) exports a physical page through the CLI. [D1](decisions/0009-chapter.md) checks natural pagination, seams, bounded views and four independent fault cases. [PNG sampling](decisions/0010-sampling.md) covers enlargement, reduction and fractional placement. [M0c findings](decisions/0011-m0c.md) cover the measured subset. The next review concerns repeated glyph cost and candidate packaging.
+**Current status** · Development snapshot. [Phase B](decisions/0005-phase-b.md) covers the hand-built M0a scene. [A1](../tools/reference/README.md) compiles a fixed real page in an isolated workspace. [Phase A findings](decisions/0002-phase-a.md) cover a real text column and bounded viewports. [B0](decisions/0003-grid.md) verifies exact same-page reassembly on the fixtures. [C1](decisions/0007-typst.md) compiles trusted local projects and selects physical pages. [C2](../crates/import-typst/tests/import.rs) imports and independently redraws all visible objects in the sample. [C3](decisions/0008-phase-c.md) exports a physical page through the CLI. [D1](decisions/0009-chapter.md) checks natural pagination, seams, bounded views and four independent fault cases. [PNG sampling](decisions/0010-sampling.md) covers enlargement, reduction and fractional placement. [M0c findings](decisions/0011-m0c.md) cover the measured subset. [Glyph cache findings](decisions/0012-glyph-cache.md) measure bounded repeated-glyph reuse. The next review concerns candidate packaging and broader workloads.
 
 | Stage | Work | Evidence to close |
 | --- | --- | --- |
@@ -10,6 +10,7 @@
 | A3 · measured | Compare retained upstream page, a cropped upstream view and an owned scene | Equal regions, import cost, peak memory and timings for repeated zooms. Record which approach meets actual requirements |
 | M0b · [CLI integrated](../crates/cli/tests/render.rs) | Expose the one-page Typst adapter through the CLI | A fresh clone renders the example through InkFacet with no intermediate PDF, system fonts or hidden reference fallback |
 | M0c · [measured](decisions/0011-m0c.md) | Validate fidelity and resource use | [Four injected faults](../crates/import-typst/tests/chapter.rs), [28 reassembly checks](../tools/reference/evidence/m0c-compare.tsv), [heap and RSS](../tools/reference/evidence/m0c-summary.tsv) and [test coverage](release.md) |
+| M0d · [bounded glyph cache](decisions/0012-glyph-cache.md) | Cache upright glyph coverage masks without changing seams, accuracy gates or budgets | [Glyph fill profile](../tools/reference/README.md#glyph-fill-profile), [text fallback/compositing tests](../crates/render-cpu/tests/text.rs), [nested-clip seam test](../crates/render-cpu/tests/seams.rs) and updated [M0c measurements](decisions/0012-glyph-cache.md) |
 | v0.1 candidate | Reproduce the full path | Document clean builds, supported features, licenses, limitations and actual CLI output. Follow the [release checklist](release.md) |
 | M1 | One source, two editions | A Chinese chapter can change print template and Web font size while preserving references and locating repeated sentences |
 
@@ -22,7 +23,7 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 ## Initial contributions
 
 - Measure edge differences after moving objects relative to the fixed grid.
-- Profile repeated glyph fills on the [imported chapter](../examples/chapter/README.md) and compare bounded cache policies.
+- Measure the bounded glyph cache on additional fonts, scripts and pages larger than the cache budget.
 - Reproduce the independent [Typst reference](../tools/reference/README.md) on another platform and report object-level differences.
 
-中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，第三阶段已贯通可信本地 Typst 编译、选页、整页独立重绘和命令行 PNG 导出。M0c 已核对实排课文、分块接缝、局部预算和四项故障检测，并记录与官方绘制的速度和内存差距。下一步优先分析重复字形绘制成本。
+中文提要：已完成第一阶段 A1～A3 的技术验证。文字与公式片段可独立重绘，大页可以只申请视口和遮罩。第二阶段已验证同页拼接、手写场景、资源预算与视口复用。长页首帧、远跳和连续缩放已用合成页面验证，第三阶段已贯通可信本地 Typst 编译、选页、整页独立重绘和命令行 PNG 导出。M0c 已核对实排课文、分块接缝、局部预算和四项故障检测，并记录与官方绘制的速度和内存差距。随后实现了有界字形覆盖率掩码缓存，整页与四块视口拼接保持零差异，并复核了保真度、速度和内存峰值。
