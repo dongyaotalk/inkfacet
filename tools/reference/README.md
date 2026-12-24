@@ -133,6 +133,53 @@ The [comparison](src/compare.rs) draws the same compiled physical page with typs
 
 See the [acceptance report](../../docs/decisions/0011-m0c.md) for interpretation, remaining limitations and independent imagery. The [input and evidence digests](evidence/m0c-inputs.sha256) are checked from this directory. The reference workspace now uses the same citationberg pin as the production workspace.
 
+## Cross-platform reproduction
+
+On 2026-12-24, revision `841f5b7e4ecbf8d549566498fc52154b5bd1ca8e` was reproduced from a fresh clone on a non-Apple Linux x86_64 host: Ubuntu 22.04.5 LTS (Jammy Jellyfish), kernel 6.6.95.bck.4-rc6-amd64, glibc 2.35, 2 vCPU Intel Xeon Platinum 8457C, 3.9 GiB RAM. Toolchain: rustc 1.100.1 (20ddd0171 2026-11-25), Cargo 1.100.1 (3acc79c0c 2026-11-05), Python 3.12.11, Typst and typst-render 0.15.1, tiny-skia 0.12.0, GNU time 1.9. All outputs went to fresh `target/` directories; no file under `evidence/` was modified, and both digest files were rechecked after the runs.
+
+`sha256sum -c evidence/inputs.sha256` and `sha256sum -c evidence/m0c-inputs.sha256` passed. The default command was run into fresh `target/trial` (debug) and `target/b-check` (release) directories. Both `diff -u evidence/manifest.txt .../manifest.txt` comparisons were empty: the same three static faces were selected, with identical glyph IDs, baselines, page size, warnings, object counts (`group text shape image link tag = [3, 17, 6, 1, 0, 24]`) and 44 positioned glyph entries (37 ink outlines and 7 spaces). The 26-line `viewport.txt` report matched [b-final.txt](evidence/b-final.txt) byte for byte. In the 15-line replay report, all region bounds and ink totals matched and 12 `abs_error` values differed slightly from the checked-in Intel Mac capture: the largest ratio was 13.27% (`1x 弦15`, 1605 / 12098 versus 1577 / 12098 on the Mac; the fixture guard is 20%), and `4x 圆` rose from 0 to 207 / 742547 (0.03%). No glyph, baseline, region edge or object count changed.
+
+`--compare-m0c target/m0c-images` passed. All 28 full-page window records had `seam_px = 0`, `missing_px = 0` and `extra_px = 0`, and the resulting `m0c-compare.tsv` was byte-identical to the current macOS x86_64 comparison at the same revision (SHA-256 `a9f186d79be866c5d7546b2a231b623e75eabe9e9b0430faf45e85b21798e49c`). Error rates are total absolute RGB difference divided by official ink (%), at 1 / 1.25 / 2 / 4 px/pt:
+
+| Window | 1× | 1.25× | 2× | 4× |
+| --- | ---: | ---: | ---: | ---: |
+| Chapter pages 1–5, full page (range) | 16.11–16.74 | 13.34–13.91 | 8.53–9.21 | 4.97–5.16 |
+| Chapter page 4, full page | 16.15 | 13.55 | 8.78 | 5.02 |
+| Chapter page 4 formula (`math`) | 8.45 | 7.52 | 5.65 | 3.10 |
+| Plate page 1, full page | 2.02 | 1.56 | 1.14 | 0.66 |
+| Plate page 1 formula (`math`) | 7.28 | 5.51 | 4.02 | 2.31 |
+| `chord` full page | 8.66 | 7.10 | 4.89 | 2.39 |
+| `chord` transparent PNG | 0.00 | 15.92 | 9.62 | 9.27 |
+| Plate clip / chord line windows | 0.00 | 0.00 | 0.00 | 0.00 |
+
+All windows stayed within the frozen limits; the largest observations remain small-text edge coverage rather than missing or displaced ink, matching the [M0c report](../../docs/decisions/0011-m0c.md).
+
+`python3 tools/reference/m0c.py target/m0c-times` completed all five trials of the 17 route/mode rows. Warm median / P95 and median process peak RSS (MiB, 5 independent processes) were:
+
+| Route | Mode | Warm median / P95 (ms) | Peak RSS (MiB) |
+| --- | --- | ---: | ---: |
+| official | fixed | 0.308 / 0.385 | 5.156 |
+| official | zoom | 0.359 / 1.445 | 7.531 |
+| owned | fixed | 0.787 / 0.939 | 5.156 |
+| owned | zoom | 0.827 / 2.681 | 8.781 |
+| crop | fixed | 0.359 / 0.506 | 4.125 |
+| crop | zoom | 0.413 / 1.690 | 9.656 |
+| window | fixed | 0.089 / 0.115 | 3.656 |
+| window | zoom | 0.127 / 0.693 | 4.418 |
+| region | fixed | 0.290 / 0.356 | 3.875 |
+| region | zoom | 0.326 / 1.070 | 5.281 |
+| chapter | fixed | 2.276 / 2.481 | 11.633 |
+| chapter | zoom | 2.295 / 7.166 | 19.004 |
+| official-chapter | fixed | 1.429 / 1.614 | 11.809 |
+| official-chapter | zoom | 1.461 / 4.907 | 18.684 |
+| scroll | fixed | 1.802 / 1.975 | 6.332 |
+| scroll | zoom | 1.547 / 1.933 | 6.727 |
+| giant | fixed | 1.081 / 1.252 | 4.562 |
+
+Heap `max_extra_B` medians were 1,657,756 for owned fixed, 915,356 for region fixed, 4,398,565 for chapter fixed, 15,981,067 for chapter zoom, 4,050,152 for official-chapter fixed, 1,792,679 for scroll fixed, 1,777,590 for scroll zoom and 1,530,971 for giant fixed. The actual CLI measured 49.384 ms and 3.875 MiB peak RSS for `chord.typ`, and 101.106 ms and 8.227 MiB for chapter page 4. CPU timings and RSS are specific to this 2-vCPU virtualized Linux host and are not a cross-host speed ranking; the Linux chapter fixed median (2.276 ms) is close to the macOS Intel cache-enabled median (2.333 ms), while its process RSS is lower (11.633 versus 22.992 MiB), reflecting platform allocator and baseline differences as well as the smaller resident image.
+
+The B1 timing script (`bash tools/reference/measure.sh > target/b-times.tsv`) also completed. Medians for full / window / owned / large were: total 23.645 / 19.817 / 26.322 / 11.351 ms, median peak RSS 26.234 / 20.594 / 22.078 / 8.242 MiB, fixed median/P95 0.356/0.490, 0.093/0.118, 1.664/1.817 and 1.938/2.148 ms, zoom median/P95 0.416/1.806, 0.126/0.714, 1.631/2.779 and 1.922/2.092 ms. `--profile-glyphs target/glyph-profile-linux` also completed; the profile output was written only under `target/` and is not a checked-in baseline.
+
 ## Glyph fill profile
 
 From the repository root, with a fresh output directory and a release build:
