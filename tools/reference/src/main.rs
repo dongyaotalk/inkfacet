@@ -2,6 +2,7 @@
 mod compare;
 mod m0c;
 mod measure;
+mod profile;
 mod replay;
 mod viewport;
 mod world;
@@ -139,6 +140,11 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--compare-m0c")) {
         let out = std::env::args_os().nth(2).expect("new output directory");
         compare::run(Path::new(&out));
+        return;
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-glyphs")) {
+        let out = std::env::args_os().nth(2).expect("new output directory");
+        profile::run(Path::new(&out));
         return;
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--m0c")) {
