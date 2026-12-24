@@ -132,3 +132,50 @@ The [comparison](src/compare.rs) draws the same compiled physical page with typs
 - Heap columns include the compile peak, absolute setup peak while holding both representations, retained heap and a ps RSS snapshot after dropping the document and evicting memoized computations. The official path keeps a cloned Page. Each heap series reports extra peak live bytes above the start of that draw, including returned pixels. `max_extra_B` spans the initial batch and sampled warm draws. The plain build records the process high-water RSS for the entire sequence. Do not subtract values across these processes.
 
 See the [acceptance report](../../docs/decisions/0011-m0c.md) for interpretation, remaining limitations and independent imagery. The [input and evidence digests](evidence/m0c-inputs.sha256) are checked from this directory. The reference workspace now uses the same citationberg pin as the production workspace.
+
+## Glyph fill profile
+
+From the repository root, with a fresh output directory and a release build:
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/reference"
+cargo run --locked --release --manifest-path tools/reference/Cargo.toml -- --profile-glyphs target/glyph-profile
+```
+
+This read-only command writes `glyph-profile.tsv` with one row for each fixture
+(`chord.typ`, physical page 4 of `examples/chapter/chapter.typ`, and the
+2618-glyph scrolling chapter derived like `m0c.py`) and each scale (1, 1.25, 2
+and 4 px/pt). It does not modify production crates, `examples/` or `evidence/`.
+The scrolling source is compiled from a temporary file removed after
+compilation.
+
+The TSV columns are:
+
+- `width_px`, `height_px`: full-page target dimensions.
+- `commands`: prepared-style draw commands, including groups and clips and one
+  fill per non-empty glyph. `glyphs` counts positioned glyph entries including
+  spaces; `glyph_fills` counts glyphs that produce an outline fill (for example
+  `chord` has 44 entries and 37 fills).
+- `tiles`: full-page cells on the 256 px grid with a 24 px margin.
+- `tile_invocations`: sum over glyph fills and tile surfaces whose bounds pass
+  the renderer's ±1 px draw cull. Glyphs near a tile edge can therefore be
+  rasterized in more than one tile.
+- `unique_keys`: unique `(font_slot, glyph_id, sx_bits, sy_bits)` keys among
+  drawn glyphs, where `sx_bits` and `sy_bits` are the absolute effective
+  scale factors in `f32` bits.
+- `unique_q4`, `unique_q8`: unique mask keys after adding the fractional part
+  of the full-page device-space baseline quantized to 4 and 8 bins per axis.
+- `hit_base_pct`, `hit_q4_pct`, `hit_q8_pct`:
+  `(1 - unique / tile_invocations) * 100`.
+- `mask_bytes_base`, `mask_bytes_q4`, `mask_bytes_q8`: sum of tight
+  single-channel `u8` bounding boxes, `(ceil(right) - floor(left)) *
+  (ceil(bottom) - floor(top))`, over the corresponding unique masks. Glyph
+  boxes use the typst font glyph bounding box scaled by the scene size.
+- `index_*`, `glyph_*`, `nonglyph_*`, `copy_*`, `total_*`: nanosecond median
+  and nearest-rank P95 after 5 warm-ups and 50 samples of full-page renders.
+  `total` times the production `PreparedPage::render`; `index` times a local
+  traversal mirroring the bounds index; `glyph` subtracts a no-glyph render and
+  the index delta from `total`; `nonglyph` subtracts an empty render and its
+  index from the no-glyph render; `copy` times the tile-core row copies into a
+  full-page buffer. Compilation, import, preparation and PNG encoding are
+  outside these numbers. Timings are host-specific; use `--release`.
