@@ -47,6 +47,7 @@ The importer handles static outlines, native math, solid paths, transforms, clip
 | Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
 | Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
 | Import a Typst page in Rust | [Compile](crates/import-typst/src/lib.rs) a trusted project, then call [Document::import](crates/import-typst/src/import.rs) with a one-based physical page. The [complete sample](examples/chord.typ) includes native math, paths and a transparent PNG. |
+| Emit two editions with `inkfacet-content` | Parse a [restricted Chinese document](crates/content/src/lib.rs) whose elements carry explicit IDs, emit print Typst or semantic HTML with target-specific escaping, then recover a [bookmark](crates/content/src/locator.rs) across column, font-size and insertion changes. Locators stay content-level; browser layout and pixel positions remain outside this crate. |
 
 **Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
 

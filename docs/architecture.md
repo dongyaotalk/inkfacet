@@ -6,7 +6,9 @@ A page knows where ink belongs. A renderer decides how to draw that ink at a req
 render    Typst World → PagedDocument → physical page → importer ┐
 demo      hand-positioned objects ──────────────────────────────┴─► PageScene
 CPU       PageScene → PreparedPage → whole page or region → Raster → PNG
-Later       structured source → templates → fixed layout or semantic HTML
+content   restricted Chinese source → explicit-ID document tree ─┬─► print Typst → importer → PageScene
+                                                                └─► semantic HTML + LayoutMap → Bookmark
+Later     reader integration → viewport anchoring and interaction
 ```
 
 | Directory | Owns | Keep outside |
@@ -14,6 +16,7 @@ Later       structured source → templates → fixed layout or semantic HTML
 | [scene](../crates/scene/src/lib.rs) | Geometry, paint order, typed resource slots, target checks and errors | Backends, UI frameworks and document compiler types |
 | [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels and PNG bytes | File access, shaping, fallback fonts and layout |
 | [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics, physical page selection and scene conversion | Rasterization and external exporters |
+| [content](../crates/content/src/lib.rs) | Restricted Chinese document tree with explicit `ContentId`s, UTF-8 `SourceSpan`s, `Theme` and `LayoutProfile`, print-Typst and semantic-HTML emitters, `LayoutMap` and `Bookmark` locators | Rasterization, Typst compiler/page types, browser layout, viewport positioning and template engines |
 | [cli](../crates/cli/src/main.rs) | Command selection, an optional built-in scene, arguments, exit status and streaming PNG output | Backend-specific rendering behavior |
 
 ## Invariants
@@ -26,13 +29,21 @@ Each positive scaled dimension is rounded once with a minimum of one pixel. A re
 
 The [CLI](decisions/0008-phase-c.md) streams straight RGBA rows into a temporary PNG file. The library also supports returning encoded bytes in memory. The CLI checks live raster surfaces and PNG buffers at separate stages.
 
+The [content crate](../crates/content/src/lib.rs) requires an author-supplied, unique `ContentId` for every section, paragraph, note, figure and formula; identity is never derived from order or a text hash. `SourceSpan` values are exact half-open UTF-8 byte ranges in the original source, and references may target only section IDs in the same document. Author strings, labels, image paths and formula fallbacks are validated before emission and escaped separately for Typst string literals/content functions and for HTML text, attributes and CSS strings, so input cannot inject target syntax. `LayoutMap` records content nodes and edition anchors, not pixels; a `Bookmark` stores a content ID, an intra-element byte range and bounded local context, and resolution reports `Ambiguous` rather than silently choosing the first matching sentence.
+
 ## Typst boundary
 
 [Compilation policy](decisions/0007-typst.md) defines the project root, explicit font set, fixed date and input limits.
 
 The [page importer](../crates/import-typst/src/import.rs) reads the full selected Page and copies drawing commands and resource data. The caller may drop the document before drawing. Each group maps its local frame into its parent, including any clip. Links and tags are counted separately. Unsupported visible features return the physical page and a zero-based frame path. Official output appears only in [comparison tests](../crates/import-typst/tests/import.rs) and the [isolated reference tool](../tools/reference/README.md).
 
-A future reflowable edition needs stable content identifiers and source-to-layout mappings. It cannot be derived reliably from raster output. PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).
+## Content editions
+
+The [content crate](../crates/content/src/lib.rs) owns the restricted Chinese source model and produces two editions from the same explicit-ID document tree. It parses sections, paragraphs, notes, controlled relative image paths, restricted ASCII formulas with accessible text and intra-document section references; every element keeps its exact source byte span. `Theme` carries typography and colours, while `LayoutProfile` separates print sheets (one or two columns) from a Web viewport, and invalid configuration fails before emission.
+
+[`emit_typst`](../crates/content/src/typst_emit.rs) targets print profiles and emits standard Typst elements, including footnotes, figures with alternative text, links and formulas with readable fallbacks. [`emit_html`](../crates/content/src/html_emit.rs) targets Web profiles and emits a complete semantic document with stable IDs, `<details>` notes, image `alt` text and formula source plus fallback text. Both emitters isolate author input with target-specific escaping rather than passing raw markup through. [`LayoutMap` and `Bookmark`](../crates/content/src/locator.rs) recover content-level references across column, font-size and insertion changes; they do not claim pixel coordinates or reader scroll positions. See the [M1 decision record](decisions/0013-m1-editions.md).
+
+PDF input, browser layout, reader integration, caching and acceleration each require their own evidence. See the [decision record](decisions/0001-scene.md).
 
 ## Phase A evidence
 
