@@ -80,6 +80,77 @@ fn origins(items: &[Item], x: f32, y: f32, out: &mut Vec<(usize, u16, f32, f32)>
     }
 }
 
+// Independent A1 inventory of chord.typ in scene order, including seven positioned spaces.
+// Slots: 0 = InkFacetSample-Regular, 1 = LibertinusSerif-Regular, 2 = NewCMMath-Regular.
+const CHORD_GLYPHS: [(usize, u16, f32, f32); 44] = [
+    (0, 108, 22.0, 40.954),
+    (0, 102, 48.0, 40.954),
+    (0, 109, 74.0, 40.954),
+    (0, 108, 22.0, 81.935),
+    (0, 112, 37.0, 81.935),
+    (0, 105, 52.0, 81.935),
+    (0, 109, 67.0, 81.935),
+    (0, 114, 82.0, 81.935),
+    (0, 118, 97.0, 81.935),
+    (0, 116, 112.0, 81.935),
+    (0, 117, 127.0, 81.935),
+    (0, 115, 142.0, 81.935),
+    (0, 121, 157.0, 81.935),
+    (0, 109, 172.0, 81.935),
+    (0, 117, 187.0, 81.935),
+    (0, 119, 202.0, 81.935),
+    (0, 101, 217.0, 81.935),
+    (0, 109, 22.0, 112.935),
+    (0, 119, 37.0, 112.935),
+    (0, 1, 52.0, 112.935),
+    (1, 45, 55.84, 112.935),
+    (0, 1, 63.76, 112.935),
+    (0, 97, 67.6, 112.935),
+    (0, 1, 72.505, 112.935),
+    (0, 106, 76.345, 112.935),
+    (0, 111, 91.345, 112.935),
+    (0, 1, 106.345, 112.935),
+    (1, 83, 110.185, 112.935),
+    (0, 1, 115.765, 112.935),
+    (0, 97, 119.605, 112.935),
+    (0, 1, 124.51, 112.935),
+    (0, 118, 128.35, 112.935),
+    (0, 116, 143.35, 112.935),
+    (0, 1, 158.35, 112.935),
+    (1, 69, 162.19, 112.935),
+    (2, 3535, 22.0, 156.392),
+    (2, 30, 45.01067, 156.392),
+    (2, 19, 70.34933, 156.392),
+    (2, 1001, 82.34933, 135.3584),
+    (2, 3566, 102.34133, 156.392),
+    (2, 5533, 113.47733, 149.456),
+    (2, 993, 129.71387, 156.392),
+    (2, 3553, 153.7192, 156.392),
+    (2, 5533, 166.7752, 149.456),
+];
+
+fn manifest_glyphs(text: &str) -> Vec<(usize, u16, f32, f32)> {
+    let mut slot = None;
+    let mut glyphs = Vec::new();
+    for line in text.lines() {
+        if let Some((name, _)) = line.split_once(" index=") {
+            slot = Some(match name.trim() {
+                "InkFacetSample-Regular" => 0,
+                "LibertinusSerif-Regular" => 1,
+                "NewCMMath-Regular" => 2,
+                other => panic!("unknown font in manifest: {other}"),
+            });
+        } else if line.starts_with("    ") {
+            let mut fields = line.split_whitespace();
+            let id = fields.next().unwrap().parse::<u16>().unwrap();
+            let y = fields.next_back().unwrap().parse::<f32>().unwrap();
+            let x = fields.next_back().unwrap().parse::<f32>().unwrap();
+            glyphs.push((slot.expect("glyph before font header"), id, x, y));
+        }
+    }
+    glyphs
+}
+
 #[test]
 fn whole_chord_page_outlives_the_compiler() {
     let imported = chord().import(1, ImportLimits::default()).unwrap();
@@ -96,29 +167,32 @@ fn whole_chord_page_outlives_the_compiler() {
     assert_eq!(c.resource_bytes, 1663988 + 12 * 12 * 4);
     let mut glyphs = vec![];
     origins(&scene.items, 0., 0., &mut glyphs);
-    assert_eq!(glyphs.len(), 44);
-    // Independent A1 inventory, including seven positioned spaces.
-    let mut slot = 0;
-    let mut actual = glyphs.into_iter();
-    for line in include_str!("../../../tools/reference/evidence/manifest.txt").lines() {
-        if let Some((name, _)) = line.split_once(" index=") {
-            slot = match name.trim() {
-                "InkFacetSample-Regular" => 0,
-                "LibertinusSerif-Regular" => 1,
-                "NewCMMath-Regular" => 2,
-                _ => panic!("{line}"),
-            };
-        } else if line.starts_with("    ") {
-            let mut fields = line.split_whitespace();
-            let id = fields.next().unwrap().parse::<u16>().unwrap();
-            let y = fields.next_back().unwrap().parse::<f32>().unwrap();
-            let x = fields.next_back().unwrap().parse::<f32>().unwrap();
-            let (font, gid, bx, by) = actual.next().unwrap();
-            assert_eq!((font, gid), (slot, id));
-            assert!((x - bx).abs() < 0.0001 && (y - by).abs() < 0.0001, "{line}");
-        }
+    assert_eq!(glyphs.len(), CHORD_GLYPHS.len());
+    for (index, ((font, id, x, y), (slot, expected_id, expected_x, expected_y))) in
+        glyphs.into_iter().zip(CHORD_GLYPHS).enumerate()
+    {
+        assert_eq!((font, id), (slot, expected_id), "glyph {index}");
+        assert!(
+            (x - expected_x).abs() < 0.0001 && (y - expected_y).abs() < 0.0001,
+            "glyph {index}: origin ({x}, {y}) does not match ({expected_x}, {expected_y})"
+        );
     }
-    assert!(actual.next().is_none());
+    // Full checkouts enforce parity with the external reference evidence. A
+    // production-only archive has no tools/reference and skips only this check.
+    let reference_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/reference");
+    let evidence = reference_root
+        .exists()
+        .then(|| reference_root.join("evidence"));
+    if let Some(evidence) = &evidence {
+        let manifest_path = evidence.join("manifest.txt");
+        let manifest = fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", manifest_path.display()));
+        assert_eq!(
+            manifest_glyphs(&manifest),
+            CHORD_GLYPHS.to_vec(),
+            "manifest glyphs differ from expected chord table"
+        );
+    }
     let page = PreparedPage::new(&scene).unwrap();
     drop(scene);
     let draw = |scale| {
@@ -149,49 +223,53 @@ fn whole_chord_page_outlives_the_compiler() {
             );
         }
         assert_eq!(pixel(&r, 317 * s, 99 * s), [255, 159, 63, 255]);
-        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../tools/reference/evidence/official-{s}.png"));
-        let reference = tiny_skia::Pixmap::load_png(file).unwrap();
-        for (name, l, t, w, h) in [
-            ("title", 20, 15, 82, 31),
-            ("body", 20, 61, 203, 27),
-            ("labels", 20, 92, 155, 28),
-            ("math", 20, 128, 160, 35),
-            ("circle", 248, 31, 140, 139),
-            ("chord", 270, 133, 96, 6),
-            ("leader", 229, 151, 25, 18),
-            ("mark", 312, 94, 12, 12),
-        ] {
-            let mut ink = 0u64;
-            let mut diff = 0u64;
-            for y in t * s..(t + h) * s {
-                for x in l * s..(l + w) * s {
-                    let a = reference.pixel(x, y).unwrap();
-                    let b = pixel(&r, x, y);
-                    for (v, u) in [a.red(), a.green(), a.blue()].into_iter().zip(b) {
-                        ink += u64::from(255 - v);
-                        diff += u64::from(v.abs_diff(u));
+        let reference = evidence.as_ref().map(|evidence| {
+            let file = evidence.join(format!("official-{s}.png"));
+            tiny_skia::Pixmap::load_png(&file)
+                .unwrap_or_else(|error| panic!("cannot load {}: {error}", file.display()))
+        });
+        if let Some(reference) = reference {
+            for (name, l, t, w, h) in [
+                ("title", 20, 15, 82, 31),
+                ("body", 20, 61, 203, 27),
+                ("labels", 20, 92, 155, 28),
+                ("math", 20, 128, 160, 35),
+                ("circle", 248, 31, 140, 139),
+                ("chord", 270, 133, 96, 6),
+                ("leader", 229, 151, 25, 18),
+                ("mark", 312, 94, 12, 12),
+            ] {
+                let mut ink = 0u64;
+                let mut diff = 0u64;
+                for y in t * s..(t + h) * s {
+                    for x in l * s..(l + w) * s {
+                        let a = reference.pixel(x, y).unwrap();
+                        let b = pixel(&r, x, y);
+                        for (v, u) in [a.red(), a.green(), a.blue()].into_iter().zip(b) {
+                            ink += u64::from(255 - v);
+                            diff += u64::from(v.abs_diff(u));
+                        }
                     }
                 }
-            }
-            // Font antialiasing and PNG resampling vary between engines.
-            // Geometry windows have a tighter tolerance than text and images.
-            let factor = match name {
-                "chord" | "circle" | "leader" => 40,
-                _ => 5,
-            };
-            if name == "mark" {
-                // Separate the native image and enlarged edge from the surrounding circle.
-                // Old nearest sampling scored 11155 and 48485 at 2x and 4x locally.
-                let ceiling = match s {
-                    1 => 0,
-                    2 => 10000,
-                    4 => 40000,
-                    _ => unreachable!(),
+                // Font antialiasing and PNG resampling vary between engines.
+                // Geometry windows have a tighter tolerance than text and images.
+                let factor = match name {
+                    "chord" | "circle" | "leader" => 40,
+                    _ => 5,
                 };
-                assert!(diff <= ceiling, "marker RGB error at {s}x: {diff}");
+                if name == "mark" {
+                    // Separate the native image and enlarged edge from the surrounding circle.
+                    // Old nearest sampling scored 11155 and 48485 at 2x and 4x locally.
+                    let ceiling = match s {
+                        1 => 0,
+                        2 => 10000,
+                        4 => 40000,
+                        _ => unreachable!(),
+                    };
+                    assert!(diff <= ceiling, "marker RGB error at {s}x: {diff}");
+                }
+                assert!(diff * factor < ink, "{name} at {s}x: {diff}/{ink}");
             }
-            assert!(diff * factor < ink, "{name} at {s}x: {diff}/{ink}");
         }
     }
     assert_eq!(first.pixels(), draw(1.).pixels());
