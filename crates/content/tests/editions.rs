@@ -2,9 +2,9 @@ use inkfacet_content::{
     Bookmark, EditionError, EditionKind, LayoutProfile, LocateError, NodeKind, Theme, emit_html,
     emit_typst, parse, resolve,
 };
-use inkfacet_import_typst::{ImportLimits, Options, compile};
+use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
-use inkfacet_scene::Request;
+use inkfacet_scene::{Item, Request};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -47,6 +47,17 @@ const PRINT_SOURCE: &str = r#"## 第一节 弦长 {#sec-intro}
 $$ a^2 + b^2 = c^2 $$ {#eq-pythagoras alt="半径等于弦长。"}
 
 弦长与弓高都变成原来的三倍。[第一节](#sec-intro)可以复核两处。 {#p-close}
+"#;
+
+const MATH_SOURCE: &str = r#"## 式子 {#sec-math}
+
+$$ a^2 + b^2 = c^2 $$ {#eq-powers alt="半径等于弦长。"}
+
+$$ sqrt(r^2 - d^2) $$ {#eq-root alt="半径等于弦长。"}
+
+$$ frac(a_1 + a_2, 2) $$ {#eq-mean alt="半径等于弦长。"}
+
+$$ sin(x) <= 1 $$ {#eq-sine alt="半径等于弦长。"}
 "#;
 
 const HOSTILE_SOURCE: &str = r#"## 标题 </h1><script>alert("x")</script> #set text(size: 999pt) {#sec-safe}
@@ -108,7 +119,7 @@ fn chapter_font_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/chapter")
 }
 
-fn compile_and_draw(label: &str, source: &str) -> (usize, usize) {
+fn compile_imported(label: &str, source: &str) -> (usize, Imported) {
     let project = Project::new();
     let path = project.write(source);
     let document = compile(
@@ -127,6 +138,11 @@ fn compile_and_draw(label: &str, source: &str) -> (usize, usize) {
     let imported = document
         .import(1, ImportLimits::default())
         .unwrap_or_else(|error| panic!("{label}: {error}"));
+    (document.pages(), imported)
+}
+
+fn compile_and_draw(label: &str, source: &str) -> (usize, usize) {
+    let (pages, imported) = compile_imported(label, source);
     let page = PreparedPage::new(&imported.scene).unwrap();
     let raster = page.render(Request::default()).unwrap();
     assert_eq!(raster.size(), (420, 595), "{label}");
@@ -137,7 +153,102 @@ fn compile_and_draw(label: &str, source: &str) -> (usize, usize) {
         .iter()
         .filter(|pixel| **pixel != [255, 255, 255, 255])
         .count();
-    (document.pages(), ink)
+    (pages, ink)
+}
+
+fn be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(
+        bytes.get(offset..offset + 2)?.try_into().ok()?,
+    ))
+}
+
+fn be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(
+        bytes.get(offset..offset + 4)?.try_into().ok()?,
+    ))
+}
+
+fn font_postscript_name(bytes: &[u8]) -> Option<String> {
+    let table_count = usize::from(be_u16(bytes, 4)?);
+    for index in 0..table_count {
+        let record = 12 + index * 16;
+        if bytes.get(record..record + 4)? != b"name" {
+            continue;
+        }
+        let table = be_u32(bytes, record + 8)? as usize;
+        let count = usize::from(be_u16(bytes, table + 2)?);
+        let strings = table + usize::from(be_u16(bytes, table + 4)?);
+        for name_index in 0..count {
+            let entry = table + 6 + name_index * 12;
+            if be_u16(bytes, entry + 6)? != 6 {
+                continue;
+            }
+            let length = usize::from(be_u16(bytes, entry + 8)?);
+            let offset = strings + usize::from(be_u16(bytes, entry + 10)?);
+            let data = bytes.get(offset..offset + length)?;
+            if !data.len().is_multiple_of(2) {
+                continue;
+            }
+            let units: Vec<u16> = data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair))
+                .collect();
+            return String::from_utf16(&units).ok();
+        }
+    }
+    None
+}
+
+fn compose_affine(parent: [f32; 6], child: [f32; 6]) -> [f32; 6] {
+    let [a, b, c, d, e, f] = child;
+    let [pa, pb, pc, pd, pe, pf] = parent;
+    [
+        pa * a + pc * b,
+        pb * a + pd * b,
+        pa * c + pc * d,
+        pb * c + pd * d,
+        pa * e + pc * f + pe,
+        pb * e + pd * f + pf,
+    ]
+}
+
+fn map_point(transform: [f32; 6], point: (f32, f32)) -> (f32, f32) {
+    let [a, b, c, d, e, f] = transform;
+    (a * point.0 + c * point.1 + e, b * point.0 + d * point.1 + f)
+}
+
+fn collect_math_baselines(
+    items: &[Item],
+    transform: [f32; 6],
+    math_font: usize,
+    baselines: &mut Vec<f32>,
+) {
+    for item in items {
+        match item {
+            Item::Group {
+                transform: local,
+                items,
+            } => collect_math_baselines(
+                items,
+                compose_affine(transform, local.0),
+                math_font,
+                baselines,
+            ),
+            Item::Clip(_, items) => {
+                collect_math_baselines(items, transform, math_font, baselines);
+            }
+            Item::Glyphs { font, glyphs, .. } if *font == math_font => {
+                baselines.extend(
+                    glyphs
+                        .iter()
+                        .map(|glyph| map_point(transform, glyph.baseline).1),
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 #[test]
@@ -166,7 +277,13 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
             .source
             .contains("caption: text(\"弦与弦心距示意图\"")
     );
-    assert!(print_one.source.contains("\"a^2 + b^2 = c^2\""));
+    assert!(
+        print_one.source.contains(
+            "#show math.equation: set text(font: \"New Computer Modern Math\", size: 12pt)"
+        )
+    );
+    assert!(print_one.source.contains("$ a^2 + b^2 = c^2 $"));
+    assert!(!print_one.source.contains("#text(\"a^2 + b^2 = c^2\""));
     assert!(
         print_one
             .source
@@ -218,7 +335,7 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
         "<figure id=\"fig-chord\" data-content-id=\"fig-chord\"><img src=\"images/mark.png\" alt=\"弦与弦心距示意图\">"
     ));
     assert!(html.source.contains(
-        "<figure id=\"eq-pythagoras\" class=\"formula\" data-content-id=\"eq-pythagoras\"><code class=\"formula-source\">a^2 + b^2 = c^2</code><span class=\"formula-alt\">a squared plus b squared equals c squared</span></figure>"
+        "<figure id=\"eq-pythagoras\" class=\"formula\" data-content-id=\"eq-pythagoras\"><math display=\"block\" aria-label=\"a squared plus b squared equals c squared\"><mrow><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup></mrow><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></mrow></math><span class=\"formula-alt\">a squared plus b squared equals c squared</span></figure>"
     ));
     assert!(html.source.contains(
         "<p id=\"p-close\" data-content-id=\"p-close\">同一句话在版面里出现两次，身份却由作者显式指定。"
@@ -271,6 +388,137 @@ fn print_editions_compile_and_draw_offline_in_one_and_two_columns() {
     assert!(
         ink_two > 500,
         "two-column draw produced too little ink: {ink_two}"
+    );
+}
+
+#[test]
+fn formulas_lower_to_native_typst_math_and_structured_escaping_mathml() {
+    let source = r#"## 数学 {#sec-math}
+
+$$ sqrt(r^2 - d^2) $$ {#eq-root alt="根号 & <说明>"}
+
+$$ frac(a_1 + a_2, 2) $$ {#eq-mean alt="平均值"}
+
+$$ x^2_i $$ {#eq-script alt="脚本"}
+
+$$ sin(x) <= 1 $$ {#eq-function alt="正弦"}
+
+$$ -x + (a - b) / {c + d} $$ {#eq-groups alt="分组"}
+"#;
+    let document = parse(source).expect("formula source parses");
+    let print = emit_typst(
+        &document,
+        &Theme::default(),
+        &LayoutProfile::print_one_column(),
+    )
+    .expect("native math print edition");
+    assert!(
+        print.source.contains(
+            "#show math.equation: set text(font: \"New Computer Modern Math\", size: 12pt)"
+        )
+    );
+    for expected in [
+        "$ sqrt(r^2 - d^2) $",
+        "$ frac(a_1 + a_2, 2) $",
+        "$ x_i^2 $",
+        "$ sin(x) <= 1 $",
+        "$ -x + (a - b) / {c + d} $",
+    ] {
+        assert!(
+            print.source.contains(expected),
+            "missing native Typst math {expected:?} in:\n{}",
+            print.source
+        );
+    }
+    assert!(!print.source.contains("$ x^2_i $"));
+    assert!(!print.source.contains("#text(\"sqrt(r^2 - d^2)\""));
+    assert!(print.source.contains("#text(\"根号 & <说明>\","));
+
+    let html = emit_html(&document, &Theme::default(), &LayoutProfile::web(720))
+        .expect("MathML HTML edition");
+    assert!(!html.source.contains("<code class=\"formula-source\""));
+    assert!(!html.source.contains("x^2_i"));
+    assert!(html.source.contains(
+        "<figure id=\"eq-root\" class=\"formula\" data-content-id=\"eq-root\"><math display=\"block\" aria-label=\"根号 &amp; &lt;说明&gt;\"><mrow><msqrt><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>-</mo><msup><mi>d</mi><mn>2</mn></msup></mrow></msqrt></mrow></math><span class=\"formula-alt\">根号 &amp; &lt;说明&gt;</span></figure>"
+    ));
+    assert!(html.source.contains(
+        "<mfrac><mrow><msub><mi>a</mi><mn>1</mn></msub><mo>+</mo><msub><mi>a</mi><mn>2</mn></msub></mrow><mn>2</mn></mfrac>"
+    ));
+    assert!(
+        html.source
+            .contains("<msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup>")
+    );
+    assert!(html.source.contains(
+        "<mrow><mi>sin</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>&lt;=</mo><mn>1</mn>"
+    ));
+    assert!(html.source.contains("<mo>&lt;=</mo>"));
+    assert!(!html.source.contains("<mo><=</mo>"));
+    assert!(html.source.contains(
+        "<mrow><mo>(</mo><mi>a</mi><mo>-</mo><mi>b</mi><mo>)</mo></mrow><mo>/</mo><mrow><mi>c</mi><mo>+</mo><mi>d</mi></mrow>"
+    ));
+}
+
+#[test]
+fn generated_math_uses_embedded_new_computer_modern_math_and_visible_rules() {
+    let document = parse(MATH_SOURCE).expect("math sample parses");
+    let source = emit_typst(
+        &document,
+        &print_theme(),
+        &LayoutProfile::print_one_column(),
+    )
+    .expect("print source");
+    let (pages, imported) = compile_imported("math font", &source.source);
+    assert_eq!(pages, 1);
+    let math_font = imported
+        .scene
+        .fonts
+        .iter()
+        .position(|font| font_postscript_name(&font.bytes).as_deref() == Some("NewCMMath-Regular"))
+        .expect("New Computer Modern Math font must be embedded in the page scene");
+
+    let mut baselines = Vec::new();
+    collect_math_baselines(
+        &imported.scene.items,
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        math_font,
+        &mut baselines,
+    );
+    assert!(
+        baselines.len() >= 20,
+        "expected radicals, fractions and powers to draw math glyphs on page 1 of {pages}, got {} at {baselines:?}",
+        baselines.len()
+    );
+    assert!(
+        imported.counts.shapes > 0,
+        "expected fraction bars or radical rules in the scene"
+    );
+
+    let page = PreparedPage::new(&imported.scene).unwrap();
+    let raster = page.render(Request::default()).unwrap();
+    assert_eq!(raster.size(), (420, 595));
+    let pixels = raster.pixels().as_chunks::<4>().0;
+    let ink = pixels
+        .iter()
+        .filter(|pixel| **pixel != [255, 255, 255, 255])
+        .count();
+    assert!(ink > 700, "math page produced too little ink: {ink}");
+
+    let min_y = baselines.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_y = baselines.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let top = ((min_y - 12.0).max(0.0) as usize).min(595);
+    let bottom = ((max_y + 8.0).ceil() as usize).min(595);
+    assert!(top < bottom, "math baselines must lie on the page");
+    let mut math_ink = 0;
+    for y in top..bottom {
+        for x in 0..420 {
+            if pixels[y * 420 + x] != [255, 255, 255, 255] {
+                math_ink += 1;
+            }
+        }
+    }
+    assert!(
+        math_ink > 100,
+        "math rows {top}..{bottom} produced too few drawn pixels: {math_ink}"
     );
 }
 
@@ -412,8 +660,13 @@ fn escaping_separates_author_input_and_config_from_target_syntax() {
     );
     assert!(
         web.source
+            .contains("aria-label=\"&lt;b&gt;可读&lt;/b&gt; &amp; 说明\"")
+    );
+    assert!(
+        web.source
             .contains("<span class=\"formula-alt\">&lt;b&gt;可读&lt;/b&gt; &amp; 说明</span>")
     );
+    assert!(!web.source.contains("<b>可读</b>"));
     assert!(
         web.source
             .contains("<a href=\"#sec-safe\">&lt;b&gt;标签&lt;/b&gt;</a>")
