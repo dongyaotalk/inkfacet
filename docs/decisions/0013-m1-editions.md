@@ -6,7 +6,7 @@
 
 M1 要求同一份受限中文内容同时生成纸面 Typst 与语义 HTML 两种版式，并在单双栏切换、Web 字号放大到 150% 以及开头插入新段后，仍能准确找回原文中重复出现的句子。内容模型来自 [T7 的显式 ID 解析器](../../crates/content/tests/parse.rs)：每个节、段落、注释、插图与公式都有全局唯一的 `ContentId` 和精确字节 `SourceSpan`，引用只能指向这些稳定 ID。
 
-如果书签保存绝对页码、百分比或版面坐标，任何分栏或字号变化都会使它失效。如果重复句定位只返回首个同文节点，定位结果会静默指向错误对象。导出器还必须把作者输入与目标语法隔离：标题、正文、链接标签、图片替代文本和公式回退文本不能注入 HTML 属性、标签或 Typst 标记。
+如果书签保存绝对页码、百分比或版面坐标，任何分栏或字号变化都会使它失效。如果重复句定位只返回首个同文节点，定位结果会静默指向错误对象。导出器还必须把作者输入与目标语法隔离：标题、正文、链接标签、图片替代文本和公式回退文本不能注入 HTML 属性、标签或 Typst 标记。纸面版仅有内容锚点仍不足以驱动阅读器定位：分页后同一锚点可能落在不同物理页或页内位置，调用方还需要一种不泄露 Typst 内部类型的方式取得真实物理页码与页内坐标。
 
 ## Alternatives and evidence
 
@@ -15,6 +15,8 @@ M1 要求同一份受限中文内容同时生成纸面 Typst 与语义 HTML 两�
 - **首个匹配或静默回退**：同文节点删除后若上下文不能区分，静默选择首个匹配会把书签带到错误位置。实现先查显式 ID 和源节点内范围，再以局部上下文评分比较全部候选；唯一最高分才返回，同分时返回 `LocateError::Ambiguous { candidates }`。测试覆盖上下文中唯一匹配可恢复 `cand-match`，以及两个无差别同文候选返回 `Ambiguous` 且候选为 `dup-a`、`dup-b`。
 - **直接拼接目标标记**：作者输入中的 `<script>`、引号、反斜杠、`#set`、`$` 等会改变输出含义。测试样本同时放入这些字符后，HTML 输出不包含未转义的 `<script>` 或越界 `</main>`，Typst 输出把全部作者文本保留在字符串字面量内且仍能离线编译。
 - **布尔校验后输出原文**：旧实现只判断受限公式是否合法，再把源表达式作为纯文本字符串/代码块输出，既没有数学排版语义，也把“是否重建过语法树”留给脆弱的字符串检查。改为在 [`formula.rs`](../../crates/content/src/formula.rs) 解析出 owned `FormulaExpr`，Typst 与 HTML 两个导出器都只遍历 AST：前者生成原生 `$ ... $` 数学，后者生成 `<math>` MathML。这样原始源文本永远不进入目标数学标记，未知函数、错误参数个数和超深嵌套在解析阶段统一返回 `ErrorKind::InvalidFormula`。
+- **用逻辑页码或固定偏移推测位置**：Typst 的 `page` 计数器可由 `counter(page).update(1)` 重置（前置页或分卷场景），逻辑页码既不等于物理页序号，也不会在插入正文后保持稳定；按锚点顺序估算则无法反映单双栏和分页重排。改为在 `inkfacet-import-typst::Document` 通过 `PagedDocument::introspector()` 查询每个标签的 `PagedPosition`，只暴露 1-based 物理页码与左上原点 pt 坐标组成的纯数据 `LabelPosition`；`inkfacet-content::LayoutMap` 再用同样纯数据的 `PageLocation` 按锚点名附加到节点。
+- **在 `content` 中保存 Typst `Location` 或直接依赖 Typst**：这会把上游枚举、句柄和版本细节扩散到定位层，并给 `crates/content` 增加运行时依赖。保持 `import-typst` 独占 Typst 类型，`content` 只接收 `(label, PageLocation)` 纯数据，既能离线测试也能保持 `crates/content/Cargo.toml` 零生产外部依赖。
 
 ## Decision and consequences
 
@@ -24,6 +26,8 @@ M1 要求同一份受限中文内容同时生成纸面 Typst 与语义 HTML 两�
 
 `Formula` 保留 `source` 与 `alt` 并新增 `expr: FormulaExpr`（[`formula.rs`](../../crates/content/src/formula.rs)）。AST 覆盖数字、ASCII 标识符、一元 `+/-`、二元 `+ - * /`、至多一个关系 `= < > <= >=`、附着于同一基数的上下标（`x_i^2` 与 `x^2_i` 规范化为同一个 `Script { base, sub, sup }`，重复同侧下标/上标被拒绝）、`(...)`/`{...}` 分组、单参数 `sqrt(expr)`、双参数 `frac(num, den)`，以及白名单单参数函数 `sin`、`cos`、`tan`、`log`、`ln`、`exp`、`abs`。解析器为 ASCII-only 递归下降，在分组、调用、一元与脚本操作数处限制 `MAX_FORMULA_DEPTH = 32`；未知函数名、参数个数不匹配、空表达式、尾随 token 与超深嵌套均返回 `InvalidFormula`。`inkfacet-content` 不增加外部运行时依赖，并保持 `#![forbid(unsafe_code)]`。
 
-版面验证不只检查生成的文本。[`editions.rs`](../../crates/content/tests/editions.rs) 在临时目录中写入 Typst 源和项目夹具图片，使用 `inkfacet-import-typst` 对单栏与双栏输出做离线编译、第 1 页导入、CPU 准备和实际绘制，要求没有警告且页面出现非白像素；同时断言 `LayoutMap` 中两种版的节点 ID、类型、源区间与纯文本一致。公式专项验证使用含幂、根式、分数与函数关系的打印文档编译零警告，检查生成的 Typst 为原生数学而非 `#text("...")`（如 `x^2_i` 规范化为 `$ x_i^2 $`），并在导入的 `PageScene` 中按 OpenType `name` 表确认 `NewCMMath-Regular`（`New Computer Modern Math`）字体被实际用于非空字形，场景含分数横线/根号线等规则形状，CPU 渲染在公式字形行带内出现非白像素。验证命令：`cargo test --locked -p inkfacet-content`（9 个 `editions` 用例与 13 个 `parse` 用例通过）、`bash scripts/check.sh` 通过。
+版面验证不只检查生成的文本。[`editions.rs`](../../crates/content/tests/editions.rs) 在临时目录中写入 Typst 源和项目夹具图片，使用 `inkfacet-import-typst` 对单栏与双栏输出做离线编译、第 1 页导入、CPU 准备和实际绘制，要求没有警告且页面出现非白像素；同时断言 `LayoutMap` 中两种版的节点 ID、类型、源区间与纯文本一致。公式专项验证使用含幂、根式、分数与函数关系的打印文档编译零警告，检查生成的 Typst 为原生数学而非 `#text("...")`（如 `x^2_i` 规范化为 `$ x_i^2 $`），并在导入的 `PageScene` 中按 OpenType `name` 表确认 `NewCMMath-Regular`（`New Computer Modern Math`）字体被实际用于非空字形，场景含分数横线/根号线等规则形状，CPU 渲染在公式字形行带内出现非白像素。
 
-已知边界：`LayoutMap` 记录的是内容元素及其版式锚点，不保存 Typst 内部页面矩形或 Web 渲染后的像素坐标；书签恢复以元素和元素内文本范围为目标，真实滚动或高亮仍需由后续渲染层将锚点映射到视口。`Bookmark::from_document` 在同一节点内保存给定引文的首个出现位置，节点内多处同文自身不能仅靠局部范围区分。删除原节点后依赖局部上下文，若上下文也改变或多处同文完全等价，必须由调用方处理 `Ambiguous`，不能降级为跳转首项。公式语法刻意限于上述白名单，不接受任意 LaTeX/Typst 数学源码、变量长度函数名或隐式乘法；HTML MathML 的浏览器字体外观可能不同，因此 `.formula-alt` 始终可见。样式目前是两种目标各自的固定结构，尚未支持自定义模板；当版式规则超出 `Theme` 字段时再决定是否引入模板层。
+纸面定位验证分两层。`crates/import-typst/tests/import.rs` 构造三页文档，在第 2、3 页前执行 `counter(page).update(1)` 重置逻辑计数器（`doc.page(2/3).number == 1`），断言 `Document::label_positions()` 按文档顺序返回 `first`、`middle`、`last`，物理页为 1/2/3，坐标精确为 `(30, 12)`、`(44, 70)`、`(90, 20)`，`label_position` 对未知标签返回 `None`。`crates/content/tests/editions.rs` 构造跨页中文样本，把第二处同文句 `p-close` 的书签与 `Document::label_positions()` 绑定：单栏为 2 页、`p-close` 落在第 2 页 `(36, 430.212)`；双栏仍为 2 页但落入第 2 页右栏 `(216.96, 36)`；开头插入 24 段后变为 3 页并移至第 3 页 `(36, 409.464)`。三种版式下 `bookmark.resolve(&layout)` 都返回 `p-close` 且 `Located.page_location` 与 `label_position` 一致；以该坐标为中心的 120 × 44 pt `inkfacet_scene::Region` 经 `Document::import(page, ..)` 与 CPU 渲染后，视口内（包括锚点右侧文本区）存在非白文字墨迹。另有测试确认按上下文消歧到新节点 `cand-match` 时 `resolve` 会携带新节点的 `page_location`，HTML 版及未附加位置的打印版节点均为 `None`。验证命令：`cargo test --locked -p inkfacet-content`（11 个 `editions` 用例与 13 个 `parse` 用例通过）、`cargo test --locked -p inkfacet-import-typst --test import`（9 个用例通过）、`bash scripts/check.sh` 通过。
+
+已知边界：`LayoutMap` 默认仍只记录内容元素与版式锚点，不自行触发 Typst 编译；纸面物理位置需要调用方编译对应 `Document` 后，用 `LayoutMap::with_page_locations` 或 `attach_page_locations` 按锚点附加 `PageLocation`。附加的坐标是 Typst 标签元素的页内左上原点 `(x_pt, y_pt)`，用于把阅读器视口定位到元素附近，并非逐字字形包围盒；Web 版没有固定页面，`page_location` 保持 `None`，滚动或高亮仍由渲染层处理。`label_positions` 报告文档中的全部标签位置，但生成器的显式 `ContentId` 全局唯一，因此每个锚点至多对应一个节点；外部 Typst 若重复声明同名标签，`label_position` 只返回枚举到的首个位置。`Bookmark::from_document` 在同一节点内保存给定引文的首个出现位置，节点内多处同文自身不能仅靠局部范围区分。删除原节点后依赖局部上下文，若上下文也改变或多处同文完全等价，必须由调用方处理 `Ambiguous`，不能降级为跳转首项。公式语法刻意限于上述白名单，不接受任意 LaTeX/Typst 数学源码、变量长度函数名或隐式乘法；HTML MathML 的浏览器字体外观可能不同，因此 `.formula-alt` 始终可见。样式目前是两种目标各自的固定结构，尚未支持自定义模板；当版式规则超出 `Theme` 字段时再决定是否引入模板层。

@@ -30,6 +30,52 @@ fn chord() -> Document {
     doc
 }
 
+#[test]
+fn label_positions_use_physical_pages_when_logical_counter_resets() {
+    let doc = fixture(
+        r#"#set page(width: 220pt, height: 120pt, margin: 0pt)
+#place(top + left, dx: 30pt, dy: 12pt)[#rect(width: 12pt, height: 8pt, fill: black) <first>]
+#pagebreak()
+#counter(page).update(1)
+#place(top + left, dx: 44pt, dy: 70pt)[#rect(width: 12pt, height: 8pt, fill: black) <middle>]
+#pagebreak()
+#counter(page).update(1)
+#place(top + left, dx: 90pt, dy: 20pt)[#rect(width: 12pt, height: 8pt, fill: black) <last>]"#,
+    );
+    assert_eq!(doc.pages(), 3);
+    assert_eq!(doc.page(2).unwrap().number, 1);
+    assert_eq!(doc.page(3).unwrap().number, 1);
+
+    let positions = doc.label_positions();
+    assert_eq!(
+        positions
+            .iter()
+            .map(|p| p.label.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "middle", "last"]
+    );
+    for (position, expected_page, expected_point) in [
+        (&positions[0], 1, (30.0, 12.0)),
+        (&positions[1], 2, (44.0, 70.0)),
+        (&positions[2], 3, (90.0, 20.0)),
+    ] {
+        assert_eq!(position.page, expected_page);
+        assert!(
+            (position.point.0 - expected_point.0).abs() < 0.001,
+            "x mismatch: {position:?}, expected {expected_point:?}"
+        );
+        assert!(
+            (position.point.1 - expected_point.1).abs() < 0.001,
+            "y mismatch: {position:?}, expected {expected_point:?}"
+        );
+        assert_eq!(
+            doc.label_position(&position.label),
+            Some((expected_page, expected_point))
+        );
+    }
+    assert_eq!(doc.label_position("missing"), None);
+}
+
 fn fixture(text: &str) -> Document {
     project(text, |_| {})
 }

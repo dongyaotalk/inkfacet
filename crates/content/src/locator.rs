@@ -27,14 +27,22 @@ pub enum NodeKind {
     Formula,
 }
 
+/// A pure-data physical page and top-left page-space point in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageLocation {
+    pub page: usize,
+    pub point_pt: (f32, f32),
+}
+
 /// One stable content element and the anchor that represents it in an edition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LayoutNode {
     pub id: ContentId,
     pub kind: NodeKind,
     pub source_span: SourceSpan,
     pub anchor: String,
     pub text: String,
+    pub page_location: Option<PageLocation>,
 }
 
 /// A layout-time map from stable content elements to edition anchors.
@@ -49,6 +57,30 @@ pub struct LayoutMap {
 impl LayoutMap {
     pub fn node(&self, id: &str) -> Option<&LayoutNode> {
         self.nodes.iter().find(|node| node.id.as_str() == id)
+    }
+
+    /// Return a copy with physical locations attached to matching anchors.
+    pub fn with_page_locations<I, S>(mut self, locations: I) -> Self
+    where
+        I: IntoIterator<Item = (S, PageLocation)>,
+        S: AsRef<str>,
+    {
+        self.attach_page_locations(locations);
+        self
+    }
+
+    /// Attach physical locations to nodes whose edition anchor matches a label.
+    pub fn attach_page_locations<I, S>(&mut self, locations: I)
+    where
+        I: IntoIterator<Item = (S, PageLocation)>,
+        S: AsRef<str>,
+    {
+        for (label, location) in locations {
+            let label = label.as_ref();
+            if let Some(node) = self.nodes.iter_mut().find(|node| node.anchor == label) {
+                node.page_location = Some(location);
+            }
+        }
     }
 
     pub(crate) fn from_document(
@@ -75,6 +107,7 @@ pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
             source_span: section.span,
             anchor: section.id.to_string(),
             text: section.title.clone(),
+            page_location: None,
         });
         for block in &section.blocks {
             let (id, kind, span, text) = match block {
@@ -103,6 +136,7 @@ pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
                 source_span: span,
                 anchor: id.to_string(),
                 text,
+                page_location: None,
             });
         }
     }
@@ -207,13 +241,14 @@ fn context_after(text: &str, at: usize) -> String {
 }
 
 /// The concrete target element recovered from a layout map.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Located {
     pub node_id: ContentId,
     pub anchor: String,
     pub source_span: SourceSpan,
     pub range: TextRange,
     pub edition: EditionKind,
+    pub page_location: Option<PageLocation>,
 }
 
 /// Why a bookmark could not produce one unique target.
@@ -360,5 +395,6 @@ fn located(node: &LayoutNode, range: TextRange, edition: EditionKind) -> Located
         source_span: node.source_span,
         range,
         edition,
+        page_location: node.page_location,
     }
 }

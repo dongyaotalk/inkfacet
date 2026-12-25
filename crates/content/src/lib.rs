@@ -41,8 +41,8 @@ pub use formula::{
 };
 pub use html_emit::{HtmlEdition, emit_html};
 pub use locator::{
-    Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, TextRange,
-    resolve,
+    Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, PageLocation,
+    TextRange, resolve,
 };
 pub use typst_emit::{TypstEdition, emit_typst};
 

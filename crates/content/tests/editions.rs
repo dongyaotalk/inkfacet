@@ -1,10 +1,10 @@
 use inkfacet_content::{
-    Bookmark, EditionError, EditionKind, LayoutProfile, LocateError, NodeKind, Theme, emit_html,
-    emit_typst, parse, resolve,
+    Bookmark, EditionError, EditionKind, LayoutMap, LayoutProfile, LocateError, NodeKind,
+    PageLocation, Theme, emit_html, emit_typst, parse, resolve,
 };
 use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
-use inkfacet_scene::{Item, Request};
+use inkfacet_scene::{Item, Region, Request};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -156,6 +156,151 @@ fn compile_and_draw(label: &str, source: &str) -> (usize, usize) {
     (pages, ink)
 }
 
+const REPEATED_PRINT: &str = "弦长与弓高都变成原来的三倍";
+const FILLER_PRINT: &str = "可以量出弦长，再算半径。";
+
+fn paged_print_source(extra_leading: usize, fillers_before_close: usize) -> String {
+    let mut source = String::from("## 第一节 弦长 {#sec-intro}\n\n");
+    source.push_str(&format!(
+        "{REPEATED_PRINT}。[第二节的式子](#sec-proof)给出了图与半径。 {{#p-open}}\n\n"
+    ));
+    for index in 0..extra_leading {
+        source.push_str(&format!(
+            "{FILLER_PRINT}{FILLER_PRINT} {{#lead-{index}}}\n\n"
+        ));
+    }
+    source.push_str("## 第二节 式子 {#sec-proof}\n\n");
+    source.push_str("$$ a^2 + b^2 = c^2 $$ {#eq-pythagoras alt=\"半径等于弦长。\"}\n\n");
+    for index in 0..fillers_before_close {
+        source.push_str(&format!(
+            "{FILLER_PRINT}{FILLER_PRINT} {{#fill-{index}}}\n\n"
+        ));
+    }
+    source.push_str(&format!(
+        "{REPEATED_PRINT}。[第一节](#sec-intro)可以复核两处。 {{#p-close}}\n"
+    ));
+    source
+}
+
+fn page_locations(compiled: &inkfacet_import_typst::Document) -> Vec<(String, PageLocation)> {
+    compiled
+        .label_positions()
+        .into_iter()
+        .map(|position| {
+            (
+                position.label,
+                PageLocation {
+                    page: position.page,
+                    point_pt: position.point,
+                },
+            )
+        })
+        .collect()
+}
+
+fn compile_print_document(label: &str, source: &str) -> inkfacet_import_typst::Document {
+    let project = Project::new();
+    let path = project.write(source);
+    let document = compile(
+        &path,
+        &Options {
+            font_dir: Some(chapter_font_dir()),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{label}: {error}"));
+    assert!(
+        document.warnings.is_empty(),
+        "{label}: {:?}",
+        document.warnings
+    );
+    document
+}
+
+fn assert_page_location_has_ink(
+    label: &str,
+    compiled: &inkfacet_import_typst::Document,
+    layout: &LayoutMap,
+    bookmark: &Bookmark,
+) -> PageLocation {
+    let located = bookmark
+        .resolve(layout)
+        .unwrap_or_else(|error| panic!("{label}: {error}"));
+    assert_eq!(located.node_id.as_str(), "p-close", "{label}");
+    assert_eq!(located.anchor, "p-close", "{label}");
+    assert_eq!(located.text_slice(layout), Some(REPEATED_PRINT), "{label}");
+    let location = located
+        .page_location
+        .unwrap_or_else(|| panic!("{label}: print node lacks a page location"));
+    assert_eq!(
+        compiled
+            .label_position("p-close")
+            .map(|(page, point)| PageLocation {
+                page,
+                point_pt: point,
+            }),
+        Some(location),
+        "{label}"
+    );
+    assert!(
+        location.page >= 1 && location.page <= compiled.pages(),
+        "{label}"
+    );
+    assert!(
+        location.point_pt.0 >= 0.0
+            && location.point_pt.0 < 420.0
+            && location.point_pt.1 >= 0.0
+            && location.point_pt.1 < 595.0,
+        "{label}: point {:?} outside the page",
+        location.point_pt
+    );
+
+    let imported = compiled
+        .import(location.page, ImportLimits::default())
+        .unwrap_or_else(|error| panic!("{label}: {error}"));
+    let page = PreparedPage::new(&imported.scene).unwrap();
+    let (width, height) = (120u32, 44u32);
+    let x = (location.point_pt.0.round() as i64 - i64::from(width) / 2)
+        .clamp(0, 420 - i64::from(width)) as u32;
+    let y = (location.point_pt.1.round() as i64 - i64::from(height) / 2)
+        .clamp(0, 595 - i64::from(height)) as u32;
+    let region = Region {
+        x,
+        y,
+        width,
+        height,
+    };
+    let raster = page
+        .render(Request {
+            scale: 1.0,
+            region: Some(region),
+            ..Default::default()
+        })
+        .unwrap_or_else(|error| panic!("{label}: {error}"));
+    assert_eq!(raster.size(), (width, height), "{label}");
+    let pixels = raster.pixels().as_chunks::<4>().0;
+    let ink = pixels
+        .iter()
+        .filter(|pixel| **pixel != [255, 255, 255, 255])
+        .count();
+    assert!(
+        ink > 0,
+        "{label}: viewport {region:?} centered on page {} point {:?} is blank",
+        location.page,
+        location.point_pt
+    );
+    let anchor_x = (location.point_pt.0 - x as f32).floor().max(0.0) as u32;
+    let anchored_ink = (0..height)
+        .flat_map(|row| (anchor_x.min(width)..width).map(move |column| (column, row)))
+        .filter(|(column, row)| pixels[(row * width + column) as usize] != [255, 255, 255, 255])
+        .count();
+    assert!(
+        anchored_ink > 0,
+        "{label}: no ink immediately after the resolved anchor at {region:?}"
+    );
+    location
+}
+
 fn be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
     Some(u16::from_be_bytes(
         bytes.get(offset..offset + 2)?.try_into().ok()?,
@@ -263,6 +408,14 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
     assert_eq!(print_one.layout.profile, print);
     assert_eq!(print_one.layout.nodes.len(), 7);
     assert_eq!(print_one.layout.nodes[0].kind, NodeKind::Section);
+    assert!(
+        print_one
+            .layout
+            .nodes
+            .iter()
+            .all(|node| node.page_location.is_none()),
+        "unattached print nodes must not invent physical page coordinates"
+    );
     assert_eq!(
         print_one.layout.node("p-close").expect("layout node").kind,
         NodeKind::Paragraph
@@ -318,6 +471,12 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
     assert_eq!(html.layout.edition, EditionKind::SemanticHtml);
     assert_eq!(html.layout.profile, web);
     assert_eq!(html.layout.nodes, print_one.layout.nodes);
+    assert!(
+        html.layout
+            .nodes
+            .iter()
+            .all(|node| node.page_location.is_none())
+    );
     assert!(
         html.source
             .starts_with("<!doctype html>\n<html lang=\"zh-CN\">")
@@ -520,6 +679,112 @@ fn generated_math_uses_embedded_new_computer_modern_math_and_visible_rules() {
         math_ink > 100,
         "math rows {top}..{bottom} produced too few drawn pixels: {math_ink}"
     );
+}
+
+#[test]
+fn print_bookmarks_resolve_to_physical_pages_and_points_across_reflows() {
+    let source = paged_print_source(0, 38);
+    let document = parse(&source).expect("paged print sample parses");
+    let bookmark = Bookmark::from_document(&document, "p-close", REPEATED_PRINT)
+        .expect("bookmark the second duplicate sentence");
+    let theme = print_theme();
+
+    let one = emit_typst(&document, &theme, &LayoutProfile::print_one_column())
+        .expect("paged one-column source");
+    let one_document = compile_print_document("paged one column", &one.source);
+    assert!(
+        one_document.pages() > 1,
+        "sample must span multiple physical pages, got {}",
+        one_document.pages()
+    );
+    let one_layout = one
+        .layout
+        .with_page_locations(page_locations(&one_document));
+    let one_location =
+        assert_page_location_has_ink("one column", &one_document, &one_layout, &bookmark);
+    assert_eq!(one_location.page, 2);
+    assert!((one_location.point_pt.0 - 36.0).abs() < 0.01);
+    assert!((one_location.point_pt.1 - 430.212).abs() < 0.01);
+    assert_eq!(
+        one_layout.node("p-close").unwrap().page_location,
+        Some(one_location)
+    );
+
+    let two = emit_typst(&document, &theme, &LayoutProfile::print_two_columns())
+        .expect("paged two-column source");
+    let two_document = compile_print_document("paged two columns", &two.source);
+    let mut two_layout = two.layout;
+    two_layout.attach_page_locations(page_locations(&two_document));
+    let two_location =
+        assert_page_location_has_ink("two columns", &two_document, &two_layout, &bookmark);
+    assert_eq!(two_location.page, 2);
+    assert!((two_location.point_pt.0 - 216.96).abs() < 0.01);
+    assert!((two_location.point_pt.1 - 36.0).abs() < 0.01);
+    assert_ne!(two_location.point_pt, one_location.point_pt);
+
+    let inserted_source = paged_print_source(24, 38);
+    let inserted = parse(&inserted_source).expect("inserted sample parses");
+    let inserted_edition = emit_typst(&inserted, &theme, &LayoutProfile::print_one_column())
+        .expect("inserted one-column source");
+    let inserted_document = compile_print_document("inserted one column", &inserted_edition.source);
+    assert!(
+        inserted_document.pages() > one_document.pages(),
+        "prepended content must add physical pages"
+    );
+    let inserted_layout = inserted_edition
+        .layout
+        .with_page_locations(page_locations(&inserted_document));
+    let inserted_location = assert_page_location_has_ink(
+        "inserted one column",
+        &inserted_document,
+        &inserted_layout,
+        &bookmark,
+    );
+    assert_eq!(inserted_location.page, 3);
+    assert!((inserted_location.point_pt.0 - 36.0).abs() < 0.01);
+    assert!((inserted_location.point_pt.1 - 409.464).abs() < 0.01);
+    assert_eq!(
+        inserted_layout.node("p-close").unwrap().page_location,
+        Some(inserted_location)
+    );
+    assert!(
+        inserted_location.page > one_location.page,
+        "prepended content must move p-close to a later physical page"
+    );
+}
+
+#[test]
+fn context_disambiguated_resolution_keeps_the_new_nodes_page_location() {
+    let document = parse(SOURCE).expect("sample parses");
+    let bookmark = Bookmark::from_document(&document, "p-close", REPEATED).expect("bookmark");
+    let contextual_source = format!(
+        "## 标题 {{#sec-intro}}\n\n{REPEATED}[第一节](#sec-intro)解释了为什么两处同文各有编号。 {{#cand-match}}\n\n{REPEATED}。 {{#cand-other}}\n"
+    );
+    let contextual = parse(&contextual_source).expect("contextual document parses");
+    let edition = emit_typst(
+        &contextual,
+        &print_theme(),
+        &LayoutProfile::print_one_column(),
+    )
+    .expect("contextual print edition");
+    let compiled = compile_print_document("contextual print", &edition.source);
+    let layout = edition
+        .layout
+        .with_page_locations(page_locations(&compiled));
+    let found = bookmark
+        .resolve(&layout)
+        .expect("context should disambiguate to the matching candidate");
+    assert_eq!(found.node_id.as_str(), "cand-match");
+    let location = found.page_location.expect("contextual node location");
+    assert_eq!(
+        compiled.label_position("cand-match"),
+        Some((location.page, location.point_pt))
+    );
+    assert_eq!(
+        layout.node("cand-match").unwrap().page_location,
+        Some(location)
+    );
+    assert!(layout.node("cand-other").unwrap().page_location.is_some());
 }
 
 #[test]

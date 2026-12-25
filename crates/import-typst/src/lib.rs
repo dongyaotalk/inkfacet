@@ -3,7 +3,16 @@ mod geometry;
 mod image;
 mod import;
 pub use import::{Counts, ImportLimits, Imported, Problem};
+use typst::introspection::Introspector;
 use typst_layout::{Page, PagedDocument};
+
+/// A labelled element's physical page and top-left page-space position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelPosition {
+    pub label: String,
+    pub page: usize,
+    pub point: (f32, f32),
+}
 
 pub struct Document {
     inner: PagedDocument,
@@ -22,6 +31,34 @@ impl Document {
                 physical,
                 count: self.pages(),
             })
+    }
+    /// Physical page and top-left point for every labelled element, in document order.
+    pub fn label_positions(&self) -> Vec<LabelPosition> {
+        let introspector = self.inner.introspector();
+        introspector
+            .query_labelled()
+            .into_iter()
+            .filter_map(|content| {
+                let label = content.label()?;
+                let location = content.location()?;
+                let position = introspector.position(location)?;
+                Some(LabelPosition {
+                    label: label.resolve().as_str().to_string(),
+                    page: position.page.get(),
+                    point: (
+                        position.point.x.to_pt() as f32,
+                        position.point.y.to_pt() as f32,
+                    ),
+                })
+            })
+            .collect()
+    }
+    /// Physical page and top-left point for one label, ignoring logical page counters.
+    pub fn label_position(&self, label: &str) -> Option<(usize, (f32, f32))> {
+        self.label_positions()
+            .into_iter()
+            .find(|position| position.label == label)
+            .map(|position| (position.page, position.point))
     }
 }
 
