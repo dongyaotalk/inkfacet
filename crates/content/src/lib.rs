@@ -28,6 +28,17 @@
 
 #![forbid(unsafe_code)]
 
+mod html_emit;
+mod locator;
+mod typst_emit;
+
+pub use html_emit::{HtmlEdition, emit_html};
+pub use locator::{
+    Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, TextRange,
+    resolve,
+};
+pub use typst_emit::{TypstEdition, emit_typst};
+
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -327,6 +338,217 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// An sRGB colour used by an edition theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RgbColor {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl RgbColor {
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
+    pub(crate) fn css_hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.red, self.green, self.blue)
+    }
+
+    pub(crate) fn typst_rgb(self) -> String {
+        format!("rgb({}, {}, {})", self.red, self.green, self.blue)
+    }
+}
+
+/// Concrete typography, colour and type-size configuration shared by both editions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub body_family: String,
+    pub heading_family: String,
+    pub formula_family: String,
+    pub body_size_pt: f32,
+    pub heading_size_pt: f32,
+    pub note_size_pt: f32,
+    pub text_color: RgbColor,
+    pub muted_color: RgbColor,
+    pub accent_color: RgbColor,
+    pub background: RgbColor,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            body_family: "Libertinus Serif".to_string(),
+            heading_family: "Libertinus Serif".to_string(),
+            formula_family: "New Computer Modern Math".to_string(),
+            body_size_pt: 12.0,
+            heading_size_pt: 20.0,
+            note_size_pt: 10.0,
+            text_color: RgbColor::new(23, 45, 56),
+            muted_color: RgbColor::new(76, 95, 105),
+            accent_color: RgbColor::new(155, 67, 45),
+            background: RgbColor::new(255, 255, 255),
+        }
+    }
+}
+
+impl Theme {
+    /// Return a copy with every type size multiplied by `factor`, for example `1.5`.
+    pub fn scaled(&self, factor: f32) -> Result<Self, EditionError> {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Err(EditionError::InvalidConfig {
+                field: "font_scale",
+                message: "must be positive and finite",
+            });
+        }
+        let mut scaled = self.clone();
+        scaled.body_size_pt *= factor;
+        scaled.heading_size_pt *= factor;
+        scaled.note_size_pt *= factor;
+        scaled.validate()?;
+        Ok(scaled)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), EditionError> {
+        for (field, value) in [
+            ("body_size_pt", self.body_size_pt),
+            ("heading_size_pt", self.heading_size_pt),
+            ("note_size_pt", self.note_size_pt),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(EditionError::InvalidConfig {
+                    field,
+                    message: "must be positive and finite",
+                });
+            }
+        }
+        for (field, family) in [
+            ("body_family", &self.body_family),
+            ("heading_family", &self.heading_family),
+            ("formula_family", &self.formula_family),
+        ] {
+            if family.trim().is_empty() || family.chars().any(char::is_control) {
+                return Err(EditionError::InvalidConfig {
+                    field,
+                    message: "must be non-empty and contain no control characters",
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Layout settings for a print sheet or a Web viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LayoutProfile {
+    Print {
+        paper_width_pt: f32,
+        paper_height_pt: f32,
+        margin_pt: f32,
+        columns: u8,
+    },
+    Web {
+        viewport_width_px: u32,
+    },
+}
+
+impl LayoutProfile {
+    pub const fn print_one_column() -> Self {
+        Self::Print {
+            paper_width_pt: 420.0,
+            paper_height_pt: 595.0,
+            margin_pt: 36.0,
+            columns: 1,
+        }
+    }
+
+    pub const fn print_two_columns() -> Self {
+        Self::Print {
+            paper_width_pt: 420.0,
+            paper_height_pt: 595.0,
+            margin_pt: 36.0,
+            columns: 2,
+        }
+    }
+
+    pub const fn web(viewport_width_px: u32) -> Self {
+        Self::Web { viewport_width_px }
+    }
+
+    pub(crate) fn validate_print(&self) -> Result<(f32, f32, f32, u8), EditionError> {
+        let Self::Print {
+            paper_width_pt,
+            paper_height_pt,
+            margin_pt,
+            columns,
+        } = *self
+        else {
+            return Err(EditionError::WrongLayout { expected: "print" });
+        };
+        for (field, value) in [
+            ("paper_width_pt", paper_width_pt),
+            ("paper_height_pt", paper_height_pt),
+            ("margin_pt", margin_pt),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(EditionError::InvalidConfig {
+                    field,
+                    message: "must be positive and finite",
+                });
+            }
+        }
+        if margin_pt * 2.0 >= paper_width_pt || margin_pt * 2.0 >= paper_height_pt {
+            return Err(EditionError::InvalidConfig {
+                field: "margin_pt",
+                message: "must leave a positive printable area",
+            });
+        }
+        if columns != 1 && columns != 2 {
+            return Err(EditionError::InvalidConfig {
+                field: "columns",
+                message: "must be 1 or 2",
+            });
+        }
+        Ok((paper_width_pt, paper_height_pt, margin_pt, columns))
+    }
+
+    pub(crate) fn validate_web(&self) -> Result<u32, EditionError> {
+        let Self::Web { viewport_width_px } = *self else {
+            return Err(EditionError::WrongLayout { expected: "web" });
+        };
+        if viewport_width_px == 0 {
+            return Err(EditionError::InvalidConfig {
+                field: "viewport_width_px",
+                message: "must be positive",
+            });
+        }
+        Ok(viewport_width_px)
+    }
+}
+
+/// Configuration or profile failure while emitting an edition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditionError {
+    InvalidConfig {
+        field: &'static str,
+        message: &'static str,
+    },
+    WrongLayout {
+        expected: &'static str,
+    },
+}
+
+impl fmt::Display for EditionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidConfig { field, message } => write!(f, "invalid {field}: {message}"),
+            Self::WrongLayout { expected } => write!(f, "expected a {expected} layout profile"),
+        }
+    }
+}
+
+impl std::error::Error for EditionError {}
 
 /// Parse the restricted Chinese Markdown subset into a [`Document`].
 ///

@@ -1,0 +1,364 @@
+//! Content-level bookmarks and layout maps shared by both editions.
+//!
+//! A bookmark keeps the explicit content ID, the byte range inside the element's
+//! plain text, the quoted text and its local context. It never stores a page
+//! number or viewport percentage, so changing columns or font size cannot
+//! invalidate it. Resolution first checks the explicit ID and intra-element
+//! range, then falls back to quote plus context and reports ambiguity instead of
+//! silently choosing the first match.
+
+use crate::{Block, ContentId, Document, Inline, LayoutProfile, SourceSpan, Theme};
+use std::fmt;
+
+/// Which target edition produced a layout map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditionKind {
+    PrintTypst,
+    SemanticHtml,
+}
+
+/// Semantic role of a locator node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    Section,
+    Paragraph,
+    Note,
+    Figure,
+    Formula,
+}
+
+/// One stable content element and the anchor that represents it in an edition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutNode {
+    pub id: ContentId,
+    pub kind: NodeKind,
+    pub source_span: SourceSpan,
+    pub anchor: String,
+    pub text: String,
+}
+
+/// A layout-time map from stable content elements to edition anchors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutMap {
+    pub edition: EditionKind,
+    pub theme: Theme,
+    pub profile: LayoutProfile,
+    pub nodes: Vec<LayoutNode>,
+}
+
+impl LayoutMap {
+    pub fn node(&self, id: &str) -> Option<&LayoutNode> {
+        self.nodes.iter().find(|node| node.id.as_str() == id)
+    }
+
+    pub(crate) fn from_document(
+        document: &Document,
+        edition: EditionKind,
+        theme: &Theme,
+        profile: LayoutProfile,
+    ) -> Self {
+        Self {
+            edition,
+            theme: theme.clone(),
+            profile,
+            nodes: content_nodes(document),
+        }
+    }
+}
+
+pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
+    let mut nodes = Vec::new();
+    for section in &document.sections {
+        nodes.push(LayoutNode {
+            id: section.id.clone(),
+            kind: NodeKind::Section,
+            source_span: section.span,
+            anchor: section.id.to_string(),
+            text: section.title.clone(),
+        });
+        for block in &section.blocks {
+            let (id, kind, span, text) = match block {
+                Block::Paragraph(block) => (
+                    &block.id,
+                    NodeKind::Paragraph,
+                    block.span,
+                    inline_text(&block.content),
+                ),
+                Block::Note(block) => (
+                    &block.id,
+                    NodeKind::Note,
+                    block.span,
+                    inline_text(&block.content),
+                ),
+                Block::Figure(block) => {
+                    (&block.id, NodeKind::Figure, block.span, block.alt.clone())
+                }
+                Block::Formula(block) => {
+                    (&block.id, NodeKind::Formula, block.span, block.alt.clone())
+                }
+            };
+            nodes.push(LayoutNode {
+                id: id.clone(),
+                kind,
+                source_span: span,
+                anchor: id.to_string(),
+                text,
+            });
+        }
+    }
+    nodes
+}
+
+fn inline_text(content: &[Inline]) -> String {
+    let mut text = String::new();
+    for inline in content {
+        match inline {
+            Inline::Text { text: value, .. } => text.push_str(value),
+            Inline::Reference { label, .. } => text.push_str(label),
+        }
+    }
+    text
+}
+
+/// A UTF-8 byte range inside one element's plain text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl TextRange {
+    pub const fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
+    }
+
+    pub const fn len(self) -> usize {
+        self.end - self.start
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+}
+
+/// A location saved from one edition and resolved later in this or another edition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    pub node_id: ContentId,
+    pub quote: String,
+    pub range: TextRange,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+const CONTEXT_CHARS: usize = 24;
+
+impl Bookmark {
+    /// Save a bookmark for `quote` inside the explicit element `node_id`.
+    ///
+    /// `quote` must occur in the element's plain text; the first occurrence is
+    /// saved together with its intra-element byte range and local context.
+    pub fn from_document(
+        document: &Document,
+        node_id: &str,
+        quote: &str,
+    ) -> Result<Self, LocateError> {
+        let nodes = content_nodes(document);
+        let Some(node) = nodes.iter().find(|node| node.id.as_str() == node_id) else {
+            return Err(LocateError::UnknownNode {
+                id: node_id.to_string(),
+            });
+        };
+        if quote.is_empty() {
+            return Err(LocateError::QuoteNotFound {
+                node_id: node.id.clone(),
+                quote: quote.to_string(),
+            });
+        }
+        let Some(start) = node.text.find(quote) else {
+            return Err(LocateError::QuoteNotFound {
+                node_id: node.id.clone(),
+                quote: quote.to_string(),
+            });
+        };
+        let end = start + quote.len();
+        Ok(Self {
+            node_id: node.id.clone(),
+            quote: quote.to_string(),
+            range: TextRange::new(start, end),
+            prefix: context_before(&node.text, start),
+            suffix: context_after(&node.text, end),
+        })
+    }
+
+    pub fn resolve(&self, map: &LayoutMap) -> Result<Located, LocateError> {
+        resolve(self, map)
+    }
+}
+
+fn context_before(text: &str, at: usize) -> String {
+    let mut chars: Vec<char> = text[..at].chars().rev().take(CONTEXT_CHARS).collect();
+    chars.reverse();
+    chars.into_iter().collect()
+}
+
+fn context_after(text: &str, at: usize) -> String {
+    text[at..].chars().take(CONTEXT_CHARS).collect()
+}
+
+/// The concrete target element recovered from a layout map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Located {
+    pub node_id: ContentId,
+    pub anchor: String,
+    pub source_span: SourceSpan,
+    pub range: TextRange,
+    pub edition: EditionKind,
+}
+
+/// Why a bookmark could not produce one unique target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocateError {
+    UnknownNode { id: String },
+    QuoteNotFound { node_id: ContentId, quote: String },
+    Ambiguous { candidates: Vec<ContentId> },
+    Missing { quote: String },
+}
+
+impl fmt::Display for LocateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownNode { id } => write!(f, "unknown content node {id:?}"),
+            Self::QuoteNotFound { node_id, quote } => {
+                write!(f, "node {node_id} does not contain quote {quote:?}")
+            }
+            Self::Ambiguous { candidates } => {
+                let ids: Vec<_> = candidates.iter().map(ContentId::as_str).collect();
+                write!(f, "locator is ambiguous between nodes {}", ids.join(", "))
+            }
+            Self::Missing { quote } => write!(f, "quote {quote:?} is no longer present"),
+        }
+    }
+}
+
+impl std::error::Error for LocateError {}
+
+/// Resolve a bookmark against a freshly produced layout map.
+///
+/// The explicit ID and saved intra-element range are checked first. If that
+/// element no longer contains the quote, all matching occurrences are compared
+/// by local context; an unresolvable tie returns [`LocateError::Ambiguous`].
+pub fn resolve(bookmark: &Bookmark, map: &LayoutMap) -> Result<Located, LocateError> {
+    if bookmark.quote.is_empty() {
+        return Err(LocateError::Missing {
+            quote: bookmark.quote.clone(),
+        });
+    }
+
+    if let Some(node) = map.node(bookmark.node_id.as_str()) {
+        if node
+            .text
+            .get(bookmark.range.start..bookmark.range.end)
+            .is_some_and(|slice| slice == bookmark.quote)
+        {
+            return Ok(located(node, bookmark.range, map.edition));
+        }
+        let mut candidates = occurrences(node, bookmark);
+        if candidates.len() == 1 {
+            let candidate = candidates.pop().expect("one candidate");
+            return Ok(located(node, candidate.range, map.edition));
+        }
+        if candidates.len() > 1 {
+            let candidates = disambiguate(candidates);
+            return match candidates.as_slice() {
+                [candidate] => Ok(located(node, candidate.range, map.edition)),
+                _ => Err(LocateError::Ambiguous {
+                    candidates: vec![node.id.clone()],
+                }),
+            };
+        }
+    }
+
+    let mut candidates: Vec<Candidate<'_>> = map
+        .nodes
+        .iter()
+        .flat_map(|node| occurrences(node, bookmark))
+        .collect();
+    if candidates.is_empty() {
+        return Err(LocateError::Missing {
+            quote: bookmark.quote.clone(),
+        });
+    }
+    candidates = disambiguate(candidates);
+    match candidates.as_slice() {
+        [candidate] => Ok(located(candidate.node, candidate.range, map.edition)),
+        _ => {
+            let mut ids = Vec::new();
+            for candidate in &candidates {
+                if !ids.contains(&candidate.node.id) {
+                    ids.push(candidate.node.id.clone());
+                }
+            }
+            Err(LocateError::Ambiguous { candidates: ids })
+        }
+    }
+}
+
+struct Candidate<'a> {
+    node: &'a LayoutNode,
+    range: TextRange,
+    score: usize,
+}
+
+fn occurrences<'a>(node: &'a LayoutNode, bookmark: &Bookmark) -> Vec<Candidate<'a>> {
+    node.text
+        .match_indices(&bookmark.quote)
+        .map(|(start, quote)| {
+            let range = TextRange::new(start, start + quote.len());
+            Candidate {
+                node,
+                range,
+                score: context_score(&node.text, bookmark, range),
+            }
+        })
+        .collect()
+}
+
+fn context_score(text: &str, bookmark: &Bookmark, range: TextRange) -> usize {
+    let before = &text[..range.start];
+    let after = &text[range.end..];
+    let prefix = bookmark
+        .prefix
+        .chars()
+        .rev()
+        .zip(before.chars().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = bookmark
+        .suffix
+        .chars()
+        .zip(after.chars())
+        .take_while(|(left, right)| left == right)
+        .count();
+    prefix + suffix
+}
+
+fn disambiguate<'a>(mut candidates: Vec<Candidate<'a>>) -> Vec<Candidate<'a>> {
+    let best = candidates
+        .iter()
+        .map(|candidate| candidate.score)
+        .max()
+        .unwrap_or(0);
+    candidates.retain(|candidate| candidate.score == best);
+    candidates
+}
+
+fn located(node: &LayoutNode, range: TextRange, edition: EditionKind) -> Located {
+    Located {
+        node_id: node.id.clone(),
+        anchor: node.anchor.clone(),
+        source_span: node.source_span,
+        range,
+        edition,
+    }
+}
