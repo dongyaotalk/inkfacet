@@ -8,3 +8,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+inkfacet-import-typst.workspace = true
+inkfacet-render-cpu.workspace = true
+inkfacet-scene.workspace = true
