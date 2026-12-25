@@ -94,29 +94,72 @@ impl Drop for Temp {
     }
 }
 
-fn publish(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn reserve(path: &Path) -> io::Result<(PathBuf, File)> {
     for id in 0..128 {
         let name = path.with_file_name(format!(".inkfacet-{}-{id}.tmp", std::process::id()));
-        let handle = match File::create_new(&name) {
-            Ok(f) => f,
+        match File::create_new(&name) {
+            Ok(file) => return Ok((name, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
-        };
-        let temp = Temp(name);
-        let mut file = handle;
-        write(&mut file)?;
-        file.sync_all()?;
-        drop(file);
-        // Unlike rename, this never replaces a destination created mid-write.
-        return fs::hard_link(&temp.0, path);
+        }
     }
     Err(io::Error::other("could not reserve a temporary file"))
+}
+
+fn write_temp(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<Temp> {
+    let (name, mut file) = reserve(path)?;
+    let temp = Temp(name);
+    write(&mut file)?;
+    file.sync_all()?;
+    drop(file);
+    Ok(temp)
+}
+
+fn publish(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let temp = write_temp(path, write)?;
+    // Unlike rename, this never replaces a destination created mid-write.
+    fs::hard_link(&temp.0, path)
+}
+
+fn publish_pair(
+    first_path: &Path,
+    first_write: impl FnOnce(&mut File) -> io::Result<()>,
+    second_path: &Path,
+    second_write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let first = write_temp(first_path, first_write)?;
+    let second = write_temp(second_path, second_write)?;
+    fs::hard_link(&first.0, first_path)?;
+    if let Err(error) = fs::hard_link(&second.0, second_path) {
+        return match fs::remove_file(first_path) {
+            Ok(()) => Err(error),
+            Err(rollback) => Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}; rollback of {} failed: {rollback}",
+                    first_path.display()
+                ),
+            )),
+        };
+    }
+    Ok(())
 }
 
 pub fn save(path: &Path, raster: &Raster) -> io::Result<()> {
     publish(path, |file| {
         encode(file, raster).map_err(|e| io::Error::new(e.kind(), format!("PNG encoding: {e}")))
     })
+}
+
+pub fn save_pair(html_path: &Path, html: &str, png_path: &Path, raster: &Raster) -> io::Result<()> {
+    publish_pair(
+        html_path,
+        |file| file.write_all(html.as_bytes()),
+        png_path,
+        |file| {
+            encode(file, raster).map_err(|e| io::Error::new(e.kind(), format!("PNG encoding: {e}")))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -168,6 +211,40 @@ mod tests {
         });
         assert!(race.is_err());
         assert_eq!(fs::read(&path).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_second_link_rolls_back_the_first_output() {
+        let dir = std::env::temp_dir().join(format!("inkfacet-output-pair-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let html = dir.join("page.html");
+        let png = dir.join("page.png");
+        fs::write(&png, b"existing").unwrap();
+        let result = publish_pair(
+            &html,
+            |file| file.write_all(b"<p>ours</p>"),
+            &png,
+            |file| file.write_all(b"ours png"),
+        );
+        assert!(result.is_err());
+        assert!(!html.exists());
+        assert_eq!(fs::read(&png).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+
+        let result = publish_pair(
+            &html,
+            |file| file.write_all(b"<p>ours</p>"),
+            &png.with_extension("other"),
+            |file| {
+                file.write_all(b"partial")?;
+                Err(io::Error::other("interrupted"))
+            },
+        );
+        assert!(result.is_err());
+        assert!(!html.exists());
+        assert!(!png.with_extension("other").exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }

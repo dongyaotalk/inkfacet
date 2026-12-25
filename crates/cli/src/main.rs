@@ -1,8 +1,9 @@
 mod args;
 mod demo;
+mod edition;
 mod output;
 
-use args::Job;
+use args::{Job, Task};
 use inkfacet_render_cpu::{PreparedPage, Raster};
 use inkfacet_scene::PageScene;
 use std::{env, fs, io, process::ExitCode};
@@ -37,12 +38,7 @@ fn draw(job: &Job, scene: PageScene) -> Result<Raster, String> {
         .map_err(|e| e.to_string())
 }
 
-fn run() -> Result<(), (u8, String)> {
-    let Some(job) =
-        args::parse(env::args_os().skip(1)).map_err(|e| (2, format!("arguments: {e}")))?
-    else {
-        return Ok(());
-    };
+fn run_render(job: Job) -> Result<(), (u8, String)> {
     let path = job.output.display();
     match fs::symlink_metadata(&job.output) {
         Ok(_) => return Err((5, format!("output {path} already exists"))),
@@ -55,6 +51,18 @@ fn run() -> Result<(), (u8, String)> {
     let (w, h) = raster.size();
     println!("{path} ({w} × {h} px)");
     Ok(())
+}
+
+fn run() -> Result<(), (u8, String)> {
+    let Some(task) =
+        args::parse(env::args_os().skip(1)).map_err(|e| (2, format!("arguments: {e}")))?
+    else {
+        return Ok(());
+    };
+    match task {
+        Task::Render(job) => run_render(job),
+        Task::Edition(job) => edition::run(&job),
+    }
 }
 
 fn main() -> ExitCode {

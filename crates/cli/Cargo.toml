@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 inkfacet-import-typst.workspace = true
+inkfacet-content.workspace = true
 png = "0.18"
 inkfacet-scene.workspace = true
 inkfacet-render-cpu.workspace = true

@@ -1014,6 +1014,7 @@ dependencies = [
 name = "inkfacet-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "inkfacet-content",
  "inkfacet-import-typst",
  "inkfacet-render-cpu",
  "inkfacet-scene",
