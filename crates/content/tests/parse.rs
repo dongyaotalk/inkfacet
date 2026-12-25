@@ -1,4 +1,7 @@
-use inkfacet_content::{Block, ContentId, Error, ErrorKind, ImagePath, Inline, parse};
+use inkfacet_content::{
+    BinaryOp, Block, ContentId, Error, ErrorKind, FormulaExpr, GroupDelimiter, ImagePath, Inline,
+    MAX_FORMULA_DEPTH, MathFunction, UnaryOp, parse,
+};
 
 const IDENTICAL_SENTENCE: &str = "同一句话在版面里出现两次，身份却由作者显式指定。";
 
@@ -139,6 +142,23 @@ fn parses_original_chinese_sample_with_explicit_stable_ids_and_spans() {
     assert_eq!(formula.id.as_str(), "eq-pythagoras");
     assert_eq!(formula.source, "a^2 + b^2 = c^2");
     assert_eq!(formula.alt, "a squared plus b squared equals c squared");
+    let square = |name: &str| FormulaExpr::Script {
+        base: Box::new(FormulaExpr::Identifier(name.to_string())),
+        sub: None,
+        sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+    };
+    assert_eq!(
+        formula.expr,
+        FormulaExpr::Binary {
+            op: BinaryOp::Equal,
+            left: Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(square("a")),
+                right: Box::new(square("b")),
+            }),
+            right: Box::new(square("c")),
+        }
+    );
     assert_eq!(
         formula.span.slice(SAMPLE),
         Some(
@@ -259,8 +279,270 @@ $$ x_1 + {x^2} / 2 >= 0 $$ {#eq-more alt="x 下标一加 x 平方除以二大于
         panic!("expected forward reference");
     };
     assert_eq!(target.as_str(), "end");
+    let second = document.section("end").expect("second section");
     assert_eq!(document.sections.len(), 2);
-    assert_eq!(document.sections[1].blocks.len(), 3);
+    assert_eq!(second.blocks.len(), 3);
+    let Block::Formula(root) = &first.blocks[1] else {
+        panic!("expected root formula");
+    };
+    assert_eq!(
+        root.expr,
+        FormulaExpr::Binary {
+            op: BinaryOp::LessEqual,
+            left: Box::new(FormulaExpr::Sqrt(Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(FormulaExpr::Script {
+                    base: Box::new(FormulaExpr::Identifier("x".to_string())),
+                    sub: None,
+                    sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+                }),
+                right: Box::new(FormulaExpr::Script {
+                    base: Box::new(FormulaExpr::Identifier("y".to_string())),
+                    sub: None,
+                    sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+                }),
+            }))),
+            right: Box::new(FormulaExpr::Number("10".to_string())),
+        }
+    );
+    let Block::Formula(more) = &second.blocks[1] else {
+        panic!("expected comparison formula");
+    };
+    assert_eq!(
+        more.expr,
+        FormulaExpr::Binary {
+            op: BinaryOp::GreaterEqual,
+            left: Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(FormulaExpr::Script {
+                    base: Box::new(FormulaExpr::Identifier("x".to_string())),
+                    sub: Some(Box::new(FormulaExpr::Number("1".to_string()))),
+                    sup: None,
+                }),
+                right: Box::new(FormulaExpr::Binary {
+                    op: BinaryOp::Divide,
+                    left: Box::new(FormulaExpr::Group {
+                        delimiter: GroupDelimiter::Braces,
+                        expr: Box::new(FormulaExpr::Script {
+                            base: Box::new(FormulaExpr::Identifier("x".to_string())),
+                            sub: None,
+                            sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+                        }),
+                    }),
+                    right: Box::new(FormulaExpr::Number("2".to_string())),
+                }),
+            }),
+            right: Box::new(FormulaExpr::Number("0".to_string())),
+        }
+    );
+}
+
+fn collect_math_functions(expr: &FormulaExpr, found: &mut Vec<MathFunction>) {
+    match expr {
+        FormulaExpr::Number(_) | FormulaExpr::Identifier(_) => {}
+        FormulaExpr::Unary { operand, .. } => collect_math_functions(operand, found),
+        FormulaExpr::Binary { left, right, .. } => {
+            collect_math_functions(left, found);
+            collect_math_functions(right, found);
+        }
+        FormulaExpr::Script { base, sub, sup } => {
+            collect_math_functions(base, found);
+            if let Some(sub) = sub {
+                collect_math_functions(sub, found);
+            }
+            if let Some(sup) = sup {
+                collect_math_functions(sup, found);
+            }
+        }
+        FormulaExpr::Group { expr, .. } | FormulaExpr::Sqrt(expr) => {
+            collect_math_functions(expr, found);
+        }
+        FormulaExpr::Fraction {
+            numerator,
+            denominator,
+        } => {
+            collect_math_functions(numerator, found);
+            collect_math_functions(denominator, found);
+        }
+        FormulaExpr::Function { name, argument } => {
+            found.push(*name);
+            collect_math_functions(argument, found);
+        }
+    }
+}
+
+#[test]
+fn lowers_restricted_formulas_into_typed_owned_ast() {
+    let source = r#"## 公式 {#sec-formulas}
+
+$$ sqrt(r^2 - d^2) $$ {#eq-root alt="半径与弦心距"}
+
+$$ frac(a_1 + a_2, 2) $$ {#eq-mean alt="平均值"}
+
+$$ x_i^2 $$ {#eq-sub-sup alt="下标后上标"}
+
+$$ x^2_i $$ {#eq-sup-sub alt="上标后下标"}
+
+$$ sin(x) + cos(x) + tan(x) + log(x) + ln(x) + exp(x) + abs(x) $$ {#eq-functions alt="函数"}
+
+$$ -x + +2.5 * (a - b) $$ {#eq-unary alt="符号与小数"}
+"#;
+    let document = parse(source).expect("all restricted AST forms should parse");
+    let blocks = &document
+        .section("sec-formulas")
+        .expect("formula section")
+        .blocks;
+    let formulas: Vec<_> = blocks
+        .iter()
+        .map(|block| match block {
+            Block::Formula(formula) => formula,
+            other => panic!("expected formula, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(formulas.len(), 6);
+    assert_eq!(formulas[0].source, "sqrt(r^2 - d^2)");
+    assert_eq!(
+        formulas[0].expr,
+        FormulaExpr::Sqrt(Box::new(FormulaExpr::Binary {
+            op: BinaryOp::Subtract,
+            left: Box::new(FormulaExpr::Script {
+                base: Box::new(FormulaExpr::Identifier("r".to_string())),
+                sub: None,
+                sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+            }),
+            right: Box::new(FormulaExpr::Script {
+                base: Box::new(FormulaExpr::Identifier("d".to_string())),
+                sub: None,
+                sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+            }),
+        }))
+    );
+
+    let subscripted_a = || FormulaExpr::Script {
+        base: Box::new(FormulaExpr::Identifier("a".to_string())),
+        sub: Some(Box::new(FormulaExpr::Number("1".to_string()))),
+        sup: None,
+    };
+    let subscripted_a_two = FormulaExpr::Script {
+        base: Box::new(FormulaExpr::Identifier("a".to_string())),
+        sub: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+        sup: None,
+    };
+    assert_eq!(
+        formulas[1].expr,
+        FormulaExpr::Fraction {
+            numerator: Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(subscripted_a()),
+                right: Box::new(subscripted_a_two),
+            }),
+            denominator: Box::new(FormulaExpr::Number("2".to_string())),
+        }
+    );
+
+    let combined_script = FormulaExpr::Script {
+        base: Box::new(FormulaExpr::Identifier("x".to_string())),
+        sub: Some(Box::new(FormulaExpr::Identifier("i".to_string()))),
+        sup: Some(Box::new(FormulaExpr::Number("2".to_string()))),
+    };
+    assert_eq!(formulas[2].expr, combined_script);
+    assert_eq!(formulas[3].expr, combined_script);
+
+    let mut functions = Vec::new();
+    collect_math_functions(&formulas[4].expr, &mut functions);
+    assert_eq!(
+        functions,
+        [
+            MathFunction::Sin,
+            MathFunction::Cos,
+            MathFunction::Tan,
+            MathFunction::Log,
+            MathFunction::Ln,
+            MathFunction::Exp,
+            MathFunction::Abs,
+        ]
+    );
+
+    assert_eq!(
+        formulas[5].expr,
+        FormulaExpr::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(FormulaExpr::Unary {
+                op: UnaryOp::Minus,
+                operand: Box::new(FormulaExpr::Identifier("x".to_string())),
+            }),
+            right: Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Multiply,
+                left: Box::new(FormulaExpr::Unary {
+                    op: UnaryOp::Plus,
+                    operand: Box::new(FormulaExpr::Number("2.5".to_string())),
+                }),
+                right: Box::new(FormulaExpr::Group {
+                    delimiter: GroupDelimiter::Parentheses,
+                    expr: Box::new(FormulaExpr::Binary {
+                        op: BinaryOp::Subtract,
+                        left: Box::new(FormulaExpr::Identifier("a".to_string())),
+                        right: Box::new(FormulaExpr::Identifier("b".to_string())),
+                    }),
+                }),
+            }),
+        }
+    );
+}
+
+#[test]
+fn rejects_unknown_functions_wrong_arity_duplicate_scripts_and_excess_depth() {
+    for expression in [
+        "unknown(x)",
+        "sqrt(x, y)",
+        "sqrt()",
+        "frac(x)",
+        "frac(x, y, z)",
+        "frac(, x)",
+        "sin()",
+        "sin(x, y)",
+        "x_i_j",
+        "x^2^3",
+        "x_i^",
+        "1.",
+        ".5",
+        "x = y = z",
+    ] {
+        let source = document_with_block(&format!("$$ {expression} $$ {{#eq alt=\"说明\"}}"));
+        let error = parse_error(&source);
+        assert!(
+            matches!(error.kind, ErrorKind::InvalidFormula),
+            "expression {expression:?} should be rejected, got {error}"
+        );
+    }
+
+    let accepted = format!(
+        "$$ {}x{} $$ {{#eq alt=\"说明\"}}",
+        "(".repeat(MAX_FORMULA_DEPTH),
+        ")".repeat(MAX_FORMULA_DEPTH)
+    );
+    parse(&document_with_block(&accepted)).expect("maximum nesting depth is accepted");
+
+    for expression in [
+        format!(
+            "{}x{}",
+            "(".repeat(MAX_FORMULA_DEPTH + 1),
+            ")".repeat(MAX_FORMULA_DEPTH + 1)
+        ),
+        format!("{}x", "-".repeat(MAX_FORMULA_DEPTH + 1)),
+        format!(
+            "{}x{}",
+            "sqrt(".repeat(MAX_FORMULA_DEPTH + 1),
+            ")".repeat(MAX_FORMULA_DEPTH + 1)
+        ),
+    ] {
+        let source = document_with_block(&format!("$$ {expression} $$ {{#eq alt=\"说明\"}}"));
+        let error = parse_error(&source);
+        assert!(
+            matches!(error.kind, ErrorKind::InvalidFormula),
+            "excessively deep expression {expression:?} should be rejected, got {error}"
+        );
+    }
 }
 
 #[test]

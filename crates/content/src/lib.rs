@@ -16,9 +16,12 @@
 //!   `/`; absolute paths, `.`/`..` segments, backslashes, schemes and empty
 //!   segments are rejected.
 //! - A formula is `$$ expression $$ {#formula-id alt="accessible text"}`.
-//!   The expression uses a small ASCII grammar of identifiers, numbers,
-//!   `+ - * / = < > <= >=`, parentheses, braces, function calls, `^` and `_`;
-//!   the accessible alternative is required and non-empty.
+//!   The expression is parsed into an owned [`FormulaExpr`] AST with numbers,
+//!   identifiers, unary `+/-`, binary `+ - * /`, relations `= < > <= >=`,
+//!   combined superscripts/subscripts, parenthesized/braced groups,
+//!   `sqrt(expr)`, `frac(num, den)` and an explicit allowlist of safe
+//!   single-argument functions; the accessible alternative is required and
+//!   non-empty.
 //! - An inline reference is `[label](#section-id)` and must target a section
 //!   in the same document. Text outside references is retained verbatim.
 //!
@@ -28,10 +31,14 @@
 
 #![forbid(unsafe_code)]
 
+mod formula;
 mod html_emit;
 mod locator;
 mod typst_emit;
 
+pub use formula::{
+    BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_DEPTH, MathFunction, UnaryOp,
+};
 pub use html_emit::{HtmlEdition, emit_html};
 pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, TextRange,
@@ -276,6 +283,8 @@ pub struct Formula {
     pub source: String,
     /// Required accessible text alternative.
     pub alt: String,
+    /// Typed, owned AST lowered by both edition emitters.
+    pub expr: FormulaExpr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -721,12 +730,12 @@ pub fn parse(source: &str) -> Result<Document, Error> {
             }
             let expression = body[2..body.len() - 2].trim();
             let (id, alt) = parse_formula_attributes(source, &attribute)?;
-            if expression.is_empty() || !valid_formula(expression) {
+            let Ok(expr) = formula::parse_formula(expression) else {
                 return Err(Error {
                     span: line_span,
                     kind: ErrorKind::InvalidFormula,
                 });
-            }
+            };
             register_id(&mut seen_ids, &id, line_span)?;
             let section = sections.last_mut().expect("a section exists");
             section.span.end = line_end;
@@ -735,6 +744,7 @@ pub fn parse(source: &str) -> Result<Document, Error> {
                 span: line_span,
                 source: expression.to_string(),
                 alt,
+                expr,
             }));
             index += 1;
             continue;
@@ -1067,179 +1077,5 @@ fn syntax(span: SourceSpan, message: &str) -> Error {
         kind: ErrorKind::Syntax {
             message: message.to_string(),
         },
-    }
-}
-
-fn valid_formula(source: &str) -> bool {
-    if source.is_empty() || !source.is_ascii() {
-        return false;
-    }
-    let mut parser = FormulaParser {
-        input: source.as_bytes(),
-        position: 0,
-    };
-    parser.skip_whitespace();
-    if !parser.parse_expression() {
-        return false;
-    }
-    parser.skip_whitespace();
-    parser.position == parser.input.len()
-}
-
-struct FormulaParser<'a> {
-    input: &'a [u8],
-    position: usize,
-}
-
-impl FormulaParser<'_> {
-    fn peek(&self) -> Option<u8> {
-        self.input.get(self.position).copied()
-    }
-
-    fn skip_whitespace(&mut self) {
-        while self.peek().is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.position += 1;
-        }
-    }
-
-    fn consume(&mut self, expected: u8) -> bool {
-        if self.peek() == Some(expected) {
-            self.position += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn parse_expression(&mut self) -> bool {
-        self.parse_relation()
-    }
-
-    fn parse_relation(&mut self) -> bool {
-        if !self.parse_additive() {
-            return false;
-        }
-        self.skip_whitespace();
-        if matches!(self.peek(), Some(b'=' | b'<' | b'>')) {
-            self.position += 1;
-            let _ = self.consume(b'=');
-            self.skip_whitespace();
-            return self.parse_additive();
-        }
-        true
-    }
-
-    fn parse_additive(&mut self) -> bool {
-        if !self.parse_multiplicative() {
-            return false;
-        }
-        loop {
-            self.skip_whitespace();
-            if !matches!(self.peek(), Some(b'+' | b'-')) {
-                return true;
-            }
-            self.position += 1;
-            if !self.parse_multiplicative() {
-                return false;
-            }
-        }
-    }
-
-    fn parse_multiplicative(&mut self) -> bool {
-        if !self.parse_unary() {
-            return false;
-        }
-        loop {
-            self.skip_whitespace();
-            if !matches!(self.peek(), Some(b'*' | b'/')) {
-                return true;
-            }
-            self.position += 1;
-            if !self.parse_unary() {
-                return false;
-            }
-        }
-    }
-
-    fn parse_unary(&mut self) -> bool {
-        self.skip_whitespace();
-        if matches!(self.peek(), Some(b'+' | b'-')) {
-            self.position += 1;
-            return self.parse_unary();
-        }
-        self.parse_power()
-    }
-
-    fn parse_power(&mut self) -> bool {
-        if !self.parse_primary() {
-            return false;
-        }
-        self.skip_whitespace();
-        if matches!(self.peek(), Some(b'^' | b'_')) {
-            self.position += 1;
-            return self.parse_unary();
-        }
-        true
-    }
-
-    fn parse_primary(&mut self) -> bool {
-        self.skip_whitespace();
-        match self.peek() {
-            Some(byte) if byte.is_ascii_alphabetic() => {
-                self.position += 1;
-                while self.peek().is_some_and(|next| next.is_ascii_alphanumeric()) {
-                    self.position += 1;
-                }
-                self.skip_whitespace();
-                if self.consume(b'(') {
-                    loop {
-                        self.skip_whitespace();
-                        if !self.parse_expression() {
-                            return false;
-                        }
-                        self.skip_whitespace();
-                        if self.consume(b')') {
-                            return true;
-                        }
-                        if !self.consume(b',') {
-                            return false;
-                        }
-                    }
-                }
-                true
-            }
-            Some(byte) if byte.is_ascii_digit() => {
-                while self.peek().is_some_and(|next| next.is_ascii_digit()) {
-                    self.position += 1;
-                }
-                if self.peek() == Some(b'.') {
-                    self.position += 1;
-                    if !self.peek().is_some_and(|next| next.is_ascii_digit()) {
-                        return false;
-                    }
-                    while self.peek().is_some_and(|next| next.is_ascii_digit()) {
-                        self.position += 1;
-                    }
-                }
-                true
-            }
-            Some(b'(') => {
-                self.position += 1;
-                if !self.parse_expression() {
-                    return false;
-                }
-                self.skip_whitespace();
-                self.consume(b')')
-            }
-            Some(b'{') => {
-                self.position += 1;
-                if !self.parse_expression() {
-                    return false;
-                }
-                self.skip_whitespace();
-                self.consume(b'}')
-            }
-            _ => false,
-        }
     }
 }
