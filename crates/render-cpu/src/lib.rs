@@ -4,10 +4,12 @@ mod grid;
 mod index;
 mod prepare;
 mod sampling;
+mod session;
 use inkfacet_scene::{Color, Error, Item, PageScene, Path, Point, Request};
 use prepare::Command;
 pub use prepare::{PreparedPage, Resources};
 use sampling::Sampling;
+pub use session::{ActiveFrame, CancelToken, Frame, Generation, Session, Ticket};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, Size},
@@ -55,6 +57,17 @@ pub fn render_observed(
     PreparedPage::new(page)?.render_with(request, Limits::default(), observe)
 }
 
+/// Draw a page with cooperative cancellation and surface observation.
+pub fn render_observed_with_cancel(
+    page: &PageScene,
+    request: Request,
+    cancel: &CancelToken,
+    observe: impl FnMut(Surface, u32, u32),
+) -> Result<Raster, Error> {
+    request.target(page.size)?;
+    PreparedPage::new(page)?.render_with_cancel(request, Limits::default(), cancel, observe)
+}
+
 /// Explicit raster byte limits. Resource storage, encoding and backend internals are separate.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -95,7 +108,26 @@ impl View<'_> {
         request: Request,
         observer: impl FnMut(Surface, u32, u32),
     ) -> Result<Raster, Error> {
-        self.page.run(request, self.limits, observer, Some(self))
+        self.page
+            .run(request, self.limits, observer, Some(self), None)
+    }
+
+    pub fn render_with_cancel(
+        &mut self,
+        request: Request,
+        cancel: &CancelToken,
+    ) -> Result<Raster, Error> {
+        self.render_observed_with_cancel(request, cancel, |_, _, _| {})
+    }
+
+    pub fn render_observed_with_cancel(
+        &mut self,
+        request: Request,
+        cancel: &CancelToken,
+        observer: impl FnMut(Surface, u32, u32),
+    ) -> Result<Raster, Error> {
+        self.page
+            .run(request, self.limits, observer, Some(self), Some(cancel))
     }
     fn trim(&mut self, scale: f32, r: inkfacet_scene::Region, free: u64) {
         if self.scale != scale {
@@ -140,7 +172,17 @@ impl PreparedPage {
         limits: Limits,
         observe: impl FnMut(Surface, u32, u32),
     ) -> Result<Raster, Error> {
-        self.run(request, limits, observe, None)
+        self.run(request, limits, observe, None, None)
+    }
+
+    pub fn render_with_cancel(
+        &self,
+        request: Request,
+        limits: Limits,
+        cancel: &CancelToken,
+        observe: impl FnMut(Surface, u32, u32),
+    ) -> Result<Raster, Error> {
+        self.run(request, limits, observe, None, Some(cancel))
     }
 
     fn run(
@@ -149,6 +191,7 @@ impl PreparedPage {
         limits: Limits,
         mut observe: impl FnMut(Surface, u32, u32),
         mut view: Option<&mut View<'_>>,
+        cancel: Option<&CancelToken>,
     ) -> Result<Raster, Error> {
         let r = request.target(self.size)?;
         let full = Request {
@@ -190,6 +233,11 @@ impl PreparedPage {
                 limit: limits.max_work_bytes,
             });
         }
+        // Preflight is complete. A cancelled request leaves the view untouched
+        // and emits no Target event or allocation.
+        if cancel.is_some_and(|token| token.is_cancelled()) {
+            return Err(Error::Cancelled);
+        }
         // Reserve the worst-case live surfaces even on a hit, then use only
         // the remaining bytes for previously rendered tiles.
         let free = limits.max_work_bytes - peak;
@@ -210,6 +258,9 @@ impl PreparedPage {
         observe(Surface::Target, r.width, r.height);
         let mut target = Pixmap::new(r.width, r.height).ok_or(Error::Geometry)?;
         for cell in grid::cells(full, r) {
+            if cancel.is_some_and(|token| token.is_cancelled()) {
+                return Err(Error::Cancelled);
+            }
             let area = cell.surface;
             let rasterize = |p: &mut Pixmap, observer: &mut dyn FnMut(Surface, u32, u32)| {
                 let [red, green, blue, alpha] = self.background;
@@ -234,6 +285,9 @@ impl PreparedPage {
                     continue;
                 }
                 observe(Surface::Tile, area.width, area.height);
+                if cancel.is_some_and(|token| token.is_cancelled()) {
+                    return Err(Error::Cancelled);
+                }
                 let mut tile = Pixmap::new(area.width, area.height).ok_or(Error::Geometry)?;
                 rasterize(&mut tile, &mut observe)?;
                 cell.copy(&tile, &mut target, r);

@@ -5,7 +5,7 @@ A page knows where ink belongs. A renderer decides how to draw that ink at a req
 ```text
 render    Typst World → PagedDocument → physical page → importer ┐
 demo      hand-positioned objects ──────────────────────────────┴─► PageScene
-CPU       PageScene → PreparedPage → whole page or region → Raster → PNG
+CPU       PageScene → PreparedPage → whole page, region or Session/View → Raster → PNG
 content   restricted Chinese source → explicit-ID document tree ─┬─► print Typst → importer → PageScene
                                                                 └─► semantic HTML + LayoutMap → Bookmark
 Later     reader integration → viewport anchoring and interaction
@@ -14,7 +14,7 @@ Later     reader integration → viewport anchoring and interaction
 | Directory | Owns | Keep outside |
 | --- | --- | --- |
 | [scene](../crates/scene/src/lib.rs) | Geometry, paint order, typed resource slots, target checks and errors | Backends, UI frameworks and document compiler types |
-| [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels and PNG bytes | File access, shaping, fallback fonts and layout |
+| [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels, PNG bytes, cooperative cancellation and generation-guarded reader sessions | File access, shaping, fallback fonts and layout |
 | [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics, physical page selection and scene conversion | Rasterization and external exporters |
 | [content](../crates/content/src/lib.rs) | Restricted Chinese document tree with explicit `ContentId`s, UTF-8 `SourceSpan`s, `Theme` and `LayoutProfile`, print-Typst and semantic-HTML emitters, `LayoutMap` and `Bookmark` locators | Rasterization, Typst compiler/page types, browser layout, viewport positioning and template engines |
 | [cli](../crates/cli/src/main.rs) | Command selection, an optional built-in scene, arguments, exit status and streaming PNG output | Backend-specific rendering behavior |
@@ -54,6 +54,12 @@ The [isolated tool](../tools/reference/README.md) compares retained Typst pages 
 [PreparedPage](../crates/render-cpu/src/prepare.rs) resolves an immutable drawing list from validated inputs. It owns image pixels and font outlines. [Limits](../crates/render-cpu/src/lib.rs) default to 64 MiB per explicit raster surface and 128 MiB for active surfaces together, subject to the request's own target pixel limit. The working total includes the output, a 304 × 304 RGBA tile at most, mask stack, optional retained view pixels and bounded glyph coverage masks. Source data, prepared commands, other outstanding rasters, PNG buffers and backend internals are excluded. Explicit target, tile and clip-mask allocations are reported through `render_observed`; glyph cache masks are internal and do not emit surface events. Scaled page dimensions and mapped path coordinates must remain within 2²⁴ for integer device origins. See [B1](decisions/0004-prepared.md) for measured tradeoffs.
 
 [Image sampling](decisions/0010-sampling.md) is a placement property. `Item::Image` keeps nearest-neighbor sampling. `Item::SmoothImage` filters the same premultiplied data. Both share the prepared source. Exhaustive matches on the experimental item enum must cover the new variant.
+
+## Reader sessions and cancellation
+
+`inkfacet_scene::Error::Cancelled` (`"render cancelled"`) is returned by cooperative cancellation. `CancelToken` is a lock-free cloneable `Arc<AtomicBool>`; optional cancellation is checked after full preflight and before `View::trim`, the `Target` observation and allocation. A pre-cancelled request emits no `Surface` events and leaves any existing view untouched. In the 256 px grid loop the token is checked at each cell boundary and again after the `Surface::Tile` observation before allocating the tile; completed tiles are copied and retained whole, so cancelling mid-render stops remaining tiles while keeping already-retained same-scale cells consistent and within `Limits`. See [0014](decisions/0014-reader-session.md).
+
+[`Session`](../crates/render-cpu/src/session.rs) is a headless owner of one `PreparedPage` borrow, one bounded `View`, a monotonic `Generation`, an active `CancelToken` and the last committed `ActiveFrame` metadata. `next_ticket()` cancels the previous token and advances the generation; a `Ticket` renders with its generation's token, and `commit` accepts only the current, uncancelled ticket and a matching `Frame`. Stale tickets fail with `Error::Cancelled` before touching the view, so an obsolete scale or region cannot clear newer retained cells or replace the active frame metadata. Sessions store no pixel copies outside the caller-owned `Frame` and add no threads, locks, external dependencies or unsafe code.
 
 ## Local geometry
 

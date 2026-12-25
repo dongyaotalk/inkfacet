@@ -154,6 +154,7 @@ pub enum Error {
     ClipDepth,
     GroupDepth,
     Encoding,
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -178,6 +179,7 @@ impl fmt::Display for Error {
             Self::GroupDepth => write!(f, "more than 32 transform groups"),
             Self::ClipDepth => write!(f, "more than eight nested clips"),
             Self::Encoding => write!(f, "failed to encode PNG"),
+            Self::Cancelled => write!(f, "render cancelled"),
         }
     }
 }
