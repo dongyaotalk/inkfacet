@@ -13,6 +13,7 @@ publish = false
 inkfacet-import-typst = { path = "crates/import-typst" }
 inkfacet-scene = { path = "crates/scene" }
 inkfacet-render-cpu = { path = "crates/render-cpu" }
+inkfacet-content = { path = "crates/content" }
 tiny-skia = "0.12"
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
 

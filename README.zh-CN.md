@@ -5,7 +5,7 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-**墨棱把 Typst 文档的一页画成 PNG，也能为阅读器单独绘制屏幕上可见的部分。** 命令行适合导出插图和页面预览。Rust 库可以保留排版结果，平移或放大时只重绘需要的区域。
+**墨棱把 Typst 文档的一页画成 PNG，也能为阅读器单独绘制屏幕上可见的部分。** 命令行适合导出插图、页面预览，或从同一份受限 Markdown 同时导出一份语义 HTML 与一张纸面 PNG。Rust 库可以保留排版结果，平移或放大时只重绘需要的区域。
 
 下面是墨棱从[《圆与弦》源码](examples/chord.typ)直接生成的图片。Typst 负责文字排版和公式布局，墨棱在 CPU 上绘制字形、线条和图片。放大根号时，公式与右侧图形的相对位置保持不变，整个过程无需中间 PDF。
 
@@ -30,7 +30,7 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 | 参数 | 用法和默认值 |
 | --- | --- |
-| `--page`、`--scale` | 物理页从 1 开始，与印刷页码无关。倍率可用小数，`render` 默认 2，`demo` 默认 1。 |
+| `--page`、`--scale` | 物理页从 1 开始，与印刷页码无关。倍率可用小数，`render` 与 `edition` 默认 2，`demo` 默认 1。 |
 | `--font-dir` | 从指定目录加载静态字体。内置中文字体只覆盖示例所需的少量字符，绘制自己的中文文档通常需要提供字体，并在源码中指定字体家族。 |
 | `--max-input-bytes`、`--max-resource-bytes` | 工程文件和外加字体默认共 64 MiB（67108864 字节），导入时复制的字体与图片默认共 128 MiB（134217728 字节），参数单位均为字节。 |
 | `--max-pixels`、`--max-work-bytes` | 默认 16777216 像素和 128 MiB（134217728 字节）工作缓冲，单个绘制缓冲上限为 64 MiB。编译、解码等内存另计。 |
@@ -38,6 +38,16 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG。沿坐标轴缩放时，放大采用双线性插值，缩小按面积平均。在 Typst 中可用 `scaling: "pixelated"` 保留像素边缘。当前不搜索系统字体，不下载外部包。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 等会报错。详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 
 [五页中文章节](examples/chapter/README.md)展示分式、根式和求和。用 `cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4` 导出第四页。
+
+### 同源导出双版式
+
+`inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 同时生成可重排语义 HTML 与纸面 PNG。`INPUT.md` 及其引用的相对图片都会在 `INPUT.md` 所在目录内按 `--max-input-bytes` 读取，编译在自动清理的临时构建目录进行；两个输出都必须是新文件，通过硬链接原子发布，失败不会留下半套结果。`--columns 1|2` 选择纸面单栏或双栏，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 覆盖纸面与 Web 正文字族。`--page`、`--scale`、`--max-resource-bytes`、`--max-pixels` 与 `--max-work-bytes` 和 `render` 含义相同。
+
+以下命令假设当前目录有 `book.md` 及其所需图片，并使用课文示例字体：
+
+```sh
+cargo run --locked -- edition book.md --html book.html --png book.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
 
 ## 按用途选择入口
 

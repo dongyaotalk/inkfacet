@@ -5,7 +5,7 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-**InkFacet turns a Typst page into a PNG and lets readers draw just the visible part of a page.** Use the CLI for a preview or illustration. Use the Rust library to keep the layout and redraw a region as the reader pans or zooms.
+**InkFacet turns a Typst page into a PNG and lets readers draw just the visible part of a page.** Use the CLI for a preview, illustration or exporting both a semantic HTML page and a print PNG from one restricted Markdown source. Use the Rust library to keep the layout and redraw a region as the reader pans or zooms.
 
 InkFacet rendered this image directly from [a short geometry lesson](examples/chord.typ). Typst positions the text and math. InkFacet draws the glyphs, paths and images on the CPU. A reader can zoom in on the square root without moving the diagram or generating an intermediate PDF.
 
@@ -30,7 +30,7 @@ Replace `examples/chord.typ` with a trusted local entry file. Its parent directo
 
 | Option | Meaning and defaults |
 | --- | --- |
-| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2 for `render` and 1 for `demo`. |
+| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2 for `render` and `edition`, and 1 for `demo`. |
 | `--font-dir` | Add static fonts from one directory. The Chinese sample font has very limited coverage. For your own text, supply fonts and set the family in the source. |
 | `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB (67108864 bytes) by default. Imported font and image copies share 128 MiB (134217728 bytes). Pass both limits in bytes. |
 | `--max-pixels`, `--max-work-bytes` | Defaults are 16777216 pixels and 128 MiB (134217728 bytes) of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
@@ -38,6 +38,16 @@ Replace `examples/chord.typ` with a trusted local entry file. Its parent directo
 The importer handles static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs. Ordinary PNGs use bilinear enlargement and area reduction along aligned axes. Select `scaling: "pixelated"` in Typst for nearest-neighbor sampling. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
 
 [Try a five-page Chinese chapter](examples/chapter/README.md) with fractions, radicals and sums. Open page four with `cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4`.
+
+### Export both editions from one source
+
+`inkfacet edition` turns one restricted Chinese Markdown source with explicit IDs into both a reflowable semantic HTML page and a print PNG. `INPUT.md` and its referenced relative images are read under `INPUT.md`'s directory within `--max-input-bytes`, compilation runs in a temporary build directory that is always cleaned up, and both outputs must be new files published atomically by hard links so a failure leaves neither half. `--columns 1|2` selects the print column count, `--web-scale` scales Web type, and `--body-font` overrides the print and Web body family when supplying `--font-dir`. `--page`, `--scale`, `--max-resource-bytes`, `--max-pixels` and `--max-work-bytes` match `render`.
+
+The following command assumes `book.md` and any images it references exist in the current directory, and uses the chapter sample fonts:
+
+```sh
+cargo run --locked -- edition book.md --html book.html --png book.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
 
 ## Choose an entry point
 
