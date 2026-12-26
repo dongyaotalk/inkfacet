@@ -1,6 +1,6 @@
 use inkfacet_content::{
     BinaryOp, Block, ContentId, Error, ErrorKind, FormulaExpr, GroupDelimiter, ImagePath, Inline,
-    MAX_FORMULA_DEPTH, MathFunction, UnaryOp, parse,
+    MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MathFunction, UnaryOp, parse,
 };
 
 const IDENTICAL_SENTENCE: &str = "同一句话在版面里出现两次，身份却由作者显式指定。";
@@ -790,6 +790,308 @@ fn rejects_malformed_blocks_and_references() {
     assert_syntax_error(&document_with_block("![图](images/plate.png {#fig}"));
     assert_syntax_error(&document_with_block("![ ](images/plate.png) {#fig}"));
     assert_syntax_error(&document_with_block("$$ x {#eq alt=\"说明\"}"));
+}
+
+const INLINE_SAMPLE: &str = r#"## 第一节 弦长 {#sec-intro}
+
+把弦长记成 $L$，把弓高记成 $h$。[第二节](#sec-proof)中的 $r-h$ 与 $x_i$ 相邻。 {#p-inline}
+
+:::note {#note-inline}
+当 $x_i$ 与 $r-h$ 同时出现，$x_i^2$ 仍保持 $x_i$ 不变。 [第一节](#sec-intro)
+:::
+
+## 第二节 式子 {#sec-proof}
+
+末段。 {#p-end}
+"#;
+
+#[test]
+fn parses_inline_math_in_paragraphs_and_notes_with_exact_spans_and_accessible_names() {
+    let document = parse(INLINE_SAMPLE).expect("inline math sample parses");
+    let section = document.section("sec-intro").expect("section");
+    let Block::Paragraph(paragraph) = &section.blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(paragraph.id.as_str(), "p-inline");
+    assert_eq!(paragraph.content.len(), 11);
+
+    let Inline::Math {
+        source,
+        alt,
+        expr,
+        span,
+    } = &paragraph.content[1]
+    else {
+        panic!("expected first inline math, got {:?}", paragraph.content[1]);
+    };
+    assert_eq!(source, "L");
+    assert_eq!(alt, "L");
+    assert_eq!(expr, &FormulaExpr::Identifier("L".to_string()));
+    assert_eq!(span.slice(INLINE_SAMPLE), Some("$L$"));
+
+    let Inline::Text {
+        text,
+        span: text_span,
+    } = &paragraph.content[2]
+    else {
+        panic!("expected text between inline formulas");
+    };
+    assert_eq!(text, "，把弓高记成 ");
+    assert_eq!(text_span.slice(INLINE_SAMPLE), Some(text.as_str()));
+
+    let Inline::Math {
+        source, alt, span, ..
+    } = &paragraph.content[3]
+    else {
+        panic!("expected second inline math");
+    };
+    assert_eq!(source, "h");
+    assert_eq!(alt, "h");
+    assert_eq!(span.slice(INLINE_SAMPLE), Some("$h$"));
+
+    let Inline::Reference { label, span, .. } = &paragraph.content[5] else {
+        panic!("expected reference between text and math");
+    };
+    assert_eq!(label, "第二节");
+    assert_eq!(span.slice(INLINE_SAMPLE), Some("[第二节](#sec-proof)"));
+
+    let Inline::Math {
+        source,
+        alt,
+        expr,
+        span,
+    } = &paragraph.content[7]
+    else {
+        panic!("expected subtraction math");
+    };
+    assert_eq!(source, "r-h");
+    assert_eq!(alt, "r 减 h");
+    assert_eq!(span.slice(INLINE_SAMPLE), Some("$r-h$"));
+    assert_eq!(
+        expr,
+        &FormulaExpr::Binary {
+            op: BinaryOp::Subtract,
+            left: Box::new(FormulaExpr::Identifier("r".to_string())),
+            right: Box::new(FormulaExpr::Identifier("h".to_string())),
+        }
+    );
+
+    let Inline::Text { text, .. } = &paragraph.content[8] else {
+        panic!("expected text between subtraction and subscript");
+    };
+    assert_eq!(text, " 与 ");
+    let Inline::Math {
+        source,
+        alt,
+        expr,
+        span,
+    } = &paragraph.content[9]
+    else {
+        panic!("expected subscript math");
+    };
+    assert_eq!(source, "x_i");
+    assert_eq!(alt, "x_i");
+    assert_eq!(span.slice(INLINE_SAMPLE), Some("$x_i$"));
+    assert_eq!(
+        expr,
+        &FormulaExpr::Script {
+            base: Box::new(FormulaExpr::Identifier("x".to_string())),
+            sub: Some(Box::new(FormulaExpr::Identifier("i".to_string()))),
+            sup: None,
+        }
+    );
+    let Inline::Text { text, .. } = &paragraph.content[10] else {
+        panic!("expected trailing text after math");
+    };
+    assert_eq!(text, " 相邻。");
+    assert!(
+        paragraph
+            .span
+            .slice(INLINE_SAMPLE)
+            .is_some_and(|slice| slice.ends_with("{#p-inline}"))
+    );
+
+    let Block::Note(note) = &section.blocks[1] else {
+        panic!("expected note");
+    };
+    assert_eq!(note.id.as_str(), "note-inline");
+    let formulas: Vec<_> = note
+        .content
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Math {
+                source, alt, span, ..
+            } => Some((source.as_str(), alt.as_str(), *span)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(formulas.len(), 4);
+    assert_eq!(formulas[0].0, "x_i");
+    assert_eq!(formulas[0].1, "x_i");
+    assert_eq!(formulas[0].2.slice(INLINE_SAMPLE), Some("$x_i$"));
+    assert_eq!(formulas[1].0, "r-h");
+    assert_eq!(formulas[1].1, "r 减 h");
+    assert_eq!(formulas[1].2.slice(INLINE_SAMPLE), Some("$r-h$"));
+    assert_eq!(formulas[2].0, "x_i^2");
+    assert_eq!(formulas[2].1, "x_i^2");
+    assert_eq!(formulas[2].2.slice(INLINE_SAMPLE), Some("$x_i^2$"));
+    assert_eq!(formulas[3].0, "x_i");
+    assert_eq!(formulas[3].2.slice(INLINE_SAMPLE), Some("$x_i$"));
+    assert!(matches!(
+        note.content.last(),
+        Some(Inline::Reference { label, .. }) if label == "第一节"
+    ));
+}
+
+#[test]
+fn inline_math_escapes_dollars_keeps_currency_and_does_not_touch_reference_labels() {
+    let escaped = "## 标题 {#sec}\n\n价格 \\$5 与 \\$10，公式 $L$。 {#p}\n";
+    let document = parse(escaped).expect("escaped dollars parse");
+    let Block::Paragraph(paragraph) = &document.sections[0].blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(paragraph.content.len(), 3);
+    let Inline::Text { text, span } = &paragraph.content[0] else {
+        panic!("expected decoded text before math");
+    };
+    assert_eq!(text, "价格 $5 与 $10，公式 ");
+    assert_eq!(span.slice(escaped), Some("价格 \\$5 与 \\$10，公式 "));
+    let Inline::Math {
+        source, alt, span, ..
+    } = &paragraph.content[1]
+    else {
+        panic!("expected inline math after escaped dollars");
+    };
+    assert_eq!(source, "L");
+    assert_eq!(alt, "L");
+    assert_eq!(span.slice(escaped), Some("$L$"));
+    assert!(matches!(&paragraph.content[2], Inline::Text { text, .. } if text == "。"));
+
+    let currency_source =
+        "## 标题 {#sec}\n\n价格 $5 与 $10 元，另有 $1,000.50 元，公式 $5$。 {#p}\n";
+    let document = parse(currency_source).expect("currency text parses");
+    let Block::Paragraph(paragraph) = &document.sections[0].blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(paragraph.content.len(), 3);
+    let Inline::Text { text, span } = &paragraph.content[0] else {
+        panic!("expected ordinary monetary text");
+    };
+    assert_eq!(text, "价格 $5 与 $10 元，另有 $1,000.50 元，公式 ");
+    assert_eq!(
+        span.slice(currency_source),
+        Some("价格 $5 与 $10 元，另有 $1,000.50 元，公式 ")
+    );
+    let Inline::Math { source, alt, .. } = &paragraph.content[1] else {
+        panic!("expected explicitly delimited numeric math");
+    };
+    assert_eq!(source, "5");
+    assert_eq!(alt, "5");
+    assert!(matches!(&paragraph.content[2], Inline::Text { text, .. } if text == "。"));
+
+    let reference_source = "## 标题 {#sec}\n\n前文[价格 $5$](#sec)后 $  x_i  $。 {#p}\n";
+    let document = parse(reference_source).expect("reference labels and padded math parse");
+    let Block::Paragraph(paragraph) = &document.sections[0].blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(paragraph.content.len(), 5);
+    assert!(matches!(&paragraph.content[0], Inline::Text { text, .. } if text == "前文"));
+    let Inline::Reference { label, span, .. } = &paragraph.content[1] else {
+        panic!("expected reference second");
+    };
+    assert_eq!(label, "价格 $5$");
+    assert_eq!(span.slice(reference_source), Some("[价格 $5$](#sec)"));
+    let Inline::Text { text, .. } = &paragraph.content[2] else {
+        panic!("expected text before padded math");
+    };
+    assert_eq!(text, "后 ");
+    let Inline::Math {
+        source, alt, span, ..
+    } = &paragraph.content[3]
+    else {
+        panic!("expected padded inline math");
+    };
+    assert_eq!(source, "x_i");
+    assert_eq!(alt, "x_i");
+    assert_eq!(span.slice(reference_source), Some("$  x_i  $"));
+    assert!(matches!(&paragraph.content[4], Inline::Text { text, .. } if text == "。"));
+}
+
+#[test]
+fn rejects_malformed_inline_math_delimiters_and_respects_expression_budgets() {
+    let syntax_cases = [
+        "前文 $x 后文。 {#p}",
+        "前文 $ 后文。 {#p}",
+        "前文 $$x$$ 后文。 {#p}",
+        "前文 $$ 后文。 {#p}",
+    ];
+    for block in syntax_cases {
+        let source = document_with_block(block);
+        let error = parse_error(&source);
+        assert!(
+            matches!(error.kind, ErrorKind::Syntax { .. }),
+            "expected syntax error for {block:?}, got {error}"
+        );
+        assert!(error.span.slice(&source).is_some());
+    }
+
+    let invalid_cases = [
+        "前文 $ $ 后文。 {#p}",
+        "前文 $a +$ 后文。 {#p}",
+        "前文 $x_i_j$ 后文。 {#p}",
+        "前文 $x$2 后文。 {#p}",
+        "前文 $5 + $ 后文。 {#p}",
+    ];
+    for block in invalid_cases {
+        let source = document_with_block(block);
+        let error = parse_error(&source);
+        assert_eq!(
+            error.kind,
+            ErrorKind::InvalidFormula,
+            "expected invalid formula for {block:?}, got {error}"
+        );
+        assert!(error.span.slice(&source).is_some());
+    }
+    let source = document_with_block("前文 $ $ 后文。 {#p}");
+    let error = parse_error(&source);
+    assert_eq!(error.span.slice(&source), Some("$ $"));
+
+    let exact = format!("a+{}b", " ".repeat(MAX_FORMULA_BYTES - 3));
+    let accepted = document_with_block(&format!("前文 $ {exact} $ 后文。 {{#p}}"));
+    parse(&accepted).expect("exact inline source byte budget is accepted");
+    let over = format!("{exact}1");
+    let rejected = document_with_block(&format!("前文 $ {over} $ 后文。 {{#p}}"));
+    let error = parse_error(&rejected);
+    assert_eq!(error.kind, ErrorKind::InvalidFormula);
+    assert_eq!(
+        error.span.slice(&rejected),
+        Some(format!("$ {over} $").as_str())
+    );
+
+    for (depth, accepted) in [(MAX_FORMULA_DEPTH, true), (MAX_FORMULA_DEPTH + 1, false)] {
+        let expression = format!("{}x{}", "{".repeat(depth), "}".repeat(depth));
+        let source = document_with_block(&format!("前文 ${expression}$ 后文。 {{#p}}"));
+        match parse(&source) {
+            Ok(_) => assert!(accepted, "depth {depth} should be rejected"),
+            Err(error) => {
+                assert!(!accepted, "depth {depth} should be accepted: {error}");
+                assert_eq!(error.kind, ErrorKind::InvalidFormula);
+            }
+        }
+    }
+
+    let mut tree = "x".to_string();
+    for _ in 0..9 {
+        tree = format!("frac({tree},{tree})");
+    }
+    parse(&document_with_block(&format!(
+        "前文 $-{tree}$ 后文。 {{#p}}"
+    )))
+    .expect("inline node budget includes boundary");
+    let error = parse_error(&document_with_block(&format!(
+        "前文 $--{tree}$ 后文。 {{#p}}"
+    )));
+    assert_eq!(error.kind, ErrorKind::InvalidFormula);
 }
 
 #[test]

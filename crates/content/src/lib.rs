@@ -23,11 +23,18 @@
 //!   single-argument functions; the accessible alternative is required and
 //!   non-empty.
 //! - An inline reference is `[label](#section-id)` and must target a section
-//!   in the same document. Text outside references is retained verbatim.
+//!   in the same document. It is recognized before inline math, so `$` inside
+//!   a label stays part of that label.
+//! - Inline math is an unescaped single-dollar `$ expression $` inside a
+//!   paragraph or note. It is lowered to an owned, bounded [`FormulaExpr`] and
+//!   has no separate global ID. A backslash directly before `$` writes a
+//!   literal dollar sign. A single unescaped `$` followed by a decimal amount
+//!   without a valid closing delimiter is retained as ordinary monetary text.
+//!   Double-dollar math is accepted only as a standalone block formula.
 //!
-//! A paragraph or note may contain references; a formula and figure are
-//! single-line blocks. IDs must be ASCII-letter-prefixed and may contain ASCII
-//! letters, digits, `-` and `_`.
+//! A paragraph or note may contain references and inline math; a formula and
+//! figure are single-line blocks. IDs must be ASCII-letter-prefixed and may
+//! contain ASCII letters, digits, `-` and `_`.
 
 #![forbid(unsafe_code)]
 
@@ -304,6 +311,29 @@ fn validate_inlines(
                 }
                 nonempty = true;
             }
+            Inline::Math {
+                source,
+                alt,
+                expr,
+                span,
+            } => {
+                if alt.trim().is_empty() {
+                    return Err(Error {
+                        span: *span,
+                        kind: ErrorKind::MissingFormulaAlt,
+                    });
+                }
+                if source.trim().is_empty()
+                    || source.len() > MAX_FORMULA_BYTES
+                    || expr.validate().is_err()
+                {
+                    return Err(Error {
+                        span: *span,
+                        kind: ErrorKind::InvalidFormula,
+                    });
+                }
+                nonempty = true;
+            }
         }
     }
     if !nonempty {
@@ -391,6 +421,17 @@ pub enum Inline {
     Reference {
         label: String,
         target: ContentId,
+        span: SourceSpan,
+    },
+    Math {
+        /// The restricted expression with outer whitespace trimmed.
+        source: String,
+        /// Accessible alternative generated from the AST by the parser, or
+        /// supplied explicitly by a caller constructing the public model.
+        alt: String,
+        /// Typed, owned AST lowered by both edition emitters.
+        expr: FormulaExpr,
+        /// Exact UTF-8 byte span including both `$` delimiters.
         span: SourceSpan,
     },
 }
@@ -1079,92 +1120,275 @@ fn parse_inline(
     pending_references: &mut Vec<(SourceSpan, ContentId)>,
 ) -> Result<Vec<Inline>, Error> {
     let text = &source[start..end];
+    let bytes = text.as_bytes();
     let mut inlines = Vec::new();
     let mut cursor = 0;
+    let mut text_start = 0;
+    let mut text_buffer = String::new();
 
-    while let Some(offset) = text[cursor..].find('[') {
-        let open = cursor + offset;
+    while cursor < text.len() {
+        let Some(open) = find_inline_marker(text, cursor) else {
+            text_buffer.push_str(&text[cursor..]);
+            break;
+        };
         if open > cursor {
-            inlines.push(Inline::Text {
-                text: text[cursor..open].to_string(),
+            text_buffer.push_str(&text[cursor..open]);
+            cursor = open;
+        }
+
+        if bytes[cursor] == b'\\' {
+            // `find_inline_marker` only returns a backslash immediately before `$`.
+            text_buffer.push('$');
+            cursor += 2;
+            continue;
+        }
+
+        if bytes[cursor] == b'[' {
+            push_inline_text(
+                &mut inlines,
+                &mut text_buffer,
+                SourceSpan {
+                    start: start + text_start,
+                    end: start + cursor,
+                },
+            );
+            let Some(label_separator) = text[cursor + 1..].find("](").map(|at| cursor + 1 + at)
+            else {
+                return Err(syntax(
+                    SourceSpan {
+                        start: start + cursor,
+                        end,
+                    },
+                    "reference must look like `[label](#section-id)`",
+                ));
+            };
+            let label = &text[cursor + 1..label_separator];
+            if label.trim().is_empty() {
+                return Err(syntax(
+                    SourceSpan {
+                        start: start + cursor,
+                        end: start + label_separator + 2,
+                    },
+                    "reference label must not be empty",
+                ));
+            }
+            let target_start = label_separator + 2;
+            let Some(close_offset) = text[target_start..].find(')') else {
+                return Err(syntax(
+                    SourceSpan {
+                        start: start + cursor,
+                        end,
+                    },
+                    "reference is missing its closing `)`",
+                ));
+            };
+            let target_end = target_start + close_offset;
+            let target_text = &text[target_start..target_end];
+            let Some(target_id) = target_text.strip_prefix('#') else {
+                return Err(syntax(
+                    SourceSpan {
+                        start: start + cursor,
+                        end: start + target_end + 1,
+                    },
+                    "reference target must start with `#`",
+                ));
+            };
+            let target = ContentId::new(target_id).map_err(|_| Error {
                 span: SourceSpan {
-                    start: start + cursor,
-                    end: start + open,
+                    start: start + target_start + 1,
+                    end: start + target_end,
                 },
+                kind: ErrorKind::InvalidId {
+                    value: target_id.to_string(),
+                },
+            })?;
+            let span = SourceSpan {
+                start: start + cursor,
+                end: start + target_end + 1,
+            };
+            pending_references.push((span, target.clone()));
+            inlines.push(Inline::Reference {
+                label: label.to_string(),
+                target,
+                span,
             });
+            cursor = target_end + 1;
+            text_start = cursor;
+            continue;
         }
-        let Some(label_separator) = text[open + 1..].find("](").map(|at| open + 1 + at) else {
+
+        // A single unescaped dollar sign starts inline math unless it is a
+        // double-dollar block delimiter or ordinary monetary text.
+        if bytes.get(cursor + 1) == Some(&b'$') {
             return Err(syntax(
                 SourceSpan {
-                    start: start + open,
-                    end,
+                    start: start + cursor,
+                    end: start + cursor + 2,
                 },
-                "reference must look like `[label](#section-id)`",
-            ));
-        };
-        let label = &text[open + 1..label_separator];
-        if label.trim().is_empty() {
-            return Err(syntax(
-                SourceSpan {
-                    start: start + open,
-                    end: start + label_separator + 2,
-                },
-                "reference label must not be empty",
+                "double-dollar math is only supported as a standalone block",
             ));
         }
-        let target_start = label_separator + 2;
-        let Some(close_offset) = text[target_start..].find(')') else {
-            return Err(syntax(
-                SourceSpan {
-                    start: start + open,
-                    end,
-                },
-                "reference is missing its closing `)`",
-            ));
-        };
-        let target_end = target_start + close_offset;
-        let target_text = &text[target_start..target_end];
-        let Some(target_id) = target_text.strip_prefix('#') else {
-            return Err(syntax(
-                SourceSpan {
-                    start: start + open,
-                    end: start + target_end + 1,
-                },
-                "reference target must start with `#`",
-            ));
-        };
-        let target = ContentId::new(target_id).map_err(|_| Error {
-            span: SourceSpan {
-                start: start + target_start + 1,
-                end: start + target_end,
-            },
-            kind: ErrorKind::InvalidId {
-                value: target_id.to_string(),
-            },
-        })?;
-        let span = SourceSpan {
-            start: start + open,
-            end: start + target_end + 1,
-        };
-        pending_references.push((span, target.clone()));
-        inlines.push(Inline::Reference {
-            label: label.to_string(),
-            target,
+        match parse_inline_math(text, start, end, cursor)? {
+            Some((inline, next)) => {
+                push_inline_text(
+                    &mut inlines,
+                    &mut text_buffer,
+                    SourceSpan {
+                        start: start + text_start,
+                        end: start + cursor,
+                    },
+                );
+                inlines.push(inline);
+                cursor = next;
+                text_start = cursor;
+            }
+            None => {
+                text_buffer.push('$');
+                cursor += 1;
+            }
+        }
+    }
+
+    push_inline_text(
+        &mut inlines,
+        &mut text_buffer,
+        SourceSpan {
+            start: start + text_start,
+            end,
+        },
+    );
+    Ok(inlines)
+}
+
+fn find_inline_marker(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    for (offset, character) in text[from..].char_indices() {
+        let at = from + offset;
+        match character {
+            '[' | '$' => return Some(at),
+            '\\' if bytes.get(at + 1) == Some(&b'$') => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn push_inline_text(inlines: &mut Vec<Inline>, buffer: &mut String, span: SourceSpan) {
+    if !buffer.is_empty() {
+        inlines.push(Inline::Text {
+            text: std::mem::take(buffer),
             span,
         });
-        cursor = target_end + 1;
     }
+}
 
-    if cursor < text.len() {
-        inlines.push(Inline::Text {
-            text: text[cursor..].to_string(),
-            span: SourceSpan {
-                start: start + cursor,
+fn parse_inline_math(
+    text: &str,
+    start: usize,
+    end: usize,
+    open: usize,
+) -> Result<Option<(Inline, usize)>, Error> {
+    let bytes = text.as_bytes();
+    let mut cursor = open + 1;
+    let close = loop {
+        if cursor >= bytes.len() {
+            break None;
+        }
+        if bytes[cursor] == b'\\' && bytes.get(cursor + 1) == Some(&b'$') {
+            cursor += 2;
+            continue;
+        }
+        if bytes[cursor] == b'$' {
+            break Some(cursor);
+        }
+        cursor += 1;
+    };
+    let Some(close) = close else {
+        if looks_like_currency(text, open) {
+            return Ok(None);
+        }
+        return Err(syntax(
+            SourceSpan {
+                start: start + open,
                 end,
             },
+            "inline math is missing its closing `$`",
+        ));
+    };
+    let span = SourceSpan {
+        start: start + open,
+        end: start + close + 1,
+    };
+    if bytes
+        .get(close + 1)
+        .is_some_and(|byte| byte.is_ascii_digit())
+    {
+        if looks_like_currency(text, open) {
+            return Ok(None);
+        }
+        return Err(Error {
+            span,
+            kind: ErrorKind::InvalidFormula,
         });
     }
-    Ok(inlines)
+    let expression = text[open + 1..close].trim();
+    match formula::parse_formula(expression) {
+        Ok(expr) => {
+            let alt = expr.accessible_name();
+            Ok(Some((
+                Inline::Math {
+                    source: expression.to_string(),
+                    alt,
+                    expr,
+                    span,
+                },
+                close + 1,
+            )))
+        }
+        Err(()) => {
+            if looks_like_currency(text, open) {
+                Ok(None)
+            } else {
+                Err(Error {
+                    span,
+                    kind: ErrorKind::InvalidFormula,
+                })
+            }
+        }
+    }
+}
+
+fn looks_like_currency(text: &str, open: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut cursor = open + 1;
+    if !bytes.get(cursor).is_some_and(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    while bytes
+        .get(cursor)
+        .is_some_and(|byte| byte.is_ascii_digit() || matches!(*byte, b',' | b'.'))
+    {
+        cursor += 1;
+    }
+    if bytes
+        .get(cursor)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'\\'))
+    {
+        return false;
+    }
+    let mut next = cursor;
+    while bytes
+        .get(next)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        next += 1;
+    }
+    !bytes.get(next).is_some_and(|byte| {
+        matches!(
+            *byte,
+            b'+' | b'-' | b'*' | b'/' | b'=' | b'<' | b'>' | b'^' | b'_' | b'(' | b'{'
+        )
+    })
 }
 
 fn is_block_start(line: &str) -> bool {
