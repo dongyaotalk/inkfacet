@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "inkfacet-viewer"
+version = "0.1.0-dev"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+inkfacet-import-typst = { path = "../../crates/import-typst" }
+inkfacet-render-cpu = { path = "../../crates/render-cpu" }
+inkfacet-scene = { path = "../../crates/scene" }
+
+[profile.dev]
+debug = 0
+
+# Keep the same Typst compatibility patch as both other workspaces.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }

@@ -65,6 +65,14 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 
 打开 `target/chord-note.html`，点击“第二节”查看弦长为什么是 8 厘米，再回到第一节展开测量注释。打开 `target/chord-note.png`，同一条注释会出现在双栏页面底部的脚注里。再次运行时请换用两个新文件名。
 
+### 运行无窗口阅读示例
+
+[独立 Rust 示例](examples/viewer/README.md)会以两种倍率逐页绘制五页中文课文，每次请求一个 512 × 512 像素的视口。终端会显示首帧耗时、裁切后的尺寸、保留字节数和请求计数。示例使用独立锁文件，不打开图形窗口。
+
+```sh
+CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml -- --headless
+```
+
 ## 按用途选择入口
 
 | 想做什么 | 从这里开始 |
