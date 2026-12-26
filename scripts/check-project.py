@@ -14,6 +14,7 @@ FIXTURES = {
     "examples/chord.png": "1510f73605b5dec6e9b2d10aadbdb2cdf13238c072cfa6f9244240f217bdf851",
     "examples/mark.png": "1822157fa630ad7bde1afb673afc1b762761387ffb373e2420d61b74e8e4ae91",
     "examples/edition/chord-note.md": "ba2977a52c57a4ba54e32ca31e8e1ad645a890288c1050bccbf1e65ae410d146",
+    "examples/edition/bridge.md": "304ee1150fc5a6af69de61f9b940c96bf39a1657195f1e0e51594d8b49091309",
     "examples/edition/mark.png": "1822157fa630ad7bde1afb673afc1b762761387ffb373e2420d61b74e8e4ae91",
     "examples/circle-and-chord.png": "29b3dbdeecee9c94b2ff9c302064adb69f6db4000661c367cd5cdef248342356",
     "examples/fonts/InkFacetSample.otf": "fdc80abd0cefbaa74f1dd411bad7d853a75e6a129d5f5a395a45b79e39997eeb",

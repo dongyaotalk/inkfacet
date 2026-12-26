@@ -12,6 +12,8 @@ pub const MAX_FORMULA_BYTES: usize = 16 * 1024;
 pub const MAX_FORMULA_NODES: usize = 1024;
 /// Maximum number of edges from the root to a leaf. A leaf has height zero.
 pub const MAX_FORMULA_DEPTH: usize = 32;
+/// Maximum number of point labels in one `points(...)` sequence.
+pub const MAX_POINT_LABELS: usize = 16;
 
 /// A parsed, owned restricted formula expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +28,12 @@ pub enum FormulaExpr {
         op: BinaryOp,
         left: Box<FormulaExpr>,
         right: Box<FormulaExpr>,
+    },
+    /// A controlled chain such as `a = b = c` or `0 < e < h`.
+    /// Every relation must be the same relation operator.
+    RelationChain {
+        terms: Vec<FormulaExpr>,
+        relations: Vec<BinaryOp>,
     },
     Script {
         base: Box<FormulaExpr>,
@@ -45,6 +53,20 @@ pub enum FormulaExpr {
         name: MathFunction,
         argument: Box<FormulaExpr>,
     },
+    /// Explicit symbolic application written as `apply(y, x)`.
+    Apply {
+        function: String,
+        argument: Box<FormulaExpr>,
+    },
+    /// Bounded summation written as `sum(i, 1, n, body)`.
+    Sum {
+        index: String,
+        lower: Box<FormulaExpr>,
+        upper: Box<FormulaExpr>,
+        body: Box<FormulaExpr>,
+    },
+    /// An ordered geometry-point sequence written as `points(O, M, B)`.
+    Points(Vec<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +176,13 @@ pub(crate) enum Position {
 impl BinaryOp {
     const RELATION: u8 = 1;
 
+    const fn is_relation(self) -> bool {
+        matches!(
+            self,
+            Self::Equal | Self::Less | Self::Greater | Self::LessEqual | Self::GreaterEqual
+        )
+    }
+
     fn precedence(self) -> u8 {
         match self {
             Self::Equal | Self::Less | Self::Greater | Self::LessEqual | Self::GreaterEqual => {
@@ -231,6 +260,25 @@ impl FormulaExpr {
                 op.as_str(),
                 canonical_operand(right, Position::Right(*op))
             ),
+            Self::RelationChain { terms, relations } => {
+                let mut body = String::new();
+                for (index, term) in terms.iter().enumerate() {
+                    if index > 0 {
+                        body.push(' ');
+                        body.push_str(relations[index - 1].as_str());
+                        body.push(' ');
+                    }
+                    let position = if index == 0 {
+                        Position::Left(relations[0])
+                    } else if index + 1 == terms.len() {
+                        Position::Right(relations[index - 1])
+                    } else {
+                        Position::Left(relations[index - 1])
+                    };
+                    body.push_str(&canonical_operand(term, position));
+                }
+                body
+            }
             Self::Script { base, sub, sup } => {
                 let mut body = canonical_operand(base, Position::Base);
                 for (marker, slot) in [('_', sub), ('^', sup)] {
@@ -262,6 +310,22 @@ impl FormulaExpr {
             Self::Function { name, argument } => {
                 format!("{}({})", name.as_str(), argument.canonical_source())
             }
+            Self::Apply { function, argument } => {
+                format!("apply({}, {})", function, argument.canonical_source())
+            }
+            Self::Sum {
+                index,
+                lower,
+                upper,
+                body,
+            } => format!(
+                "sum({}, {}, {}, {})",
+                index,
+                lower.canonical_source(),
+                upper.canonical_source(),
+                body.canonical_source()
+            ),
+            Self::Points(labels) => format!("points({})", labels.join(", ")),
         }
     }
 
@@ -283,7 +347,8 @@ impl FormulaExpr {
                 Position::Sign | Position::Base => true,
             },
             Self::Unary { .. } => !matches!(position, Position::Left(_)),
-            Self::Script { .. } => matches!(position, Position::Base),
+            Self::Script { .. } | Self::Points(_) => matches!(position, Position::Base),
+            Self::RelationChain { .. } => true,
             _ => false,
         }
     }
@@ -335,6 +400,18 @@ impl FormulaExpr {
                     child(left);
                     child(right);
                 }
+                Self::RelationChain { terms, relations } => {
+                    if terms.len() < 2 || relations.len() + 1 != terms.len() {
+                        return Err(());
+                    }
+                    let relation = relations[0];
+                    if !relation.is_relation() || relations.iter().any(|op| *op != relation) {
+                        return Err(());
+                    }
+                    for term in terms {
+                        child(term);
+                    }
+                }
                 Self::Script { base, sub, sup } => {
                     if sub.is_none() && sup.is_none() {
                         return Err(());
@@ -347,9 +424,106 @@ impl FormulaExpr {
                         child(sup);
                     }
                 }
+                Self::Apply { function, argument } => {
+                    bytes = bytes.checked_sub(function.len()).ok_or(())?;
+                    if function.len() != 1 || !function.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        return Err(());
+                    }
+                    child(argument);
+                }
+                Self::Sum {
+                    index,
+                    lower,
+                    upper,
+                    body,
+                } => {
+                    bytes = bytes.checked_sub(index.len()).ok_or(())?;
+                    if index.len() != 1 || !index.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        return Err(());
+                    }
+                    if !contains_identifier(body, index)
+                        || contains_identifier(lower, index)
+                        || contains_identifier(upper, index)
+                    {
+                        return Err(());
+                    }
+                    child(lower);
+                    child(upper);
+                    child(body);
+                }
+                Self::Points(labels) => {
+                    if !(2..=MAX_POINT_LABELS).contains(&labels.len()) {
+                        return Err(());
+                    }
+                    for label in labels {
+                        bytes = bytes.checked_sub(label.len()).ok_or(())?;
+                        if label.len() != 1 || !label.bytes().all(|b| b.is_ascii_uppercase()) {
+                            return Err(());
+                        }
+                    }
+                }
             }
         }
         Ok(())
+    }
+}
+
+fn contains_identifier(expr: &FormulaExpr, name: &str) -> bool {
+    let mut pending = vec![expr];
+    while let Some(node) = pending.pop() {
+        match node {
+            FormulaExpr::Identifier(value) if value == name => return true,
+            FormulaExpr::Number(_) | FormulaExpr::Identifier(_) | FormulaExpr::Points(_) => {}
+            FormulaExpr::Unary { operand, .. }
+            | FormulaExpr::Group { expr: operand, .. }
+            | FormulaExpr::Sqrt(operand)
+            | FormulaExpr::Function {
+                argument: operand, ..
+            }
+            | FormulaExpr::Apply {
+                argument: operand, ..
+            } => pending.push(operand),
+            FormulaExpr::Binary { left, right, .. }
+            | FormulaExpr::Fraction {
+                numerator: left,
+                denominator: right,
+            } => {
+                pending.push(left);
+                pending.push(right);
+            }
+            FormulaExpr::RelationChain { terms, .. } => pending.extend(terms),
+            FormulaExpr::Script { base, sub, sup } => {
+                pending.push(base);
+                if let Some(sub) = sub {
+                    pending.push(sub);
+                }
+                if let Some(sup) = sup {
+                    pending.push(sup);
+                }
+            }
+            FormulaExpr::Sum {
+                lower, upper, body, ..
+            } => {
+                pending.push(lower);
+                pending.push(upper);
+                pending.push(body);
+            }
+        }
+    }
+    false
+}
+
+fn binary_word(op: BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Add => "加",
+        BinaryOp::Subtract => "减",
+        BinaryOp::Multiply => "乘",
+        BinaryOp::Divide => "除以",
+        BinaryOp::Equal => "等于",
+        BinaryOp::Less => "小于",
+        BinaryOp::Greater => "大于",
+        BinaryOp::LessEqual => "小于等于",
+        BinaryOp::GreaterEqual => "大于等于",
     }
 }
 
@@ -386,19 +560,28 @@ fn spoken_expression(expr: &FormulaExpr) -> String {
         FormulaExpr::Binary { op, left, right } => format!(
             "{} {} {}",
             spoken_operand(left, Position::Left(*op)),
-            match op {
-                BinaryOp::Add => "加",
-                BinaryOp::Subtract => "减",
-                BinaryOp::Multiply => "乘",
-                BinaryOp::Divide => "除以",
-                BinaryOp::Equal => "等于",
-                BinaryOp::Less => "小于",
-                BinaryOp::Greater => "大于",
-                BinaryOp::LessEqual => "小于等于",
-                BinaryOp::GreaterEqual => "大于等于",
-            },
+            binary_word(*op),
             spoken_operand(right, Position::Right(*op))
         ),
+        FormulaExpr::RelationChain { terms, relations } => {
+            let mut reading = String::new();
+            for (index, term) in terms.iter().enumerate() {
+                if index > 0 {
+                    reading.push(' ');
+                    reading.push_str(binary_word(relations[index - 1]));
+                    reading.push(' ');
+                }
+                let position = if index == 0 {
+                    Position::Left(relations[0])
+                } else if index + 1 == terms.len() {
+                    Position::Right(relations[index - 1])
+                } else {
+                    Position::Left(relations[index - 1])
+                };
+                reading.push_str(&spoken_operand(term, position));
+            }
+            reading
+        }
         FormulaExpr::Script { base, sub, sup } => {
             let base = spoken_operand(base, Position::Base);
             match (sub, sup) {
@@ -436,6 +619,26 @@ fn spoken_expression(expr: &FormulaExpr) -> String {
         FormulaExpr::Function { name, argument } => {
             format!("{} 作用于 {}", name.as_str(), spoken_expression(argument))
         }
+        FormulaExpr::Apply { function, argument } => {
+            format!("{} 作用于 {}", function, spoken_expression(argument))
+        }
+        FormulaExpr::Sum {
+            index,
+            lower,
+            upper,
+            body,
+        } => format!(
+            "从 {} 等于 {} 到 {} 对 {} 求和",
+            index,
+            spoken_expression(lower),
+            spoken_expression(upper),
+            spoken_expression(body)
+        ),
+        FormulaExpr::Points(labels) => labels
+            .iter()
+            .map(|label| format!("点 {label}"))
+            .collect::<Vec<_>>()
+            .join("、"),
     }
 }
 
@@ -470,7 +673,7 @@ struct Parsed {
     height: usize,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
     fn node(&mut self, height: usize, build: impl FnOnce() -> FormulaExpr) -> Result<Parsed, ()> {
         if height > MAX_FORMULA_DEPTH || self.nodes >= MAX_FORMULA_NODES {
             return Err(());
@@ -532,21 +735,46 @@ impl Parser<'_> {
 
     fn parse_relation(&mut self, depth: usize) -> Result<Parsed, ()> {
         let left = self.parse_additive(depth)?;
-        self.skip_whitespace();
-        let op = match (self.peek(), self.peek_next()) {
-            (Some(b'<'), Some(b'=')) => Some((BinaryOp::LessEqual, 2)),
-            (Some(b'>'), Some(b'=')) => Some((BinaryOp::GreaterEqual, 2)),
-            (Some(b'='), _) => Some((BinaryOp::Equal, 1)),
-            (Some(b'<'), _) => Some((BinaryOp::Less, 1)),
-            (Some(b'>'), _) => Some((BinaryOp::Greater, 1)),
-            _ => None,
-        };
-        let Some((op, width)) = op else {
-            return Ok(left);
-        };
-        self.position += width;
-        let right = self.parse_additive(depth)?;
-        self.binary(op, left, right)
+        let mut terms = vec![left];
+        let mut relations = Vec::new();
+        loop {
+            self.skip_whitespace();
+            let op = match (self.peek(), self.peek_next()) {
+                (Some(b'<'), Some(b'=')) => Some((BinaryOp::LessEqual, 2)),
+                (Some(b'>'), Some(b'=')) => Some((BinaryOp::GreaterEqual, 2)),
+                (Some(b'='), _) => Some((BinaryOp::Equal, 1)),
+                (Some(b'<'), _) => Some((BinaryOp::Less, 1)),
+                (Some(b'>'), _) => Some((BinaryOp::Greater, 1)),
+                _ => None,
+            };
+            let Some((op, width)) = op else {
+                break;
+            };
+            if relations.first().is_some_and(|first| *first != op) {
+                return Err(());
+            }
+            self.position += width;
+            relations.push(op);
+            terms.push(self.parse_additive(depth)?);
+        }
+        if relations.is_empty() {
+            return Ok(terms.pop().expect("left term exists"));
+        }
+        if relations.len() == 1 {
+            let right = terms.pop().expect("right term exists");
+            let left = terms.pop().expect("left term exists");
+            return self.binary(relations[0], left, right);
+        }
+        let mut height = 0;
+        let mut expressions = Vec::with_capacity(terms.len());
+        for term in terms {
+            height = height.max(term.height);
+            expressions.push(term.expr);
+        }
+        self.node(height + 1, || FormulaExpr::RelationChain {
+            terms: expressions,
+            relations,
+        })
     }
 
     fn parse_additive(&mut self, depth: usize) -> Result<Parsed, ()> {
@@ -633,6 +861,19 @@ impl Parser<'_> {
                 sup,
             })
         }
+    }
+
+    fn parse_identifier_token(&mut self) -> Result<&'a str, ()> {
+        self.skip_whitespace();
+        let start = self.position;
+        if !self.peek().is_some_and(|byte| byte.is_ascii_alphabetic()) {
+            return Err(());
+        }
+        self.position += 1;
+        while self.peek().is_some_and(|byte| byte.is_ascii_alphanumeric()) {
+            self.position += 1;
+        }
+        Ok(&self.source[start..self.position])
     }
 
     fn parse_primary(&mut self, depth: usize) -> Result<Parsed, ()> {
@@ -726,6 +967,90 @@ impl Parser<'_> {
                         denominator: Box::new(denominator.expr),
                     }
                 })
+            }
+            "apply" => {
+                let function = self.parse_identifier_token()?;
+                if function.len() != 1 || !function.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    return Err(());
+                }
+                self.skip_whitespace();
+                if !self.consume(b',') {
+                    return Err(());
+                }
+                let argument = self.parse_expression(depth + 1)?;
+                self.skip_whitespace();
+                if !self.consume(b')') {
+                    return Err(());
+                }
+                let function = function.to_string();
+                self.node(argument.height + 1, || FormulaExpr::Apply {
+                    function,
+                    argument: Box::new(argument.expr),
+                })
+            }
+            "sum" => {
+                let index = self.parse_identifier_token()?;
+                if index.len() != 1 || !index.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    return Err(());
+                }
+                self.skip_whitespace();
+                if !self.consume(b',') {
+                    return Err(());
+                }
+                let lower = self.parse_expression(depth + 1)?;
+                self.skip_whitespace();
+                if !self.consume(b',') {
+                    return Err(());
+                }
+                let upper = self.parse_expression(depth + 1)?;
+                self.skip_whitespace();
+                if !self.consume(b',') {
+                    return Err(());
+                }
+                let body = self.parse_expression(depth + 1)?;
+                self.skip_whitespace();
+                if !self.consume(b')') {
+                    return Err(());
+                }
+                if !contains_identifier(&body.expr, index)
+                    || contains_identifier(&lower.expr, index)
+                    || contains_identifier(&upper.expr, index)
+                {
+                    return Err(());
+                }
+                let index = index.to_string();
+                let height = 1 + lower.height.max(upper.height).max(body.height);
+                self.node(height, || FormulaExpr::Sum {
+                    index,
+                    lower: Box::new(lower.expr),
+                    upper: Box::new(upper.expr),
+                    body: Box::new(body.expr),
+                })
+            }
+            "points" => {
+                let mut labels = Vec::new();
+                loop {
+                    let label = self.parse_identifier_token()?;
+                    if label.len() != 1 || !label.bytes().all(|b| b.is_ascii_uppercase()) {
+                        return Err(());
+                    }
+                    labels.push(label.to_string());
+                    self.skip_whitespace();
+                    if self.consume(b',') {
+                        if labels.len() >= MAX_POINT_LABELS {
+                            return Err(());
+                        }
+                        continue;
+                    }
+                    if !self.consume(b')') {
+                        return Err(());
+                    }
+                    break;
+                }
+                if labels.len() < 2 {
+                    return Err(());
+                }
+                self.node(0, || FormulaExpr::Points(labels))
             }
             _ => {
                 let Some(name) = MathFunction::from_name(name) else {

@@ -1,6 +1,6 @@
 # 圆形木板上的弦
 
-半径 5 厘米的木板上，一条弦离圆心 3 厘米。这条弦有多长？[两节短课](chord-note.md)先画出弦的中点，再用勾股定理求得半弦长 4 厘米、弦长 8 厘米。
+半径 5 厘米的木板上，一条弦离圆心 3 厘米。这条弦有多长？[两节短课](chord-note.md)先画出弦的中点，再用勾股定理求得半弦长 4 厘米、弦长 8 厘米。同一目录还提供完整的[《从一段旧拱桥量出半径》受限源](bridge.md)，见下文。
 
 ## 从仓库根目录运行
 
@@ -14,8 +14,22 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 - 打开 `target/chord-note.png`，左栏是作图步骤，右栏是计算和复核，测量提示在页底。默认 2× 输出 840 × 1190 像素，追加 `--scale 1.25` 得到 525 × 744 像素。
 - 在 HTML 中查找“先求半弦长，再求弦长”。两处文字相同，段落 ID 分别为 `p-open` 和 `p-close`，可用来区分两处位置。
 
+## 从一段旧拱桥量出半径
+
+[`bridge.md`](bridge.md) 把仓库原创的[五页 Typst 桥课](../chapter/chapter.typ)完整迁移为受限中文源：六个小节、24 段正文、18 处行内数学和五处独立公式，共 35 个唯一 ID（6 个小节、24 个段落、5 个公式）。行内式保留 `$L$`、`$h$`、`$r-h$`、`$x_i$` 等写法；独立公式覆盖勾股关系、半径连续等式、两个根式相减、弓高误差和带上下限的均方根。源内用 `points(O, M, B)`、`apply(y, x)`、`sum(i, 1, n, ...)` 与显式乘号描述数学结构。原始 `chapter.typ`、`plate.typ`、字体和参考图均未修改，原版参考仍为五页。
+
+从仓库根目录导出双版式（两个输出路径都必须是新路径）：
+
+```sh
+cargo run --locked -- edition examples/edition/bridge.md --html target/bridge.html --png target/bridge.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+- 单栏纸面实测 5 页，双栏实测 4 页，分页由 Typst 自然产生，没有为凑页删改内容。默认 2× 输出 840 × 1190 像素，追加 `--scale 1.25` 得到 525 × 744 像素。
+- 正文、标题与公式替代说明使用 [InkFacet Chapter](../chapter/README.md)，数学使用内置 New Computer Modern Math；夹具全部字符均在给定字体覆盖范围内。
+- 网页保留 18 处行内 MathML、5 处块级 MathML 和 5 条可见替代说明；100% 与 150% 字号下 35 个内容 ID 与 6 个自动标题 ID 保持稳定，插入新段后书签仍可恢复。
+
 ## 来源与许可
 
-讲义为 InkFacet 原创。[中点标记](mark.png)是项目[原图](../mark.png)的逐字节副本，图中是 12 × 12 像素的透明背景菱形。[像素测试](../../crates/import-typst/tests/import.rs)按到点 (5, 5) 的曼哈顿距离重建标记。讲义和标记均可按 [MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE) 许可使用。两份文件的 SHA-256 记录在[夹具清单](../../scripts/check-project.py)中。
+两篇讲义均为 InkFacet 原创，均可按 [MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE) 许可使用。弦课的[中点标记](mark.png)是项目[原图](../mark.png)的逐字节副本，图中是 12 × 12 像素的透明背景菱形；[像素测试](../../crates/import-typst/tests/import.rs)按到点 (5, 5) 的曼哈顿距离重建标记。弦课的 `chord-note.md`、`mark.png` 以及桥课的 `bridge.md`（SHA-256 `304ee1150fc5a6af69de61f9b940c96bf39a1657195f1e0e51594d8b49091309`）和原始 `chapter.typ`（`d816ea75c2679d8fead35c250ee0709d482fab03cf806bcb8c04fc038cbd76b5`）的 SHA-256 均记录在[夹具清单](../../scripts/check-project.py)中。桥课论述、测量数字与公式含义来自原始 `chapter.typ`；迁移时只把 Typst 数学改写为受限文法（点名序列、显式 `apply`/`sum`、显式乘号，并省去块公式末尾句点），不改写原文事实与自然段顺序。
 
 纸面正文复用 [InkFacet Chapter](../chapter/README.md)，它是 Noto Serif CJK SC Regular 2.003 的改名子集，遵循 [SIL OFL 1.1](../chapter/OFL.txt)。新增文字可能超出子集覆盖范围。公式使用内置的 New Computer Modern Math，许可见[第三方材料](../../THIRD_PARTY.md)。
