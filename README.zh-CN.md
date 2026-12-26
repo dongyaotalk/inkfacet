@@ -43,6 +43,8 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 `inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 生成可重排的语义 HTML 和指定物理页的 PNG。`--columns 1|2` 选择纸面栏数，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 指定两版正文字族。页码、倍率、像素和工作缓冲区选项与 `render` 一致。
 
+`--html OUTPUT.html` 与 `--png OUTPUT.png` 必填，且必须互不相同、分别以 `.html` 和 `.png` 结尾的新文件；`--columns` 只接受 `1` 或 `2`，所有数值选项必须为正数。`--web-scale` 缩放 Web 字号；当 `--font-dir` 提供对应字体时，`--body-font` 同时覆盖纸面与 Web 的正文字族。
+
 请把 `images/mark.png` 这样的插图放在源文件目录内。CLI 会检查全文引用的每张静态 PNG，包括所选纸面页以外的插图。软链接、网址、动画和嵌入 ICC 配置的图片会被拒绝。单独移走 HTML 也能离线查看插图。原始 PNG 的元数据会随图片一起嵌入，字体仍需另行提供。
 
 - Markdown、按路径去重的图片和附加字体共用 `--max-input-bytes`。每个不同图片路径按宽 × 高 × 4 字节累计，总量受 `--max-resource-bytes` 限制。导入所选纸面页时仍按该上限独立检查。
@@ -68,8 +70,9 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 | 查看命令说明或手写示例 | 用 `cargo run --locked -- --help` 查看选项，`cargo run --locked -- --version` 查看版本，`cargo run --locked -- demo circle.png` 可绘制[手工定位的样例](examples/README.md)。 |
 | 在 Rust 程序里画一页 | 用 [PageScene](crates/scene/src/lib.rs) 组合已定位的静态字形、路径、裁剪和预乘图片，调用 [render](crates/render-cpu/src/lib.rs)，指定倍率和可选的局部区域。 |
 | 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
-| 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。 |
-| 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，以目标专用转义导出纸面 Typst 或语义 HTML，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版和像素坐标仍不属于该 crate。 |
+| 取消过时绘制 | 用 [CancelToken 与 Session](crates/render-cpu/src/session.rs) 在分块边界取消，并拒绝旧代次的渲染或提交。预取消请求不发出任何绘制面事件且不改动视口，已完成的同倍率分块在 `Limits` 内保持一致。 |
+| 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。`Document::label_positions()` 以纯数据提供 1 起始物理页码和页内左上坐标，供内容锚点附加位置。 |
+| 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，公式解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst 或语义 HTML，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版仍不属于该 crate。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 
