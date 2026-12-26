@@ -185,6 +185,12 @@ fn emit(
         theme.muted_color.css_hex(),
         number(theme.note_size_pt)
     )?;
+    writeln!(
+        source,
+        "math[display=\"inline\"] {{ font-family: {}; font-size: 1em; color: {}; }}",
+        css_font_family(&theme.formula_family, "math"),
+        theme.text_color.css_hex()
+    )?;
     writeln!(source, "</style>")?;
     writeln!(source, "</head>")?;
     writeln!(source, "<body>")?;
@@ -277,6 +283,12 @@ fn inline_html(inlines: &[Inline]) -> impl fmt::Display {
                     "<a href=\"#{}\">{}</a>",
                     escape_attr(target.as_str()),
                     escape_html(label)
+                )?,
+                Inline::Math { alt, expr, .. } => write!(
+                    f,
+                    "<math display=\"inline\" aria-label=\"{}\">{}</math>",
+                    escape_attr(alt),
+                    mathml(expr)
                 )?,
             }
         }

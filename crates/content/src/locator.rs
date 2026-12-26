@@ -149,6 +149,7 @@ fn inline_text(content: &[Inline]) -> String {
         match inline {
             Inline::Text { text: value, .. } => text.push_str(value),
             Inline::Reference { label, .. } => text.push_str(label),
+            Inline::Math { alt, .. } => text.push_str(alt),
         }
     }
     text

@@ -53,6 +53,8 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。
 
+段落和注释中可用单美元写行内数学，例如 `把弦长记成 $L$，把弓高记成 $h$。`。Typst 输出原生行内数学，HTML 输出带转义可访问名称的 `<math display="inline">`。引用会优先识别，因此链接标签里的 `$` 仍是标签文本；`\$` 写出字面美元，`$5 与 $10 元` 这样的普通金额保留为文本，双美元仍只用于块公式。简单式子使用规范化名称（如 `x_i`、`x_i^2`），复杂式子使用由 AST 派生的中文读法（如 `r 减 h`）。行内数学不增加全局 ID；书签逻辑文本按顺序包含可访问名称，在单双栏纸面、100%/150% Web 字号和开头插入新段后保持稳定。求和、链式关系和隐式乘法仍不在本期文法内。详见[行内数学规则](docs/decisions/0016-inline-math.md)。
+
 每个节和内容块都需要以 ASCII 字母开头的全篇唯一 ID，链接指向节 ID。HTML 保留作者的 `intro` 和 `intro-title` 等 ID，自动生成的标题 ID 使用专用前缀 `_if_heading_`。
 
 在仓库根目录运行[两节弦长小课](examples/edition/README.md)。仓库已包含源文档、标记图和纸面字体。
@@ -72,7 +74,7 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 | 平移与缩放 | 先建立[快照](crates/render-cpu/src/prepare.rs)，释放输入，再按需绘制。[视口缓存](crates/render-cpu/tests/prepared.rs)可在同一倍率下复用仍可见的分块。 |
 | 取消过时绘制 | 用 [CancelToken 与 Session](crates/render-cpu/src/session.rs) 在分块边界取消，并拒绝旧代次的渲染或提交。预取消请求不发出任何绘制面事件且不改动视口，已完成的同倍率分块在 `Limits` 内保持一致。 |
 | 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。`Document::label_positions()` 以纯数据提供 1 起始物理页码和页内左上坐标，供内容锚点附加位置。 |
-| 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，公式解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst 或语义 HTML，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版仍不属于该 crate。 |
+| 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst 或语义 HTML，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版仍不属于该 crate。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 

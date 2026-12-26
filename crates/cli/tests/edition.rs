@@ -704,3 +704,108 @@ fn protects_existing_outputs_and_cleans_failed_publication() {
     assert!(!p.0.join("missing/out.png").exists());
     p.assert_clean();
 }
+const INLINE_SOURCE: &str = r#"## 第一节 弦长 {#sec-intro}
+
+弦长与弓高都变成原来的三倍。把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 都变成原来的三倍。[第二节的式子](#sec-proof)，可以量出弦长，再算半径，复核两处。 {#p-open}
+
+:::note {#note-terms}
+可以量出弦长，再算半径。当 $x_i$ 与 $r-h$ 同时出现，$x_i^2$ 和 $x_i$ 都变成原来的三倍。 [第一节](#sec-intro)
+:::
+
+![弦长与半径](images/mark.png) {#fig-chord}
+
+## 第二节 式子 {#sec-proof}
+
+$$ a^2 + b^2 = c^2 $$ {#eq-pythagoras alt="半径等于弦长。"}
+
+弦长与弓高都变成原来的三倍。把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 都变成原来的三倍。[第一节](#sec-intro)。 {#p-close}
+"#;
+
+#[test]
+fn exports_inline_math_in_both_editions_at_print_and_web_scales() {
+    let p = Project::new();
+    p.source(INLINE_SOURCE);
+    let font = chapter_font_dir();
+    let font = font.to_str().unwrap();
+    let base = font_args(font);
+
+    let single = p.edition("inline.html", "inline.png", &base);
+    assert!(
+        single.status.success(),
+        "{}",
+        String::from_utf8_lossy(&single.stderr)
+    );
+    let html = fs::read_to_string(p.0.join("inline.html")).unwrap();
+    assert!(html.contains("font-size: 12pt"));
+    assert_eq!(html.matches("<math display=\"inline\"").count(), 12);
+    for expected in [
+        "<math display=\"inline\" aria-label=\"L\"><mrow><mi>L</mi></mrow></math>",
+        "<math display=\"inline\" aria-label=\"h\"><mrow><mi>h</mi></mrow></math>",
+        "<math display=\"inline\" aria-label=\"x_i\"><mrow><msub><mi>x</mi><mi>i</mi></msub></mrow></math>",
+        "<math display=\"inline\" aria-label=\"x_i^2\"><mrow><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></mrow></math>",
+        "<math display=\"inline\" aria-label=\"r 减 h\"><mrow><mi>r</mi><mo>-</mo><mi>h</mi></mrow></math>",
+        "<math display=\"block\" aria-label=\"半径等于弦长。\">",
+        "math[display=\"inline\"] { font-family: \"New Computer Modern Math\", math; font-size: 1em;",
+    ] {
+        assert!(html.contains(expected), "missing {expected:?}");
+    }
+    for raw in ["$L$", "$h$", "$x_i$", "$r-h$", "$x_i^2$"] {
+        assert!(!html.contains(raw), "raw inline math {raw:?} leaked");
+    }
+    assert_embedded_marks(&html, 1);
+    let single_image = Pixmap::load_png(p.0.join("inline.png")).unwrap();
+    assert_eq!((single_image.width(), single_image.height()), (840, 1190));
+    assert!(ink(&single_image) > 1000);
+
+    let double = p.edition(
+        "inline-double.html",
+        "inline-double.png",
+        &[
+            &base[..],
+            &["--columns", "2", "--scale", "1.25", "--web-scale", "1.5"],
+        ]
+        .concat(),
+    );
+    assert!(
+        double.status.success(),
+        "{}",
+        String::from_utf8_lossy(&double.stderr)
+    );
+    let scaled = fs::read_to_string(p.0.join("inline-double.html")).unwrap();
+    assert!(scaled.contains("font-size: 18pt"));
+    assert!(scaled.contains("font-size: 30pt"));
+    assert!(scaled.contains("font-size: 15pt"));
+    assert_eq!(
+        scaled.matches("<math display=\"inline\"").count(),
+        html.matches("<math display=\"inline\"").count()
+    );
+    assert!(scaled.contains("aria-label=\"r 减 h\""));
+    assert_embedded_marks(&scaled, 1);
+    let double_image = Pixmap::load_png(p.0.join("inline-double.png")).unwrap();
+    assert_eq!((double_image.width(), double_image.height()), (525, 744));
+    assert!(ink(&double_image) > 1000);
+
+    assert_eq!(
+        fs::read(p.0.join("book.md")).unwrap(),
+        INLINE_SOURCE.as_bytes()
+    );
+    p.assert_clean();
+
+    p.fail_with(
+        "## 第一节 弦长 {#sec-intro}\n\n弦长记成 $L 未闭合。 {#p-bad}\n",
+        &[],
+        3,
+        "inline math is missing its closing",
+    );
+    p.fail_with(
+        "## 第一节 弦长 {#sec-intro}\n\n弦长记成 $x$2 后文。 {#p-bad}\n",
+        &[],
+        3,
+        "invalid restricted formula",
+    );
+    let too_long = format!(
+        "## 第一节 弦长 {{#sec-intro}}\n\n弦长记成 $a+{}b$。 {{#p-bad}}\n",
+        " ".repeat(16 * 1024)
+    );
+    p.fail_with(&too_long, &[], 3, "invalid restricted formula");
+}

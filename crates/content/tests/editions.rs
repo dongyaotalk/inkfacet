@@ -1,7 +1,7 @@
 use inkfacet_content::{
     Block, Bookmark, Document, EditionError, EditionKind, EmbeddedPng, FormulaExpr, ImagePath,
-    LayoutMap, LayoutProfile, LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation, Theme,
-    emit_html, emit_html_with_pngs, emit_typst, parse, resolve,
+    Inline, LayoutMap, LayoutProfile, LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation,
+    TextRange, Theme, emit_html, emit_html_with_pngs, emit_typst, parse, resolve,
 };
 use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
@@ -410,10 +410,10 @@ fn map_point(transform: [f32; 6], point: (f32, f32)) -> (f32, f32) {
     (a * point.0 + c * point.1 + e, b * point.0 + d * point.1 + f)
 }
 
-fn collect_math_baselines(
+fn collect_font_baselines(
     items: &[Item],
     transform: [f32; 6],
-    math_font: usize,
+    target_font: usize,
     baselines: &mut Vec<f32>,
 ) {
     for item in items {
@@ -421,16 +421,16 @@ fn collect_math_baselines(
             Item::Group {
                 transform: local,
                 items,
-            } => collect_math_baselines(
+            } => collect_font_baselines(
                 items,
                 compose_affine(transform, local.0),
-                math_font,
+                target_font,
                 baselines,
             ),
             Item::Clip(_, items) => {
-                collect_math_baselines(items, transform, math_font, baselines);
+                collect_font_baselines(items, transform, target_font, baselines);
             }
-            Item::Glyphs { font, glyphs, .. } if *font == math_font => {
+            Item::Glyphs { font, glyphs, .. } if *font == target_font => {
                 baselines.extend(
                     glyphs
                         .iter()
@@ -440,6 +440,17 @@ fn collect_math_baselines(
             _ => {}
         }
     }
+}
+
+fn font_baselines(imported: &Imported, font: usize) -> Vec<f32> {
+    let mut baselines = Vec::new();
+    collect_font_baselines(
+        &imported.scene.items,
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        font,
+        &mut baselines,
+    );
+    baselines
 }
 
 #[test]
@@ -942,14 +953,7 @@ fn math_baselines(imported: &Imported) -> Vec<f32> {
         .iter()
         .position(|font| font_postscript_name(&font.bytes).as_deref() == Some("NewCMMath-Regular"))
         .expect("New Computer Modern Math font must be embedded in the page scene");
-    let mut baselines = Vec::new();
-    collect_math_baselines(
-        &imported.scene.items,
-        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        math_font,
-        &mut baselines,
-    );
-    baselines
+    font_baselines(imported, math_font)
 }
 
 #[test]
@@ -1398,6 +1402,438 @@ fn theme_and_layout_validation_reject_wrong_targets_and_invalid_values() {
         Bookmark::from_document(&document, "p-close", ""),
         Err(LocateError::QuoteNotFound { .. })
     ));
+}
+
+const INLINE_SOURCE: &str = r#"## 弦长 {#sec-chord}
+
+把弦长记成 $L$，把弓高记成 $h$。[第二节](#sec-proof)中的 $x_i$ 与 $r-h$ 决定 $x_i^2$ 与 $sqrt(r^2 - d^2)$。 {#p-inline}
+
+:::note {#note-inline}
+注释写 $L$ 和 $a < b$，并提醒 $  x_i  $。 [第一节](#sec-chord)
+:::
+
+## 第二节 {#sec-proof}
+
+结尾 $h$ 重复。 {#p-end}
+"#;
+
+// Every character is covered by the reviewed InkFacet Chapter subset used by
+// the offline print test, while all inline expressions exercise variables,
+// subtraction, scripts, wrapping and a footnote.
+const INLINE_PRINT_SOURCE: &str = r#"## 第一节 弦长 {#sec-intro}
+
+弦长与弓高都变成原来的三倍。把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 都变成原来的三倍。[第二节的式子](#sec-proof)，可以量出弦长，再算半径，复核两处。 {#p-open}
+
+:::note {#note-terms}
+可以量出弦长，再算半径。当 $x_i$ 与 $r-h$ 同时出现，$x_i^2$ 和 $x_i$ 都变成原来的三倍。 [第一节](#sec-intro)
+:::
+
+## 第二节 式子 {#sec-proof}
+
+$$ a^2 + b^2 = c^2 $$ {#eq-pythagoras alt="半径等于弦长。"}
+
+弦长与弓高都变成原来的三倍。把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 都变成原来的三倍。[第一节](#sec-intro)。 {#p-close}
+"#;
+
+#[test]
+fn inline_math_emits_native_typst_inline_math_and_accessible_inline_mathml() {
+    let document = parse(INLINE_SOURCE).expect("inline source parses");
+    let theme = Theme::default();
+    let print = emit_typst(&document, &theme, &LayoutProfile::print_one_column())
+        .expect("inline print edition");
+    for expected in [
+        "$L$",
+        "$h$",
+        "$x_i$",
+        "$r - h$",
+        "$x_i^2$",
+        "$sqrt(r^2 - d^2)$",
+        "$a < b$",
+    ] {
+        assert!(
+            print.source.contains(expected),
+            "missing inline Typst math {expected:?} in:\n{}",
+            print.source
+        );
+    }
+    for forbidden in ["$ L $", "$ x_i $", "#text(\"L\")", "#text(\"r-h\")"] {
+        assert!(
+            !print.source.contains(forbidden),
+            "unexpected block or text fallback {forbidden:?} in:\n{}",
+            print.source
+        );
+    }
+    let footnote = print
+        .source
+        .lines()
+        .find(|line| line.starts_with("#footnote["))
+        .expect("note emits a Typst footnote");
+    assert!(footnote.contains("$L$"));
+    assert!(footnote.contains("$a < b$"));
+    assert!(footnote.contains("$x_i$"));
+    assert!(!footnote.contains("$  x_i  $"));
+
+    let html = emit_html(&document, &theme, &LayoutProfile::web(720))
+        .expect("inline semantic HTML edition");
+    for expected in [
+        "<math display=\"inline\" aria-label=\"L\"><mrow><mi>L</mi></mrow></math>",
+        "<math display=\"inline\" aria-label=\"h\"><mrow><mi>h</mi></mrow></math>",
+        "<math display=\"inline\" aria-label=\"x_i\"><mrow><msub><mi>x</mi><mi>i</mi></msub></mrow></math>",
+        "<math display=\"inline\" aria-label=\"r 减 h\"><mrow><mi>r</mi><mo>-</mo><mi>h</mi></mrow></math>",
+        "<math display=\"inline\" aria-label=\"x_i^2\"><mrow><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></mrow></math>",
+        "<math display=\"inline\" aria-label=\"根号下 r 的 2 次方 减 d 的 2 次方\"><mrow><msqrt><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>-</mo><msup><mi>d</mi><mn>2</mn></msup></mrow></msqrt></mrow></math>",
+        "<math display=\"inline\" aria-label=\"a 小于 b\"><mrow><mi>a</mi><mo>&lt;</mo><mi>b</mi></mrow></math>",
+        "math[display=\"inline\"] { font-family: \"New Computer Modern Math\", math; font-size: 1em;",
+    ] {
+        assert!(
+            html.source.contains(expected),
+            "missing inline HTML/accessibility output {expected:?}"
+        );
+    }
+    assert!(!html.source.contains("display=\"block\""));
+    for raw in ["$L$", "$x_i$", "$  x_i  $", "$sqrt(r^2 - d^2)$"] {
+        assert!(
+            !html.source.contains(raw),
+            "raw author math {raw:?} leaked into HTML"
+        );
+    }
+
+    let paragraph_text = print
+        .layout
+        .node("p-inline")
+        .expect("paragraph node")
+        .text
+        .clone();
+    assert_eq!(
+        paragraph_text,
+        "把弦长记成 L，把弓高记成 h。第二节中的 x_i 与 r 减 h 决定 x_i^2 与 根号下 r 的 2 次方 减 d 的 2 次方。"
+    );
+    assert_eq!(
+        print.layout.node("note-inline").expect("note node").text,
+        "注释写 L 和 a 小于 b，并提醒 x_i。 第一节"
+    );
+    assert_eq!(
+        print.layout.node("p-end").expect("tail node").text,
+        "结尾 h 重复。"
+    );
+    assert_eq!(html.layout.nodes, print.layout.nodes);
+}
+
+#[test]
+fn web_inline_math_scales_to_150_percent_without_changing_ids_or_accessible_names() {
+    let document = parse(INLINE_SOURCE).expect("inline source parses");
+    let base_theme = Theme::default();
+    let web = LayoutProfile::web(720);
+    let base = emit_html(&document, &base_theme, &web).expect("100% inline HTML");
+    let scaled = emit_html(
+        &document,
+        &base_theme.scaled(1.5).expect("150% theme"),
+        &web,
+    )
+    .expect("150% inline HTML");
+
+    assert!(base.source.contains("font-size: 12pt"));
+    assert!(scaled.source.contains("font-size: 18pt"));
+    assert!(scaled.source.contains("font-size: 30pt"));
+    assert!(scaled.source.contains("font-size: 15pt"));
+    assert!(scaled
+        .source
+        .contains("math[display=\"inline\"] { font-family: \"New Computer Modern Math\", math; font-size: 1em;"));
+    assert_eq!(
+        base.source.matches("<math display=\"inline\"").count(),
+        scaled.source.matches("<math display=\"inline\"").count()
+    );
+    assert_eq!(
+        scaled.source.matches("aria-label=\"r 减 h\"").count(),
+        base.source.matches("aria-label=\"r 减 h\"").count()
+    );
+    assert_eq!(base.layout.nodes, scaled.layout.nodes);
+}
+
+fn inline_math_baselines(imported: &Imported) -> (Vec<f32>, Vec<f32>) {
+    let math_font = imported
+        .scene
+        .fonts
+        .iter()
+        .position(|font| font_postscript_name(&font.bytes).as_deref() == Some("NewCMMath-Regular"))
+        .expect("New Computer Modern Math font must be embedded in the page scene");
+    let math = font_baselines(imported, math_font);
+    let mut body = Vec::new();
+    for font in 0..imported.scene.fonts.len() {
+        if font != math_font {
+            body.extend(font_baselines(imported, font));
+        }
+    }
+    (body, math)
+}
+
+#[test]
+fn inline_math_compiles_offline_in_one_and_two_columns_and_draws_at_two_scales() {
+    let document = parse(INLINE_PRINT_SOURCE).expect("print inline source parses");
+    let theme = print_theme();
+    let one = emit_typst(&document, &theme, &LayoutProfile::print_one_column())
+        .expect("single-column inline source");
+    let two = emit_typst(&document, &theme, &LayoutProfile::print_two_columns())
+        .expect("two-column inline source");
+    for source in [&one.source, &two.source] {
+        assert!(source.contains("$L$"));
+        assert!(source.contains("$h$"));
+        assert!(source.contains("$x_i$"));
+        assert!(source.contains("$r - h$"));
+        assert!(source.contains("$x_i^2$"));
+        assert!(source.contains("#footnote["));
+        assert!(!source.contains("$ L $"));
+    }
+
+    for (label, generated) in [
+        ("single inline", &one.source),
+        ("double inline", &two.source),
+    ] {
+        let (pages, imported) = compile_imported(label, generated);
+        assert!(pages >= 1, "{label}: expected at least one page");
+        let (body, math) = inline_math_baselines(&imported);
+        assert!(!body.is_empty(), "{label}: body glyphs missing");
+        assert!(!math.is_empty(), "{label}: inline math glyphs missing");
+
+        let aligned = math
+            .iter()
+            .filter(|math_y| body.iter().any(|body_y| (*math_y - *body_y).abs() < 0.25))
+            .count();
+        assert!(
+            aligned >= 4,
+            "{label}: expected inline variables to share body baselines, got {aligned} shared of {} math baselines",
+            math.len()
+        );
+        let min_math = math.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_math = math.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            max_math - min_math > 1.0,
+            "{label}: subscripts and superscripts did not leave the main baseline ({min_math}..{max_math})"
+        );
+
+        let mut body_lines: Vec<i32> = body.iter().map(|y| (y * 10.0).round() as i32).collect();
+        body_lines.sort_unstable();
+        body_lines.dedup();
+        assert!(
+            body_lines.len() >= 2,
+            "{label}: expected wrapped or paginated body lines, got {body_lines:?}"
+        );
+
+        let page = PreparedPage::new(&imported.scene).unwrap();
+        for (scale, expected_size) in [(1.25f32, (525u32, 744u32)), (2.0, (840, 1190))] {
+            let raster = page
+                .render(Request {
+                    scale,
+                    ..Request::default()
+                })
+                .unwrap();
+            assert_eq!(raster.size(), expected_size, "{label} at {scale}x");
+            let width = raster.size().0 as usize;
+            let pixels = raster.pixels().as_chunks::<4>().0;
+            let ink = pixels
+                .iter()
+                .filter(|pixel| **pixel != [255, 255, 255, 255])
+                .count();
+            assert!(
+                ink > 2000,
+                "{label} at {scale}x produced too little ink: {ink}"
+            );
+            for baseline in math
+                .iter()
+                .filter(|y| body.iter().any(|body_y| (*y - *body_y).abs() < 0.25))
+            {
+                let row = (baseline * scale) as usize;
+                let start = row.saturating_sub((5.0 * scale) as usize);
+                assert!(
+                    pixels[start * width..row * width]
+                        .iter()
+                        .any(|pixel| *pixel != [255; 4]),
+                    "{label} at {scale}x: no math ink near aligned baseline {baseline}"
+                );
+            }
+        }
+    }
+}
+
+const INLINE_BOOKMARK_SOURCE: &str = r#"## 第一节 弦长 {#sec-intro}
+
+把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 见[第二节](#sec-proof)。 {#p-open}
+
+:::note {#note-inline}
+注释中的 $x_i$ 与 $r-h$。 [第一节](#sec-intro)
+:::
+
+## 第二节 式子 {#sec-proof}
+
+把弦长记成 $L$，把弓高记成 $h$。弓高 $h$ 与 $x_i$ 见[第一节](#sec-intro)。 {#p-close}
+"#;
+
+#[test]
+fn inline_math_logical_text_preserves_bookmarks_across_editions_scales_and_insertion() {
+    const QUOTE: &str = "弓高 h 与 x_i";
+    const SPANNING_QUOTE: &str = "记成 h。弓高 h 与 x_i 见第一节。";
+    let document = parse(INLINE_BOOKMARK_SOURCE).expect("bookmark source parses");
+    let theme = Theme::default();
+    let print_one = emit_typst(&document, &theme, &LayoutProfile::print_one_column()).unwrap();
+    let print_two = emit_typst(&document, &theme, &LayoutProfile::print_two_columns()).unwrap();
+    let web = emit_html(&document, &theme, &LayoutProfile::web(720)).unwrap();
+    let web_large = emit_html(
+        &document,
+        &theme.scaled(1.5).unwrap(),
+        &LayoutProfile::web(720),
+    )
+    .unwrap();
+
+    let expected_text = "把弦长记成 L，把弓高记成 h。弓高 h 与 x_i 见第一节。";
+    let expected_range = TextRange::new(
+        expected_text.find(QUOTE).expect("quote offset"),
+        expected_text.find(QUOTE).expect("quote offset") + QUOTE.len(),
+    );
+    for layout in [
+        &print_one.layout,
+        &print_two.layout,
+        &web.layout,
+        &web_large.layout,
+    ] {
+        let node = layout.node("p-close").expect("p-close node");
+        assert_eq!(node.text, expected_text);
+        assert_eq!(node.text.matches('h').count(), 2, "repeated h formula");
+        assert!(node.text.contains("x_i"));
+        assert!(node.text.contains("见第一节"));
+    }
+    assert_eq!(print_one.layout.nodes, web.layout.nodes);
+    assert_eq!(web.layout.nodes, web_large.layout.nodes);
+
+    let bookmark = Bookmark::from_document(&document, "p-close", QUOTE).expect("bookmark");
+    assert_eq!(bookmark.range, expected_range);
+    assert_eq!(bookmark.prefix, "把弦长记成 L，把弓高记成 h。");
+    assert_eq!(bookmark.suffix, " 见第一节。");
+    for layout in [
+        &print_one.layout,
+        &print_two.layout,
+        &web.layout,
+        &web_large.layout,
+    ] {
+        let located = bookmark.resolve(layout).expect("bookmark resolves");
+        assert_eq!(located.node_id.as_str(), "p-close");
+        assert_eq!(located.range, expected_range);
+        assert_eq!(located.text_slice(layout), Some(QUOTE));
+    }
+
+    let spanning =
+        Bookmark::from_document(&document, "p-close", SPANNING_QUOTE).expect("spanning bookmark");
+    for layout in [
+        &print_one.layout,
+        &print_two.layout,
+        &web.layout,
+        &web_large.layout,
+    ] {
+        let located = spanning
+            .resolve(layout)
+            .expect("spanning bookmark resolves");
+        assert_eq!(located.node_id.as_str(), "p-close");
+        assert_eq!(located.text_slice(layout), Some(SPANNING_QUOTE));
+    }
+
+    let inserted_source = INLINE_BOOKMARK_SOURCE.replace(
+        "## 第一节 弦长 {#sec-intro}\n\n",
+        "## 第一节 弦长 {#sec-intro}\n\n开头新增段落。 {#p-inserted}\n\n",
+    );
+    let inserted = parse(&inserted_source).expect("inserted source parses");
+    let inserted_print =
+        emit_typst(&inserted, &theme, &LayoutProfile::print_two_columns()).unwrap();
+    let inserted_web = emit_html(
+        &inserted,
+        &theme.scaled(1.5).unwrap(),
+        &LayoutProfile::web(720),
+    )
+    .unwrap();
+    for layout in [&inserted_print.layout, &inserted_web.layout] {
+        let located = bookmark
+            .resolve(layout)
+            .expect("bookmark survives insertion");
+        assert_eq!(located.node_id.as_str(), "p-close");
+        assert_eq!(located.range, expected_range);
+        assert_eq!(located.text_slice(layout), Some(QUOTE));
+        let spanning_located = spanning
+            .resolve(layout)
+            .expect("spanning bookmark survives insertion");
+        assert_eq!(spanning_located.node_id.as_str(), "p-close");
+        assert_eq!(spanning_located.text_slice(layout), Some(SPANNING_QUOTE));
+    }
+}
+
+fn reject_inline_mutation(doc: &Document, mutate: impl FnOnce(&mut Inline)) {
+    let mut bad = doc.clone();
+    mutate(inline_math_mut(&mut bad));
+    reject_both(&bad);
+}
+
+fn inline_math_mut(doc: &mut Document) -> &mut Inline {
+    let Block::Paragraph(paragraph) = &mut doc.sections[0].blocks[0] else {
+        unreachable!()
+    };
+    let Inline::Math { .. } = &mut paragraph.content[1] else {
+        unreachable!()
+    };
+    &mut paragraph.content[1]
+}
+
+#[test]
+fn public_inline_math_cannot_bypass_validation_and_alt_is_escaped() {
+    let doc = parse(INLINE_SOURCE).expect("inline source parses");
+
+    let mut tree = FormulaExpr::Identifier("x".into());
+    for _ in 0..10 {
+        tree = FormulaExpr::Fraction {
+            numerator: Box::new(tree.clone()),
+            denominator: Box::new(tree),
+        };
+    }
+    let deep = (0..33).fold(FormulaExpr::Number("1".into()), |expr, _| {
+        FormulaExpr::Sqrt(Box::new(expr))
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { alt, .. } = inline {
+            *alt = "   ".into();
+        }
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { source, .. } = inline {
+            *source = " ".into();
+        }
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { source, .. } = inline {
+            *source = "1".repeat(MAX_FORMULA_BYTES + 1);
+        }
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { expr, .. } = inline {
+            *expr = FormulaExpr::Number("1 $ #pagebreak() $".into());
+        }
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { expr, .. } = inline {
+            *expr = FormulaExpr::Sqrt(Box::new(tree.clone()));
+        }
+    });
+    reject_inline_mutation(&doc, |inline| {
+        if let Inline::Math { expr, .. } = inline {
+            *expr = deep.clone();
+        }
+    });
+
+    let mut hostile = doc.clone();
+    if let Inline::Math { alt, .. } = inline_math_mut(&mut hostile) {
+        *alt = "\" onmouseover=\"x <script> &".into();
+    }
+    let html = emit_html(&hostile, &Theme::default(), &LayoutProfile::web(360)).unwrap();
+    assert!(
+        html.source
+            .contains("aria-label=\"&quot; onmouseover=&quot;x &lt;script&gt; &amp;\"")
+    );
+    assert!(!html.source.contains("onmouseover=\"x <script>"));
 }
 
 trait LocatedSlice {

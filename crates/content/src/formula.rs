@@ -178,6 +178,93 @@ impl FormulaExpr {
         node
     }
 
+    fn is_simple_inline(&self) -> bool {
+        match self {
+            Self::Number(_) | Self::Identifier(_) => true,
+            Self::Script { base, sub, sup } => {
+                matches!(base.as_ref(), Self::Number(_) | Self::Identifier(_))
+                    && sub.as_ref().is_none_or(|slot| {
+                        matches!(slot.as_ref(), Self::Number(_) | Self::Identifier(_))
+                    })
+                    && sup.as_ref().is_none_or(|slot| {
+                        matches!(slot.as_ref(), Self::Number(_) | Self::Identifier(_))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Accessible name used by inline math in both editions and in locators.
+    /// Simple leaf/script expressions use their normalized restricted syntax;
+    /// complex expressions use an unambiguous, AST-derived Chinese reading.
+    pub(crate) fn accessible_name(&self) -> String {
+        if self.is_simple_inline() {
+            self.canonical_source()
+        } else {
+            spoken_expression(self)
+        }
+    }
+
+    fn canonical_source(&self) -> String {
+        match self {
+            Self::Number(value) => value.clone(),
+            Self::Identifier(name) => name.clone(),
+            Self::Unary { op, operand } => {
+                format!(
+                    "{}{}",
+                    op.as_str(),
+                    canonical_operand(operand, Position::Sign)
+                )
+            }
+            Self::Binary {
+                op: BinaryOp::Divide,
+                left,
+                right,
+            } => format!(
+                "{} / {}",
+                canonical_operand(left, Position::Left(BinaryOp::Divide)),
+                canonical_operand(right, Position::Right(BinaryOp::Divide))
+            ),
+            Self::Binary { op, left, right } => format!(
+                "{} {} {}",
+                canonical_operand(left, Position::Left(*op)),
+                op.as_str(),
+                canonical_operand(right, Position::Right(*op))
+            ),
+            Self::Script { base, sub, sup } => {
+                let mut body = canonical_operand(base, Position::Base);
+                for (marker, slot) in [('_', sub), ('^', sup)] {
+                    if let Some(slot) = slot {
+                        body.push(marker);
+                        let operand = slot.unbraced();
+                        body.push_str(&canonical_operand(operand, Position::Sign));
+                    }
+                }
+                body
+            }
+            Self::Group {
+                delimiter: GroupDelimiter::Parentheses,
+                expr,
+            } => format!("({})", expr.canonical_source()),
+            Self::Group {
+                delimiter: GroupDelimiter::Braces,
+                expr,
+            } => expr.canonical_source(),
+            Self::Sqrt(expr) => format!("sqrt({})", expr.canonical_source()),
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => format!(
+                "frac({}, {})",
+                numerator.canonical_source(),
+                denominator.canonical_source()
+            ),
+            Self::Function { name, argument } => {
+                format!("{}({})", name.as_str(), argument.canonical_source())
+            }
+        }
+    }
+
     pub(crate) fn needs_parentheses(&self, position: Position) -> bool {
         match self.unbraced() {
             Self::Binary {
@@ -263,6 +350,92 @@ impl FormulaExpr {
             }
         }
         Ok(())
+    }
+}
+
+fn canonical_operand(expr: &FormulaExpr, position: Position) -> String {
+    let body = expr.canonical_source();
+    if expr.needs_parentheses(position) {
+        format!("({body})")
+    } else {
+        body
+    }
+}
+
+fn spoken_operand(expr: &FormulaExpr, position: Position) -> String {
+    let body = spoken_expression(expr);
+    if expr.needs_parentheses(position) {
+        format!("（{body}）")
+    } else {
+        body
+    }
+}
+
+fn spoken_expression(expr: &FormulaExpr) -> String {
+    match expr {
+        FormulaExpr::Number(value) => value.clone(),
+        FormulaExpr::Identifier(name) => name.clone(),
+        FormulaExpr::Unary { op, operand } => format!(
+            "{}{}",
+            match op {
+                UnaryOp::Plus => "正 ",
+                UnaryOp::Minus => "负 ",
+            },
+            spoken_operand(operand, Position::Sign)
+        ),
+        FormulaExpr::Binary { op, left, right } => format!(
+            "{} {} {}",
+            spoken_operand(left, Position::Left(*op)),
+            match op {
+                BinaryOp::Add => "加",
+                BinaryOp::Subtract => "减",
+                BinaryOp::Multiply => "乘",
+                BinaryOp::Divide => "除以",
+                BinaryOp::Equal => "等于",
+                BinaryOp::Less => "小于",
+                BinaryOp::Greater => "大于",
+                BinaryOp::LessEqual => "小于等于",
+                BinaryOp::GreaterEqual => "大于等于",
+            },
+            spoken_operand(right, Position::Right(*op))
+        ),
+        FormulaExpr::Script { base, sub, sup } => {
+            let base = spoken_operand(base, Position::Base);
+            match (sub, sup) {
+                (Some(sub), Some(sup)) => format!(
+                    "{base} 下标 {}，上标 {}",
+                    spoken_operand(sub, Position::Sign),
+                    spoken_operand(sup, Position::Sign)
+                ),
+                (Some(sub), None) => {
+                    format!("{base} 下标 {}", spoken_operand(sub, Position::Sign))
+                }
+                (None, Some(sup)) => {
+                    format!("{base} 的 {} 次方", spoken_operand(sup, Position::Sign))
+                }
+                (None, None) => base,
+            }
+        }
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Parentheses,
+            expr,
+        } => format!("（{}）", spoken_expression(expr)),
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Braces,
+            expr,
+        } => spoken_expression(expr),
+        FormulaExpr::Sqrt(expr) => format!("根号下 {}", spoken_expression(expr)),
+        FormulaExpr::Fraction {
+            numerator,
+            denominator,
+        } => format!(
+            "分数，分子为 {}，分母为 {}",
+            spoken_expression(numerator),
+            spoken_expression(denominator)
+        ),
+        FormulaExpr::Function { name, argument } => {
+            format!("{} 作用于 {}", name.as_str(), spoken_expression(argument))
+        }
     }
 }
 

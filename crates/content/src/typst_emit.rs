@@ -133,6 +133,11 @@ fn inline_content(inlines: &[Inline]) -> String {
                 write!(content, "#link(<{target}>)[#text({})]", typst_string(label))
                     .expect("writing to a String cannot fail");
             }
+            Inline::Math { expr, .. } => {
+                // No padding inside the dollars: Typst treats `$ x $` as a
+                // block equation and `$x$` as math in the surrounding line.
+                write!(content, "${}$", typst_math(expr)).expect("writing to a String cannot fail");
+            }
         }
     }
     content
