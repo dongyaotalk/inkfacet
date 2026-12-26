@@ -41,7 +41,13 @@ The importer handles static outlines, native math, solid paths, transforms, clip
 
 ### Export both editions from one source
 
-`inkfacet edition` turns one restricted Chinese Markdown source with explicit IDs into both a reflowable semantic HTML page and a print PNG. `INPUT.md` and its referenced relative images are read under `INPUT.md`'s directory within `--max-input-bytes`, compilation runs in a temporary build directory that is always cleaned up, and both outputs must be new files published atomically by hard links so a failure leaves neither half. `--columns 1|2` selects the print column count, `--web-scale` scales Web type, and `--body-font` overrides the print and Web body family when supplying `--font-dir`. `--page`, `--scale`, `--max-resource-bytes`, `--max-pixels` and `--max-work-bytes` match `render`.
+`inkfacet edition` exports reflowable HTML and a PNG of one physical page from restricted Chinese Markdown with explicit IDs. Use `--columns 1|2` for print, `--web-scale` for Web type and `--body-font` with `--font-dir` for both. Page, scale, pixel and working-buffer options match `render`.
+
+Keep figures such as `images/mark.png` under the source directory. The CLI checks every referenced static PNG, including those outside the selected print page. It rejects symlinks, URLs, animations and embedded ICC profiles. You can move the HTML alone and still see the figures offline. The original PNG bytes, including metadata, travel with it. Fonts remain separate.
+
+- The Markdown file, distinct image paths and extra fonts share `--max-input-bytes`. The CLI checks the sum of width × height × 4 per distinct path against `--max-resource-bytes`. Importing the selected page still has its own check against that limit.
+- The complete HTML is capped at 128 MiB. Each reference adds its full Base64 payload again.
+- Choose two new paths on filesystems that support hard links. The CLI syncs both temporary files and links HTML first. If the PNG link fails, it checks the HTML file’s identity before attempting removal. Check the reported paths if cleanup fails. Other writers, forced exit or power loss can leave partial results or temporary files. See [edition delivery](docs/decisions/0015-edition-delivery.md).
 
 Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).
 

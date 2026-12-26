@@ -41,7 +41,13 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 ### 同源导出双版式
 
-`inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 同时生成可重排语义 HTML 与纸面 PNG。`INPUT.md` 及其引用的相对图片都会在 `INPUT.md` 所在目录内按 `--max-input-bytes` 读取，编译在自动清理的临时构建目录进行；两个输出都必须是新文件，通过硬链接原子发布，失败不会留下半套结果。`--columns 1|2` 选择纸面单栏或双栏，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 覆盖纸面与 Web 正文字族。`--page`、`--scale`、`--max-resource-bytes`、`--max-pixels` 与 `--max-work-bytes` 和 `render` 含义相同。
+`inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 生成可重排的语义 HTML 和指定物理页的 PNG。`--columns 1|2` 选择纸面栏数，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 指定两版正文字族。页码、倍率、像素和工作缓冲区选项与 `render` 一致。
+
+请把 `images/mark.png` 这样的插图放在源文件目录内。CLI 会检查全文引用的每张静态 PNG，包括所选纸面页以外的插图。软链接、网址、动画和嵌入 ICC 配置的图片会被拒绝。单独移走 HTML 也能离线查看插图。原始 PNG 的元数据会随图片一起嵌入，字体仍需另行提供。
+
+- Markdown、按路径去重的图片和附加字体共用 `--max-input-bytes`。每个不同图片路径按宽 × 高 × 4 字节累计，总量受 `--max-resource-bytes` 限制。导入所选纸面页时仍按该上限独立检查。
+- 完整 HTML 上限为 128 MiB。每次引用同一张图片都要再计入一份完整的 Base64 数据。
+- 请在支持硬链接的文件系统上选用两个新路径。CLI 同步两个临时文件后先链接 HTML。若 PNG 链接失败，程序会核对 HTML 文件身份后再尝试删除。清理失败时请检查报错中的路径。并发改写、强制退出或掉电都可能留下部分输出或临时文件。详见[双文件交付设计](docs/decisions/0015-edition-delivery.md)。
 
 独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。
 

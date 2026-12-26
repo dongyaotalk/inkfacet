@@ -14,9 +14,11 @@ name = "inkfacet"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22.1"
 inkfacet-import-typst.workspace = true
 inkfacet-content.workspace = true
 png = "0.18"
+same-file = "1.0.6"
 inkfacet-scene.workspace = true
 inkfacet-render-cpu.workspace = true
 skrifa.workspace = true

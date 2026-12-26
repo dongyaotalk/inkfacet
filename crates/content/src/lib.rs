@@ -40,7 +40,7 @@ pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
     MathFunction, UnaryOp,
 };
-pub use html_emit::{HtmlEdition, emit_html};
+pub use html_emit::{EmbeddedPng, HtmlEdition, emit_html, emit_html_with_pngs};
 pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, PageLocation,
     TextRange, resolve,
@@ -635,6 +635,10 @@ impl LayoutProfile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditionError {
     InvalidDocument(Error),
+    MissingPng(ImagePath),
+    HtmlTooLarge {
+        limit: usize,
+    },
     InvalidConfig {
         field: &'static str,
         message: &'static str,
@@ -648,6 +652,8 @@ impl fmt::Display for EditionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidDocument(error) => error.fmt(f),
+            Self::MissingPng(path) => write!(f, "missing embedded PNG for {:?}", path.as_str()),
+            Self::HtmlTooLarge { limit } => write!(f, "HTML exceeds {limit} bytes"),
             Self::InvalidConfig { field, message } => write!(f, "invalid {field}: {message}"),
             Self::WrongLayout { expected } => write!(f, "expected a {expected} layout profile"),
         }

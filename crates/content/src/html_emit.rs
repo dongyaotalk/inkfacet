@@ -6,10 +6,13 @@
 
 use crate::formula::Position;
 use crate::{
-    BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, Inline,
-    LayoutMap, LayoutProfile, Theme,
+    BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, ImagePath,
+    Inline, LayoutMap, LayoutProfile, Theme,
 };
-use std::fmt::Write as _;
+use std::{
+    collections::HashMap,
+    fmt::{self, Write as _},
+};
 
 /// A generated semantic HTML document and its content-to-anchor layout map.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,11 +21,79 @@ pub struct HtmlEdition {
     pub layout: LayoutMap,
 }
 
-/// Emit a semantic HTML edition for a [`LayoutProfile::Web`] viewport.
+/// A standard Base64 payload for a PNG already validated by the caller.
+pub struct EmbeddedPng(String);
+
+impl EmbeddedPng {
+    /// Check the encoded PNG signature and attribute-safe alphabet. The caller
+    /// must decode and validate the image before encoding it for delivery.
+    pub fn from_base64(payload: String) -> Result<Self, EditionError> {
+        let data = payload.trim_end_matches('=');
+        // The PNG signature and the start of the mandatory IHDR chunk.
+        if !payload.starts_with("iVBORw0KGgoAAAANSUhE")
+            || !payload.len().is_multiple_of(4)
+            || payload.len() - data.len() > 2
+            || !data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        {
+            return Err(EditionError::InvalidConfig {
+                field: "embedded PNG",
+                message: "expected a Base64 PNG payload",
+            });
+        }
+        Ok(Self(payload))
+    }
+}
+
+struct HtmlBuffer {
+    text: String,
+    limit: usize,
+}
+
+impl fmt::Write for HtmlBuffer {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if s.len() > self.limit - self.text.len() {
+            return Err(fmt::Error);
+        }
+        self.text.push_str(s);
+        Ok(())
+    }
+}
+
+impl HtmlBuffer {
+    fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> Result<(), EditionError> {
+        fmt::write(self, args).map_err(|_| EditionError::HtmlTooLarge { limit: self.limit })
+    }
+}
+
+/// Emit a semantic HTML edition with relative image references.
 pub fn emit_html(
     document: &Document,
     theme: &Theme,
     profile: &LayoutProfile,
+) -> Result<HtmlEdition, EditionError> {
+    emit(document, theme, profile, None, usize::MAX)
+}
+
+/// Embed every figure from the validated asset map. The byte limit includes
+/// markup, escaped UTF-8 text and every occurrence of a repeated image.
+pub fn emit_html_with_pngs(
+    document: &Document,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    images: &HashMap<ImagePath, EmbeddedPng>,
+    max_bytes: usize,
+) -> Result<HtmlEdition, EditionError> {
+    emit(document, theme, profile, Some(images), max_bytes)
+}
+
+fn emit(
+    document: &Document,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    images: Option<&HashMap<ImagePath, EmbeddedPng>>,
+    max_bytes: usize,
 ) -> Result<HtmlEdition, EditionError> {
     theme.validate()?;
     let viewport_width_px = profile.validate_web()?;
@@ -32,26 +103,26 @@ pub fn emit_html(
         .first()
         .map_or("InkFacet", |section| section.title.as_str());
 
-    let mut source = String::new();
-    writeln!(source, "<!doctype html>").expect("writing to a String cannot fail");
-    writeln!(source, "<html lang=\"zh-CN\">").expect("writing to a String cannot fail");
-    writeln!(source, "<head>").expect("writing to a String cannot fail");
-    writeln!(source, "<meta charset=\"utf-8\">").expect("writing to a String cannot fail");
+    let mut source = HtmlBuffer {
+        text: String::new(),
+        limit: max_bytes,
+    };
+    writeln!(source, "<!doctype html>")?;
+    writeln!(source, "<html lang=\"zh-CN\">")?;
+    writeln!(source, "<head>")?;
+    writeln!(source, "<meta charset=\"utf-8\">")?;
     writeln!(
         source,
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(source, "<title>{}</title>", escape_html(title))
-        .expect("writing to a String cannot fail");
-    writeln!(source, "<style>").expect("writing to a String cannot fail");
+    )?;
+    writeln!(source, "<title>{}</title>", escape_html(title))?;
+    writeln!(source, "<style>")?;
     writeln!(
         source,
         "html {{ color: {}; background: {}; }}",
         theme.text_color.css_hex(),
         theme.background.css_hex()
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         "body {{ margin: 0; background: {}; color: {}; font-family: {}; font-size: {}pt; line-height: 1.75; }}",
@@ -59,92 +130,78 @@ pub fn emit_html(
         theme.text_color.css_hex(),
         css_font_family(&theme.body_family, "serif"),
         number(theme.body_size_pt)
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         "main {{ box-sizing: border-box; max-width: {viewport_width_px}px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }}"
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(source, "section {{ margin-block: 2.5rem; }}")
-        .expect("writing to a String cannot fail");
+    )?;
+    writeln!(source, "section {{ margin-block: 2.5rem; }}")?;
     writeln!(
         source,
         "h2 {{ margin: 0 0 1rem; color: {}; font-family: {}; font-size: {}pt; line-height: 1.3; }}",
         theme.accent_color.css_hex(),
         css_font_family(&theme.heading_family, "serif"),
         number(theme.heading_size_pt)
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(source, "p {{ margin: 0 0 1rem; }}").expect("writing to a String cannot fail");
-    writeln!(source, "a {{ color: {}; }}", theme.accent_color.css_hex())
-        .expect("writing to a String cannot fail");
+    )?;
+    writeln!(source, "p {{ margin: 0 0 1rem; }}")?;
+    writeln!(source, "a {{ color: {}; }}", theme.accent_color.css_hex())?;
     writeln!(
         source,
         ".note {{ margin: 1rem 0; padding: 0.65rem 0.9rem; border: 1px solid {}; border-radius: 0.35rem; background: {}; color: {}; }}",
         theme.muted_color.css_hex(),
         theme.background.css_hex(),
         theme.text_color.css_hex()
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         ".note summary {{ cursor: pointer; color: {}; font-size: {}pt; }}",
         theme.accent_color.css_hex(),
         number(theme.note_size_pt)
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(source, "figure {{ margin: 1.5rem 0; }}").expect("writing to a String cannot fail");
-    writeln!(source, "figure img {{ max-width: 100%; height: auto; }}")
-        .expect("writing to a String cannot fail");
+    )?;
+    writeln!(source, "figure {{ margin: 1.5rem 0; }}")?;
+    writeln!(source, "figure img {{ max-width: 100%; height: auto; }}")?;
     writeln!(
         source,
         "figcaption {{ margin-top: 0.4rem; color: {}; font-size: {}pt; }}",
         theme.muted_color.css_hex(),
         number(theme.note_size_pt)
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         ".formula {{ padding: 0.75rem 0.9rem; border-left: 0.2rem solid {}; background: {}; }}",
         theme.accent_color.css_hex(),
         theme.background.css_hex()
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         ".formula math {{ display: block; color: {}; font-family: {}; font-size: {}pt; }}",
         theme.text_color.css_hex(),
         css_font_family(&theme.formula_family, "math"),
         number(theme.body_size_pt)
-    )
-    .expect("writing to a String cannot fail");
+    )?;
     writeln!(
         source,
         ".formula-alt {{ display: block; margin-top: 0.35rem; color: {}; font-size: {}pt; }}",
         theme.muted_color.css_hex(),
         number(theme.note_size_pt)
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(source, "</style>").expect("writing to a String cannot fail");
-    writeln!(source, "</head>").expect("writing to a String cannot fail");
-    writeln!(source, "<body>").expect("writing to a String cannot fail");
-    writeln!(source, "<main>").expect("writing to a String cannot fail");
+    )?;
+    writeln!(source, "</style>")?;
+    writeln!(source, "</head>")?;
+    writeln!(source, "<body>")?;
+    writeln!(source, "<main>")?;
 
     for section in &document.sections {
         let section_id = escape_attr(section.id.as_str());
-        let heading_id = format!("_if_heading_{section_id}");
+        let heading_id = format_args!("_if_heading_{section_id}");
         writeln!(
             source,
             "<section id=\"{section_id}\" data-content-id=\"{section_id}\" aria-labelledby=\"{heading_id}\">"
-        )
-        .expect("writing to a String cannot fail");
+        )?;
         writeln!(
             source,
             "<h2 id=\"{heading_id}\">{}</h2>",
             escape_html(&section.title)
-        )
-        .expect("writing to a String cannot fail");
+        )?;
 
         for block in &section.blocks {
             match block {
@@ -155,8 +212,7 @@ pub fn emit_html(
                         "<p id=\"{}\" data-content-id=\"{}\">{content}</p>",
                         escape_attr(paragraph.id.as_str()),
                         escape_attr(paragraph.id.as_str())
-                    )
-                    .expect("writing to a String cannot fail");
+                    )?;
                 }
                 Block::Note(note) => {
                     let content = inline_html(&note.content);
@@ -165,19 +221,25 @@ pub fn emit_html(
                         "<details id=\"{}\" class=\"note\" data-content-id=\"{}\"><summary>注释</summary><p>{content}</p></details>",
                         escape_attr(note.id.as_str()),
                         escape_attr(note.id.as_str())
-                    )
-                    .expect("writing to a String cannot fail");
+                    )?;
                 }
                 Block::Figure(figure) => {
                     let id = escape_attr(figure.id.as_str());
                     let alt = escape_attr(&figure.alt);
-                    let path = escape_attr(figure.path.as_str());
+                    let relative = escape_attr(figure.path.as_str());
+                    let (prefix, path): (&str, &dyn fmt::Display) = if let Some(images) = images {
+                        let png = images
+                            .get(&figure.path)
+                            .ok_or_else(|| EditionError::MissingPng(figure.path.clone()))?;
+                        ("data:image/png;base64,", &png.0)
+                    } else {
+                        ("", &relative)
+                    };
                     writeln!(
                         source,
-                        "<figure id=\"{id}\" data-content-id=\"{id}\"><img src=\"{path}\" alt=\"{alt}\"><figcaption>{}</figcaption></figure>",
+                        "<figure id=\"{id}\" data-content-id=\"{id}\"><img src=\"{prefix}{path}\" alt=\"{alt}\"><figcaption>{}</figcaption></figure>",
                         escape_html(&figure.alt)
-                    )
-                    .expect("writing to a String cannot fail");
+                    )?;
                 }
                 Block::Formula(formula) => {
                     let id = escape_attr(formula.id.as_str());
@@ -187,42 +249,39 @@ pub fn emit_html(
                         "<figure id=\"{id}\" class=\"formula\" data-content-id=\"{id}\"><math display=\"block\" aria-label=\"{alt}\">{}</math><span class=\"formula-alt\">{}</span></figure>",
                         mathml(&formula.expr),
                         escape_html(&formula.alt)
-                    )
-                    .expect("writing to a String cannot fail");
+                    )?;
                 }
             }
         }
 
-        writeln!(source, "</section>").expect("writing to a String cannot fail");
+        writeln!(source, "</section>")?;
     }
 
-    writeln!(source, "</main>").expect("writing to a String cannot fail");
-    writeln!(source, "</body>").expect("writing to a String cannot fail");
-    writeln!(source, "</html>").expect("writing to a String cannot fail");
+    writeln!(source, "</main>")?;
+    writeln!(source, "</body>")?;
+    writeln!(source, "</html>")?;
 
     Ok(HtmlEdition {
-        source,
+        source: source.text,
         layout: LayoutMap::from_document(document, EditionKind::SemanticHtml, theme, *profile),
     })
 }
 
-fn inline_html(inlines: &[Inline]) -> String {
-    let mut content = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text { text, .. } => content.push_str(&escape_html(text)),
-            Inline::Reference { label, target, .. } => {
-                write!(
-                    content,
+fn inline_html(inlines: &[Inline]) -> impl fmt::Display {
+    fmt::from_fn(move |f| {
+        for inline in inlines {
+            match inline {
+                Inline::Text { text, .. } => write!(f, "{}", escape_html(text))?,
+                Inline::Reference { label, target, .. } => write!(
+                    f,
                     "<a href=\"#{}\">{}</a>",
                     escape_attr(target.as_str()),
                     escape_html(label)
-                )
-                .expect("writing to a String cannot fail");
+                )?,
             }
         }
-    }
-    content
+        Ok(())
+    })
 }
 
 fn mathml(expr: &FormulaExpr) -> String {
@@ -329,22 +388,23 @@ fn number(value: f32) -> String {
     text
 }
 
-fn escape_html(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            character => escaped.push(character),
+fn escape_html(value: &str) -> impl fmt::Display {
+    fmt::from_fn(move |f| {
+        for character in value.chars() {
+            match character {
+                '&' => f.write_str("&amp;")?,
+                '<' => f.write_str("&lt;")?,
+                '>' => f.write_str("&gt;")?,
+                '"' => f.write_str("&quot;")?,
+                '\'' => f.write_str("&#39;")?,
+                character => f.write_char(character)?,
+            }
         }
-    }
-    escaped
+        Ok(())
+    })
 }
 
-fn escape_attr(value: &str) -> String {
+fn escape_attr(value: &str) -> impl fmt::Display {
     escape_html(value)
 }
 

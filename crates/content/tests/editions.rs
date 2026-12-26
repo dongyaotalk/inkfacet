@@ -1,12 +1,13 @@
 use inkfacet_content::{
-    Block, Bookmark, Document, EditionError, EditionKind, FormulaExpr, LayoutMap, LayoutProfile,
-    LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation, Theme, emit_html, emit_typst, parse,
-    resolve,
+    Block, Bookmark, Document, EditionError, EditionKind, EmbeddedPng, FormulaExpr, ImagePath,
+    LayoutMap, LayoutProfile, LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation, Theme,
+    emit_html, emit_html_with_pngs, emit_typst, parse, resolve,
 };
 use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
 use inkfacet_scene::{Item, Region, Request};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -75,6 +76,50 @@ $$ a^2 + b^2 = c^2 $$ {#eq-safe alt="<b>可读</b> & 说明"}
 
 结尾 </main>。 {#p-end}
 "#;
+
+#[test]
+fn embedded_html_requires_the_map_and_charges_each_escaped_figure() {
+    // Standard Base64 of the project's examples/mark.png.
+    let payload = concat!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAATElEQVR4nJWRyQ0AIAzDEiZjtI7G",
+        "ZvChokI9wO+4Z4PDFAwEMAtT0FPBq8xL4tMYciRWYUUlvoSt9N8Bm68dMim8kieVf7CSFw6FjAU4",
+        "tyBNPK5jwgAAAABJRU5ErkJggg=="
+    );
+    for bad in [
+        "https://example.org/x".into(),
+        format!("data:image/png;base64,{payload}"),
+        payload.replace("JWRy", "\"<> "),
+        payload.replace("JWRy", "===="),
+    ] {
+        assert!(EmbeddedPng::from_base64(bad).is_err());
+    }
+    let doc = parse("## 图 {#s}\n\n![图 & <一>](a.png) {#a}\n\n![图二](a.png) {#b}\n").unwrap();
+    let theme = Theme::default();
+    let web = LayoutProfile::web(360);
+    let relative = emit_html(&doc, &theme, &web).unwrap();
+    assert_eq!(relative.source.matches("src=\"a.png\"").count(), 2);
+    let emit =
+        |assets: &HashMap<_, _>, limit| emit_html_with_pngs(&doc, &theme, &web, assets, limit);
+    let path = ImagePath::new("a.png").unwrap();
+    assert_eq!(
+        emit(&HashMap::new(), usize::MAX),
+        Err(EditionError::MissingPng(path.clone()))
+    );
+    let assets = HashMap::from([(path, EmbeddedPng::from_base64(payload.into()).unwrap())]);
+    let embedded = emit(&assets, usize::MAX).unwrap();
+    assert_eq!(embedded.layout, relative.layout);
+    assert!(embedded.source.contains("alt=\"图 &amp; &lt;一&gt;\""));
+    let url = format!("data:image/png;base64,{payload}");
+    assert_eq!(embedded.source, relative.source.replace("a.png", &url));
+    let exact = embedded.source.len();
+    assert_eq!(emit(&assets, exact).unwrap(), embedded);
+    for limit in [0, exact - url.len(), exact - 1] {
+        assert_eq!(
+            emit(&assets, limit),
+            Err(EditionError::HtmlTooLarge { limit })
+        );
+    }
+}
 
 fn print_theme() -> Theme {
     Theme {
