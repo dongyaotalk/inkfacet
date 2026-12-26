@@ -43,6 +43,10 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 `inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 同时生成可重排语义 HTML 与纸面 PNG。`INPUT.md` 及其引用的相对图片都会在 `INPUT.md` 所在目录内按 `--max-input-bytes` 读取，编译在自动清理的临时构建目录进行；两个输出都必须是新文件，通过硬链接原子发布，失败不会留下半套结果。`--columns 1|2` 选择纸面单栏或双栏，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 覆盖纸面与 Web 正文字族。`--page`、`--scale`、`--max-resource-bytes`、`--max-pixels` 与 `--max-work-bytes` 和 `render` 含义相同。
 
+独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。
+
+每个节和内容块都需要以 ASCII 字母开头的全篇唯一 ID，链接指向节 ID。HTML 保留作者的 `intro` 和 `intro-title` 等 ID，自动生成的标题 ID 使用专用前缀 `_if_heading_`。
+
 以下命令假设当前目录有 `book.md` 及其所需图片，并使用课文示例字体：
 
 ```sh

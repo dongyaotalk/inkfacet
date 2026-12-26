@@ -5,18 +5,12 @@
 //! link labels, alt text and formula fallbacks cannot inject Typst code.
 //! Formula bodies are lowered only from the typed [`FormulaExpr`] AST.
 
+use crate::formula::Position;
 use crate::{
     BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, Inline,
     LayoutMap, LayoutProfile, Theme,
 };
 use std::fmt::Write as _;
-
-const PREC_RELATION: u8 = 1;
-const PREC_ADDITIVE: u8 = 2;
-const PREC_MULTIPLICATIVE: u8 = 3;
-const PREC_UNARY: u8 = 4;
-const PREC_SCRIPT: u8 = 5;
-const PREC_ATOM: u8 = 6;
 
 /// A generated Typst source file and its content-to-anchor layout map.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +27,7 @@ pub fn emit_typst(
 ) -> Result<TypstEdition, EditionError> {
     theme.validate()?;
     let (paper_width_pt, paper_height_pt, margin_pt, columns) = profile.validate_print()?;
+    document.validate().map_err(EditionError::InvalidDocument)?;
 
     let mut source = String::new();
     writeln!(
@@ -143,85 +138,67 @@ fn inline_content(inlines: &[Inline]) -> String {
     content
 }
 
-fn typst_math(expr: &FormulaExpr) -> String {
-    typst_math_expr(expr, 0)
-}
-
-fn typst_math_expr(expr: &FormulaExpr, parent_precedence: u8) -> String {
-    let (precedence, body) = match expr {
-        FormulaExpr::Number(value) => (PREC_ATOM, value.clone()),
-        FormulaExpr::Identifier(name) => (PREC_ATOM, name.clone()),
-        FormulaExpr::Unary { op, operand } => {
-            let operand = typst_math_expr(operand, PREC_UNARY + 1);
-            (PREC_UNARY, format!("{}{operand}", op.as_str()))
-        }
-        FormulaExpr::Binary { op, left, right } => {
-            let precedence = binary_precedence(*op);
-            let left = typst_math_expr(left, precedence);
-            let right = typst_math_expr(right, precedence + 1);
-            (precedence, format!("{left} {} {right}", op.as_str()))
-        }
-        FormulaExpr::Script { base, sub, sup } => {
-            let mut body = typst_math_expr(base, PREC_SCRIPT + 1);
-            if let Some(sub) = sub {
-                body.push('_');
-                body.push_str(&typst_script_operand(sub));
-            }
-            if let Some(sup) = sup {
-                body.push('^');
-                body.push_str(&typst_script_operand(sup));
-            }
-            (PREC_SCRIPT, body)
-        }
-        FormulaExpr::Group { delimiter, expr } => {
-            let inner = typst_math_expr(expr, 0);
-            let body = match delimiter {
-                GroupDelimiter::Parentheses => format!("({inner})"),
-                GroupDelimiter::Braces => format!("{{{inner}}}"),
-            };
-            (PREC_ATOM, body)
-        }
-        FormulaExpr::Sqrt(expr) => (PREC_ATOM, format!("sqrt({})", typst_math_expr(expr, 0))),
-        FormulaExpr::Fraction {
-            numerator,
-            denominator,
-        } => (
-            PREC_ATOM,
-            format!(
-                "frac({}, {})",
-                typst_math_expr(numerator, 0),
-                typst_math_expr(denominator, 0)
-            ),
-        ),
-        FormulaExpr::Function { name, argument } => (
-            PREC_ATOM,
-            format!("{}({})", name.as_str(), typst_math_expr(argument, 0)),
-        ),
-    };
-    if precedence < parent_precedence {
-        format!("{{{body}}}")
+fn typst_operand(expr: &FormulaExpr, position: Position) -> String {
+    let body = typst_math(expr);
+    if expr.needs_parentheses(position) {
+        format!("({body})")
     } else {
         body
     }
 }
 
-fn typst_script_operand(expr: &FormulaExpr) -> String {
+fn typst_math(expr: &FormulaExpr) -> String {
     match expr {
         FormulaExpr::Number(value) => value.clone(),
+        // Typst resolves multi-character math names as variables or functions.
+        FormulaExpr::Identifier(name) if name.len() > 1 => typst_string(name),
         FormulaExpr::Identifier(name) => name.clone(),
-        _ => format!("{{{}}}", typst_math_expr(expr, 0)),
-    }
-}
-
-fn binary_precedence(op: BinaryOp) -> u8 {
-    match op {
-        BinaryOp::Equal
-        | BinaryOp::Less
-        | BinaryOp::Greater
-        | BinaryOp::LessEqual
-        | BinaryOp::GreaterEqual => PREC_RELATION,
-        BinaryOp::Add | BinaryOp::Subtract => PREC_ADDITIVE,
-        BinaryOp::Multiply | BinaryOp::Divide => PREC_MULTIPLICATIVE,
+        FormulaExpr::Unary { op, operand } => {
+            format!("{}{}", op.as_str(), typst_operand(operand, Position::Sign))
+        }
+        FormulaExpr::Binary {
+            op: BinaryOp::Divide,
+            left,
+            right,
+        }
+        | FormulaExpr::Fraction {
+            numerator: left,
+            denominator: right,
+        } => {
+            format!("frac({}, {})", typst_math(left), typst_math(right))
+        }
+        FormulaExpr::Binary { op, left, right } => {
+            let left = typst_operand(left, Position::Left(*op));
+            let right = typst_operand(right, Position::Right(*op));
+            format!("{left} {} {right}", op.as_str())
+        }
+        FormulaExpr::Script { base, sub, sup } => {
+            let mut body = typst_operand(base, Position::Base);
+            for (marker, slot) in [('_', sub), ('^', sup)] {
+                if let Some(slot) = slot {
+                    body.push(marker);
+                    let operand = slot.unbraced();
+                    let value = typst_math(operand);
+                    if matches!(operand, FormulaExpr::Number(_) | FormulaExpr::Identifier(_)) {
+                        body.push_str(&value);
+                    } else {
+                        // Typst consumes one pair of parentheses to delimit a script.
+                        write!(body, "({value})").expect("writing to a String cannot fail");
+                    }
+                }
+            }
+            body
+        }
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Parentheses,
+            expr,
+        } => format!("({})", typst_math(expr)),
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Braces,
+            expr,
+        } => typst_math(expr),
+        FormulaExpr::Sqrt(expr) => format!("sqrt({})", typst_math(expr)),
+        FormulaExpr::Function { name, argument } => format!("{name}({})", typst_math(argument)),
     }
 }
 

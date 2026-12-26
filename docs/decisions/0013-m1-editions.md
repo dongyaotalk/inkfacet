@@ -24,10 +24,41 @@ M1 要求同一份受限中文内容同时生成纸面 Typst 与语义 HTML 两�
 
 [`typst_emit.rs`](../../crates/content/src/typst_emit.rs) 输出 `#set page`、`#set text`、`#show math.equation: set text(font: ...)`、`#heading`、`#block`、`#footnote`、`#figure` 与 `#link`，注释使用 `#footnote`，插图带替代文本和说明。公式块只由 `FormulaExpr` AST 递归构造优先级安全的原生 Typst 数学表达式并输出为块级 `$ ... $`，下方继续用转义后的 `formula.alt` 提供可读说明，`formula.source` 从不直接拼入数学标记。所有作者字符串经 Typst 字符串转义后再传入内容函数。[`html_emit.rs`](../../crates/content/src/html_emit.rs) 输出完整 `lang="zh-CN"` 文档、稳定 `id`/`data-content-id` 锚点，注释使用 `<details>`，图片保留 `alt`；公式输出带转义 `aria-label` 和可见 `.formula-alt` 回退的 `<math display="block">`，由 AST 递归生成 `<mrow>`、`<mi>`、`<mn>`、`<mo>`、`<msup>`、`<msub>`、`<msubsup>`、`<mfrac>` 与 `<msqrt>`，不再输出 `<code class="formula-source">`；样式表以 `.formula math` 绑定 `Theme` 的公式字体。HTML 文本和属性转义 `& < > " '`，样式表中的主题字体字符串另做 CSS 字符串转义。
 
-`Formula` 保留 `source` 与 `alt` 并新增 `expr: FormulaExpr`（[`formula.rs`](../../crates/content/src/formula.rs)）。AST 覆盖数字、ASCII 标识符、一元 `+/-`、二元 `+ - * /`、至多一个关系 `= < > <= >=`、附着于同一基数的上下标（`x_i^2` 与 `x^2_i` 规范化为同一个 `Script { base, sub, sup }`，重复同侧下标/上标被拒绝）、`(...)`/`{...}` 分组、单参数 `sqrt(expr)`、双参数 `frac(num, den)`，以及白名单单参数函数 `sin`、`cos`、`tan`、`log`、`ln`、`exp`、`abs`。解析器为 ASCII-only 递归下降，在分组、调用、一元与脚本操作数处限制 `MAX_FORMULA_DEPTH = 32`；未知函数名、参数个数不匹配、空表达式、尾随 token 与超深嵌套均返回 `InvalidFormula`。`inkfacet-content` 不增加外部运行时依赖，并保持 `#![forbid(unsafe_code)]`。
+`Formula` 保留 `source` 与 `alt` 并新增 `expr: FormulaExpr`（[`formula.rs`](../../crates/content/src/formula.rs)）。AST 覆盖数字、ASCII 标识符、一元 `+/-`、二元 `+ - * /`、至多一个关系 `= < > <= >=`、附着于同一基数的上下标（`x_i^2` 与 `x^2_i` 规范化为同一个 `Script { base, sub, sup }`，重复同侧下标/上标被拒绝）、`(...)`/`{...}` 分组、单参数 `sqrt(expr)`、双参数 `frac(num, den)`，以及白名单单参数函数 `sin`、`cos`、`tan`、`log`、`ln`、`exp`、`abs`。未知函数、参数个数不匹配、空表达式、尾随符号和超限输入均返回 `InvalidFormula`。实现不增加运行时依赖，并保留 `#![forbid(unsafe_code)]`。
+
+### 公式的可见分组与预算
+
+在 `2b788f2` 上，`a / {b + c}` 的 MathML 用 `mrow` 包住加法，却只显示斜线和相邻的字母、运算符。读者可能把它读成 `a / b + c`。两版现在都按 AST 的左右操作数、优先级和结合性决定括号。显式圆括号始终可见。花括号只负责组织语法树，连续花括号不会增加可见括号。
+
+| 输入 | 纸面 Typst | MathML 可见结构 |
+| --- | --- | --- |
+| `a / {b + c}` | `frac(a, b + c)` | `mfrac` 的第二个子元素包含整个和 |
+| `a / {b / c}` | `frac(a, frac(b, c))` | 分母内再排一个分式 |
+| `a - {b - c}` | `a - (b - c)` | 右侧同优先级的减法带圆括号 |
+| `{a + b} * c` | `(a + b) * c` | 乘法左侧的和带圆括号 |
+| `-{a + b}` | `-(a + b)` | 负号作用于括号内的和 |
+| `{a + b}^2` | `(a + b)^2` | `msup` 的底数包含两个可见的 `mo` 括号 |
+
+根号、上下标槽和分式已限定内容范围。Typst 会消耗脚本操作数外层的一对圆括号，所以 `x^{(a+b)}` 导出为 `x^((a + b))`，实际显示一对。多字符标识符按数学字符串输出，防止 Typst 将名称解析为内置符号或未定义变量。旧测试中斜线配合不可见分组的输出预期已替换为结构化分式，保留原始输入和显式圆括号。
+
+单公式的三项上限均含边界值。
+
+| 项目 | 计算方式 | 接受与拒绝 |
+| --- | --- | --- |
+| `MAX_FORMULA_BYTES` | 去掉首尾空白后的 ASCII 表达式，包含内部空白，不含 `$$`、ID 或替代文本 | 16,384 字节通过，16,385 字节拒绝 |
+| `MAX_FORMULA_NODES` | 每个 AST 节点计一次，含分组，合并的上下标共用一个脚本节点 | 512 个叶子、511 个分式和一个负号通过，再加一个负号拒绝 |
+| `MAX_FORMULA_DEPTH` | 叶子高 0，父节点高为最高子树加一 | 32 层分组或 32 次左结合加法通过，33 次拒绝 |
+
+解析器在递归下降前检查嵌套，在创建节点前核对总数与实际高度。这样，循环构造的左结合链也会及时停止。公开构造的文档可绕过解析器，两个导出器因此先检查全篇 ID、引用目标和必需文本，并用显式栈借用遍历公式。数字只允许整数或小数点两侧都有数字的十进制数，标识符须以 ASCII 字母开头且只含 ASCII 字母与数字。脚本至少有一个上下标。除原文长度外，数字和标识符的合计字节数也受 16 KiB 限制。导出以 `expr` 为准，校验失败返回 `EditionError::InvalidDocument`。此校验不负责调用方在导出前自行构造、复制或释放任意深度的树。
+
+HTML 的 `section` 保留作者 ID，`aria-labelledby` 对应的 `h2` 使用 `_if_heading_` 加节 ID。前导下划线不属于作者 ID 的首字符集合。`intro` 与 `intro-title` 可同时作为节 ID，链接和书签仍使用原 ID。重复 ID、指向内容块或缺失节的引用在两版均被拒绝。
+
+`grouped_print_objects_and_ink_at_two_scales` 独立编译表中六式及 `sqrt({a + b}^2)`，核对数学字体、字形基线和横线数量，并在 1.25× 与 2× 检查各公式行的墨迹。首式分母的三个字形共用一条低于分子的基线，嵌套分式有三条基线和两条横线，平方项的指数高于带括号的底数。HTML 测试检查 MathML 结构、标题 ID 唯一性及链接目标。浏览器实际排版取决于浏览器和本机字体。
+
+### 版面与定位验证
 
 版面验证不只检查生成的文本。[`editions.rs`](../../crates/content/tests/editions.rs) 在临时目录中写入 Typst 源和项目夹具图片，使用 `inkfacet-import-typst` 对单栏与双栏输出做离线编译、第 1 页导入、CPU 准备和实际绘制，要求没有警告且页面出现非白像素；同时断言 `LayoutMap` 中两种版的节点 ID、类型、源区间与纯文本一致。公式专项验证使用含幂、根式、分数与函数关系的打印文档编译零警告，检查生成的 Typst 为原生数学而非 `#text("...")`（如 `x^2_i` 规范化为 `$ x_i^2 $`），并在导入的 `PageScene` 中按 OpenType `name` 表确认 `NewCMMath-Regular`（`New Computer Modern Math`）字体被实际用于非空字形，场景含分数横线/根号线等规则形状，CPU 渲染在公式字形行带内出现非白像素。
 
-纸面定位验证分两层。`crates/import-typst/tests/import.rs` 构造三页文档，在第 2、3 页前执行 `counter(page).update(1)` 重置逻辑计数器（`doc.page(2/3).number == 1`），断言 `Document::label_positions()` 按文档顺序返回 `first`、`middle`、`last`，物理页为 1/2/3，坐标精确为 `(30, 12)`、`(44, 70)`、`(90, 20)`，`label_position` 对未知标签返回 `None`。`crates/content/tests/editions.rs` 构造跨页中文样本，把第二处同文句 `p-close` 的书签与 `Document::label_positions()` 绑定：单栏为 2 页、`p-close` 落在第 2 页 `(36, 430.212)`；双栏仍为 2 页但落入第 2 页右栏 `(216.96, 36)`；开头插入 24 段后变为 3 页并移至第 3 页 `(36, 409.464)`。三种版式下 `bookmark.resolve(&layout)` 都返回 `p-close` 且 `Located.page_location` 与 `label_position` 一致；以该坐标为中心的 120 × 44 pt `inkfacet_scene::Region` 经 `Document::import(page, ..)` 与 CPU 渲染后，视口内（包括锚点右侧文本区）存在非白文字墨迹。另有测试确认按上下文消歧到新节点 `cand-match` 时 `resolve` 会携带新节点的 `page_location`，HTML 版及未附加位置的打印版节点均为 `None`。验证命令：`cargo test --locked -p inkfacet-content`（11 个 `editions` 用例与 13 个 `parse` 用例通过）、`cargo test --locked -p inkfacet-import-typst --test import`（9 个用例通过）、`bash scripts/check.sh` 通过。
+纸面定位验证分两层。`crates/import-typst/tests/import.rs` 构造三页文档，在第 2、3 页前执行 `counter(page).update(1)` 重置逻辑计数器（`doc.page(2/3).number == 1`），断言 `Document::label_positions()` 按文档顺序返回 `first`、`middle`、`last`，物理页为 1/2/3，坐标精确为 `(30, 12)`、`(44, 70)`、`(90, 20)`，`label_position` 对未知标签返回 `None`。`crates/content/tests/editions.rs` 构造跨页中文样本，把第二处同文句 `p-close` 的书签与 `Document::label_positions()` 绑定：单栏为 2 页、`p-close` 落在第 2 页 `(36, 430.212)`；双栏仍为 2 页但落入第 2 页右栏 `(216.96, 36)`；开头插入 24 段后变为 3 页并移至第 3 页 `(36, 409.464)`。三种版式下 `bookmark.resolve(&layout)` 都返回 `p-close` 且 `Located.page_location` 与 `label_position` 一致；以该坐标为中心的 120 × 44 pt `inkfacet_scene::Region` 经 `Document::import(page, ..)` 与 CPU 渲染后，视口内（包括锚点右侧文本区）存在非白文字墨迹。另有测试确认按上下文消歧到新节点 `cand-match` 时 `resolve` 会携带新节点的 `page_location`，HTML 版及未附加位置的打印版节点均为 `None`。验证命令：`cargo test --locked -p inkfacet-content`（18 个 `editions` 用例与 16 个 `parse` 用例通过）、`cargo test --locked -p inkfacet-import-typst --test import`（9 个用例通过）、`bash scripts/check.sh` 通过。
 
 已知边界：`LayoutMap` 默认仍只记录内容元素与版式锚点，不自行触发 Typst 编译；纸面物理位置需要调用方编译对应 `Document` 后，用 `LayoutMap::with_page_locations` 或 `attach_page_locations` 按锚点附加 `PageLocation`。附加的坐标是 Typst 标签元素的页内左上原点 `(x_pt, y_pt)`，用于把阅读器视口定位到元素附近，并非逐字字形包围盒；Web 版没有固定页面，`page_location` 保持 `None`，滚动或高亮仍由渲染层处理。`label_positions` 报告文档中的全部标签位置，但生成器的显式 `ContentId` 全局唯一，因此每个锚点至多对应一个节点；外部 Typst 若重复声明同名标签，`label_position` 只返回枚举到的首个位置。`Bookmark::from_document` 在同一节点内保存给定引文的首个出现位置，节点内多处同文自身不能仅靠局部范围区分。删除原节点后依赖局部上下文，若上下文也改变或多处同文完全等价，必须由调用方处理 `Ambiguous`，不能降级为跳转首项。公式语法刻意限于上述白名单，不接受任意 LaTeX/Typst 数学源码、变量长度函数名或隐式乘法；HTML MathML 的浏览器字体外观可能不同，因此 `.formula-alt` 始终可见。样式目前是两种目标各自的固定结构，尚未支持自定义模板；当版式规则超出 `Theme` 字段时再决定是否引入模板层。

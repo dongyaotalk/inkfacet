@@ -37,7 +37,8 @@ mod locator;
 mod typst_emit;
 
 pub use formula::{
-    BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_DEPTH, MathFunction, UnaryOp,
+    BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
+    MathFunction, UnaryOp,
 };
 pub use html_emit::{HtmlEdition, emit_html};
 pub use locator::{
@@ -215,6 +216,100 @@ impl Document {
             .iter()
             .find(|section| section.id.as_str() == id)
     }
+
+    // Public fields can be edited after parsing. Check the current document
+    // before either emitter writes output or constructs its layout map.
+    fn validate(&self) -> Result<(), Error> {
+        if self.sections.is_empty() {
+            return Err(syntax(SourceSpan { start: 0, end: 0 }, "empty document"));
+        }
+        let mut sections = HashSet::new();
+        for section in &self.sections {
+            if !sections.insert(&section.id) {
+                return Err(Error {
+                    span: section.span,
+                    kind: ErrorKind::DuplicateId {
+                        id: section.id.clone(),
+                    },
+                });
+            }
+            if section.title.trim().is_empty() {
+                return Err(syntax(section.span, "empty section title"));
+            }
+        }
+        let mut blocks = HashSet::new();
+        for block in self.sections.iter().flat_map(|section| &section.blocks) {
+            if sections.contains(block.id()) || !blocks.insert(block.id()) {
+                return Err(Error {
+                    span: block.span(),
+                    kind: ErrorKind::DuplicateId {
+                        id: block.id().clone(),
+                    },
+                });
+            }
+            match block {
+                Block::Formula(f) => {
+                    if f.alt.trim().is_empty() {
+                        return Err(Error {
+                            span: f.span,
+                            kind: ErrorKind::MissingFormulaAlt,
+                        });
+                    }
+                    if f.source.len() > MAX_FORMULA_BYTES || f.expr.validate().is_err() {
+                        return Err(Error {
+                            span: f.span,
+                            kind: ErrorKind::InvalidFormula,
+                        });
+                    }
+                }
+                Block::Figure(f) => {
+                    if f.alt.trim().is_empty() {
+                        return Err(syntax(f.span, "empty figure alt text"));
+                    }
+                }
+                Block::Paragraph(Paragraph { content, span, .. })
+                | Block::Note(Note { content, span, .. }) => {
+                    validate_inlines(content, *span, &sections)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_inlines(
+    content: &[Inline],
+    span: SourceSpan,
+    sections: &HashSet<&ContentId>,
+) -> Result<(), Error> {
+    let mut nonempty = false;
+    for inline in content {
+        match inline {
+            Inline::Text { text, .. } => nonempty |= !text.trim().is_empty(),
+            Inline::Reference {
+                label,
+                target,
+                span,
+            } => {
+                if label.trim().is_empty() {
+                    return Err(syntax(*span, "empty reference label"));
+                }
+                if !sections.contains(target) {
+                    return Err(Error {
+                        span: *span,
+                        kind: ErrorKind::DanglingReference {
+                            target: target.clone(),
+                        },
+                    });
+                }
+                nonempty = true;
+            }
+        }
+    }
+    if !nonempty {
+        return Err(syntax(span, "empty block"));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -536,9 +631,10 @@ impl LayoutProfile {
     }
 }
 
-/// Configuration or profile failure while emitting an edition.
+/// Document, configuration or profile failure while emitting an edition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditionError {
+    InvalidDocument(Error),
     InvalidConfig {
         field: &'static str,
         message: &'static str,
@@ -551,6 +647,7 @@ pub enum EditionError {
 impl fmt::Display for EditionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidDocument(error) => error.fmt(f),
             Self::InvalidConfig { field, message } => write!(f, "invalid {field}: {message}"),
             Self::WrongLayout { expected } => write!(f, "expected a {expected} layout profile"),
         }

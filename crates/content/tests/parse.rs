@@ -30,6 +30,55 @@ fn document_with_block(block: &str) -> String {
     format!("## 标题 {{#sec}}\n\n{block}\n")
 }
 
+fn check_formula(expression: &str, accepted: bool) {
+    let line = format!("$$ {expression} $$ {{#eq alt=\"说明\"}}");
+    let source = document_with_block(&line);
+    match parse(&source) {
+        Ok(_) => assert!(accepted, "unexpectedly accepted {} bytes", expression.len()),
+        Err(error) => {
+            assert!(!accepted, "rejected {} bytes: {error}", expression.len());
+            assert_eq!(error.kind, ErrorKind::InvalidFormula);
+            assert_eq!(error.span.slice(&source), Some(line.as_str()));
+        }
+    }
+}
+
+#[test]
+fn formula_height_counts_left_chains_and_combined_subtrees() {
+    for (depth, accepted) in [(32, true), (33, false)] {
+        for op in ["+", "*", "-", "/"] {
+            check_formula(&format!("x{}", format!("{op}x").repeat(depth)), accepted);
+        }
+        check_formula(&format!("x*y{}", "+z".repeat(depth - 1)), accepted);
+        check_formula(&format!("{}x_i", "-".repeat(depth - 1)), accepted);
+        check_formula(
+            &format!("{}x{}", "{".repeat(depth), "}".repeat(depth)),
+            accepted,
+        );
+    }
+    for pair in ["+x", "*x", "+x*y"] {
+        check_formula(&format!("x{}", pair.repeat(4000)), false);
+    }
+}
+
+#[test]
+fn formula_source_budget_includes_internal_whitespace() {
+    let exact = format!("a+{}b", " ".repeat(16 * 1024 - 3));
+    check_formula(&exact, true);
+    check_formula(&format!("{exact}1"), false);
+}
+
+#[test]
+fn formula_node_budget_is_independent_of_height() {
+    // Nine doublings give 512 leaves and 511 fraction nodes.
+    let mut tree = "x".to_string();
+    for _ in 0..9 {
+        tree = format!("frac({tree},{tree})");
+    }
+    check_formula(&format!("-{tree}"), true);
+    check_formula(&format!("--{tree}"), false);
+}
+
 fn assert_syntax_error(source: &str) {
     let error = parse_error(source);
     assert!(
