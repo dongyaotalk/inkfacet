@@ -24,6 +24,11 @@ impl CancelToken {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
+
+    // Each call to Session::next_ticket allocates a fresh flag, even across sessions.
+    fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Monotonic request generation assigned by a [`Session`].
@@ -79,10 +84,11 @@ impl ActiveFrame {
     }
 }
 
-/// A rendered frame tagged with the generation that produced it. It becomes
-/// the active result only after [`Session::commit`] accepts its generation.
+/// A rendered frame bound to the session request that produced it.
+/// It becomes the active result only after [`Session::commit`] accepts it.
 pub struct Frame {
     generation: Generation,
+    cancel: CancelToken,
     request: Request,
     raster: Raster,
 }
@@ -167,7 +173,7 @@ impl<'a> Session<'a> {
     }
 
     /// Render through the session's view only when `ticket` is still current
-    /// and uncancelled. Stale tickets fail before touching retained cells.
+    /// and uncancelled. Stale or foreign tickets fail before touching retained cells.
     pub fn render_observed(
         &mut self,
         ticket: &Ticket,
@@ -180,16 +186,17 @@ impl<'a> Session<'a> {
             .render_observed_with_cancel(request, &self.cancel, observe)?;
         Ok(Frame {
             generation: self.generation,
+            cancel: self.cancel.clone(),
             request,
             raster,
         })
     }
 
-    /// Publish a rendered frame as the active view result only if its ticket
-    /// and generation are still current.
+    /// Publish a frame only when both it and the ticket belong to this
+    /// session's current, uncancelled request.
     pub fn commit(&mut self, ticket: &Ticket, frame: Frame) -> Result<Frame, Error> {
         self.ensure_current(ticket)?;
-        if frame.generation != self.generation || frame.generation != ticket.generation {
+        if frame.generation != self.generation || !frame.cancel.same_request(&self.cancel) {
             return Err(Error::Cancelled);
         }
         self.active = Some(ActiveFrame {
@@ -201,7 +208,7 @@ impl<'a> Session<'a> {
 
     fn ensure_current(&self, ticket: &Ticket) -> Result<(), Error> {
         if ticket.generation != self.generation
-            || ticket.is_cancelled()
+            || !ticket.cancel.same_request(&self.cancel)
             || self.cancel.is_cancelled()
         {
             return Err(Error::Cancelled);
