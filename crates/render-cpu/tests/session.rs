@@ -324,6 +324,91 @@ fn generations_invalidate_stale_tickets_and_guard_commits() {
 }
 
 #[test]
+fn same_generation_does_not_make_tickets_or_frames_interchangeable() {
+    let page = PreparedPage::new(&scene()).unwrap();
+    let mut other = scene();
+    other.background = [0, 0, 0, 255];
+    let other = PreparedPage::new(&other).unwrap();
+
+    for source in [&page, &other] {
+        for scale in [1.25, 2.] {
+            let mut a = Session::new(source, Limits::default(), 2 << 20);
+            let mut b = Session::new(&page, Limits::default(), 2 << 20);
+            let a1 = a.next_ticket();
+            let b1 = b.next_ticket();
+            assert_eq!(a1.generation(), Generation(1));
+            assert_eq!(a1.generation(), b1.generation());
+
+            // Keep a distinct committed region so a mistaken commit is observable.
+            let warm = request(scale, 256, 256, 128, 128);
+            let initial = b.render(&b1, warm).unwrap();
+            b.commit(&b1, initial).unwrap();
+            let req = request(scale, 256, 256, 256, 256);
+            let frame_a = a.render(&a1, req).unwrap();
+            let frame_b = b.render(&b1, req).unwrap();
+            let retained = b.retained_bytes();
+            assert!(retained > 0);
+
+            let render = b.render(&a1, req).map(|_| ());
+            let foreign_frame = b.commit(&b1, frame_a).map(|_| ());
+            let foreign_ticket = b.commit(&a1, frame_b).map(|_| ());
+            assert_eq!(
+                [render, foreign_frame, foreign_ticket],
+                [
+                    Err(Error::Cancelled),
+                    Err(Error::Cancelled),
+                    Err(Error::Cancelled)
+                ]
+            );
+
+            // Entering the view at a different scale would evict the warm tile.
+            let mut events = 0;
+            let zoom = request(3., 0, 0, 256, 256);
+            let rejected = b.render_observed(&a1, zoom, |_, _, _| events += 1);
+            assert_eq!(rejected.err(), Some(Error::Cancelled));
+            assert_eq!(events, 0);
+            assert_eq!(b.retained_bytes(), retained);
+            let active = b.active().unwrap();
+            assert_eq!(active.generation(), b1.generation());
+            assert_eq!(active.request().scale, warm.scale);
+            assert_eq!(active.request().region, warm.region);
+            assert_eq!(active.request().max_pixels, warm.max_pixels);
+
+            let clone = b1.clone();
+            let mut tiles = 0;
+            let frame = b
+                .render_observed(&clone, req, |kind, _, _| {
+                    if kind == Surface::Tile {
+                        tiles += 1;
+                    }
+                })
+                .unwrap();
+            assert_eq!(tiles, 0);
+            let frame = b.commit(&b1, frame).unwrap();
+            assert_eq!(frame.raster().pixels(), page.render(req).unwrap().pixels());
+            assert_eq!(b.active().unwrap().request().region, req.region);
+        }
+    }
+}
+
+#[test]
+fn cancelling_a_cloned_ticket_invalidates_its_frame_but_not_another_session() {
+    let page = PreparedPage::new(&scene()).unwrap();
+    let mut a = Session::new(&page, Limits::default(), 0);
+    let mut b = Session::new(&page, Limits::default(), 0);
+    let a1 = a.begin();
+    let b1 = b.begin();
+    let req = request(1.25, 256, 256, 256, 256);
+    let frame = a.render(&a1, req).unwrap();
+    a1.clone().cancel();
+    assert_eq!(a.commit(&a1, frame).err(), Some(Error::Cancelled));
+    assert_eq!(a.render(&a1, req).err(), Some(Error::Cancelled));
+    assert!(a.active().is_none());
+    let frame = b.render(&b1, req).unwrap();
+    b.commit(&b1.clone(), frame).unwrap();
+}
+
+#[test]
 fn session_budgets_remain_strict_and_do_not_emit_surface_events_on_rejection() {
     let page = PreparedPage::new(&scene()).unwrap();
     let req = request(1., 256, 256, 256, 256);
