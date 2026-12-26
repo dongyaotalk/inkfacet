@@ -71,6 +71,12 @@ The [isolated tool](../tools/reference/README.md) compares retained Typst pages 
 
 Rendering checks the ticket's generation, flag identity and cancellation state before touching the view. A stale, foreign or cancelled ticket returns `Error::Cancelled` without evicting tiles or emitting `Surface` events. `commit` rechecks the ticket and verifies the frame's generation and flag identity before updating `ActiveFrame`. Rejection preserves the previous metadata. The caller owns the frame pixels. The identity check adds no pixel copies, threads, locks, dependencies or unsafe code.
 
+### A consumer across page changes
+
+The [standalone host](../examples/viewer/src/host.rs) keeps a document on one worker and scopes each session inside its prepared physical page. The worker registers a ticket under the same short lock that replaces pending requests. After commit, the mailbox and receiver recheck the worker, open instance, input and layout revisions, request number, page, viewport and budget before delivering owned pixels or an error. Changing pages can restart the generation at one.
+
+The [viewport conversion](../examples/viewer/src/viewport.rs) clips outward-rounded device edges against the engine's rounded page extent before charging the target. For a page point `p`, device origin `r`, texture origin `a` in logical units, device scale `d` and effective pixels per point `s`, the displayed point is `a + (p × s − r) / d`. The [example decision](decisions/viewer-example.md) records limits and request ordering experiments.
+
 ## Local geometry
 
 Each group maps local points to its parent by `(ax + cy + e, bx + dy + f)`. The page scale and tile translation apply last. Groups restore the incoming transform on return. Singular transforms and more than 32 nested groups fail. Clip depth is counted independently. The same nonzero or even-odd rule applies when a curve is painted or used as a mask. Quadratic and cubic segments use absolute local coordinates. Solid strokes have local widths, caps, joins and miter limits. Dashed strokes are outside this subset.
