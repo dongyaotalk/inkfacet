@@ -53,11 +53,13 @@ Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum 
 
 Use a unique ID starting with an ASCII letter for each section and block. Links point to section IDs. HTML keeps author IDs such as `intro` and `intro-title` unchanged and reserves `_if_heading_` for generated heading IDs.
 
-The following command assumes `book.md` and any images it references exist in the current directory, and uses the chapter sample fonts:
+Try the [two-section chord lesson](examples/edition/README.md) from the repository root. The source, marker and print font are included.
 
 ```sh
-cargo run --locked -- edition book.md --html book.html --png book.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+cargo run --locked -- edition examples/edition/chord-note.md --html target/chord-note.html --png target/chord-note.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
+
+Open `target/chord-note.html` and follow the link to the second section to see why the chord measures 8 cm. Expand the measurement note in the first section. In `target/chord-note.png` the same note appears as a footnote beneath the two columns. Choose two new filenames to run the command again.
 
 ## Choose an entry point
 

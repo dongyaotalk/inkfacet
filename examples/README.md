@@ -23,3 +23,9 @@ The importer processes three groups, 17 text runs (44 glyphs), six shapes, one i
 ```sh
 cargo run --locked -- render examples/chord.typ target/chord.png
 ```
+
+## One lesson, two editions · 同源双版式
+
+Follow the [dual-edition example](edition/README.md) to export the original Chinese [chord lesson](edition/chord-note.md) to portable HTML and a two-column print PNG. The [midpoint marker](edition/mark.png) is a byte-for-byte copy of this project's [12 × 12 transparent diamond](mark.png). Both the lesson and the artwork are available under [MIT](../LICENSE-MIT) OR [Apache-2.0](../LICENSE-APACHE).
+
+The print command reuses [InkFacet Chapter](chapter/README.md), a renamed subset of Noto Serif CJK SC Regular 2.003 under [SIL OFL 1.1](chapter/OFL.txt). See the [font notices](../THIRD_PARTY.md) for the bundled math font.

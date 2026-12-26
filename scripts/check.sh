@@ -28,4 +28,67 @@ if "${cli[@]}" render examples/chord.typ "$scratch/missing.png" --page 2 2>"$scr
 fi
 grep -q 'physical page 2 outside 1..=1' "$scratch/error"
 test ! -e "$scratch/missing.png"
+
+edition=(edition examples/edition/chord-note.md --columns 2 --web-scale 1.5
+         --font-dir examples/chapter --body-font "InkFacet Chapter")
+"${cli[@]}" "${edition[@]}" --html "$scratch/chord-note.html" --png "$scratch/chord-note.png"
+python3 - "$scratch/chord-note.html" <<'PY'
+from base64 import b64encode
+from html.parser import HTMLParser
+from pathlib import Path
+import sys
+
+tags = []
+
+
+class Edition(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        tags.append((tag, dict(attrs)))
+
+
+html = Path(sys.argv[1]).read_text(encoding="utf8")
+parser = Edition()
+parser.feed(html)
+parser.close()
+marker = b64encode(Path("examples/edition/mark.png").read_bytes()).decode("ascii")
+for tag, attrs in [
+    ("section", {"id": "sec-chord"}),
+    ("section", {"id": "sec-formula"}),
+    ("p", {"id": "p-open"}),
+    ("p", {"id": "p-close"}),
+    ("a", {"href": "#sec-formula"}),
+    ("a", {"href": "#sec-chord"}),
+    ("details", {"id": "note-measure"}),
+    ("figure", {"id": "fig-mark"}),
+    ("figure", {"id": "eq-chord"}),
+    ("math", {"display": "block", "aria-label": "用 r 的平方减去 d 的平方，开平方后加倍，就得到弦长 L。"}),
+    ("msqrt", {}),
+    ("img", {"src": "data:image/png;base64," + marker, "alt": "弦中点 M 的标记"}),
+]:
+    if not any(name == tag and attrs.items() <= actual.items() for name, actual in tags):
+        raise SystemExit(f"Missing edition element: {tag} {attrs}")
+PY
+
+# Exercise the existing PNG decoder by placing the exported page in a new project.
+test -s "$scratch/chord-note.png"
+printf '%s\n' '#set page(width: 84pt, height: 120pt, margin: 0pt)' \
+  '#image("chord-note.png", width: 84pt)' > "$scratch/decode.typ"
+"${cli[@]}" render "$scratch/decode.typ" "$scratch/decoded.png"
+test -s "$scratch/decoded.png"
+
+edition_sentinel_digest() {
+  python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$scratch/kept.png"
+}
+printf '%s\n' 'keep this file' > "$scratch/kept.png"
+before=$(edition_sentinel_digest)
+if "${cli[@]}" "${edition[@]}" --html "$scratch/unpublished.html" --png "$scratch/kept.png" 2>"$scratch/error"; then
+  echo 'Expected edition to reject an existing PNG' >&2
+  exit 1
+else
+  test "$?" -eq 5
+fi
+grep -Fq 'kept.png already exists' "$scratch/error"
+test "$(edition_sentinel_digest)" = "$before"
+test ! -e "$scratch/unpublished.html"
+
 python3 scripts/check-project.py
