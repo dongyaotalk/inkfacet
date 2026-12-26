@@ -6,7 +6,11 @@
 
 use std::fmt;
 
-/// Maximum nesting depth for groups, calls, unary operators and scripts.
+/// Maximum bytes in a single expression after trimming its outer whitespace.
+pub const MAX_FORMULA_BYTES: usize = 16 * 1024;
+/// Every variant, including a group or a combined script, counts as one node.
+pub const MAX_FORMULA_NODES: usize = 1024;
+/// Maximum number of edges from the root to a leaf. A leaf has height zero.
 pub const MAX_FORMULA_DEPTH: usize = 32;
 
 /// A parsed, owned restricted formula expression.
@@ -138,19 +142,144 @@ impl fmt::Display for MathFunction {
     }
 }
 
+/// Only these positions rely on visual precedence. Fraction bars, radicals,
+/// script slots and function arguments already delimit their contents.
+pub(crate) enum Position {
+    Left(BinaryOp),
+    Right(BinaryOp),
+    Sign,
+    Base,
+}
+
+impl BinaryOp {
+    const RELATION: u8 = 1;
+
+    fn precedence(self) -> u8 {
+        match self {
+            Self::Equal | Self::Less | Self::Greater | Self::LessEqual | Self::GreaterEqual => {
+                Self::RELATION
+            }
+            Self::Add | Self::Subtract => 2,
+            Self::Multiply | Self::Divide => 3,
+        }
+    }
+}
+
+impl FormulaExpr {
+    pub(crate) fn unbraced(&self) -> &Self {
+        let mut node = self;
+        while let Self::Group {
+            delimiter: GroupDelimiter::Braces,
+            expr,
+        } = node
+        {
+            node = expr;
+        }
+        node
+    }
+
+    pub(crate) fn needs_parentheses(&self, position: Position) -> bool {
+        match self.unbraced() {
+            Self::Binary {
+                op: BinaryOp::Divide,
+                ..
+            }
+            | Self::Fraction { .. } => {
+                matches!(position, Position::Base)
+            }
+            Self::Binary { op, .. } => match position {
+                // Arithmetic associates to the left. Relations never chain.
+                Position::Left(parent) => {
+                    op.precedence() < parent.precedence() || op.precedence() == BinaryOp::RELATION
+                }
+                Position::Right(parent) => op.precedence() <= parent.precedence(),
+                Position::Sign | Position::Base => true,
+            },
+            Self::Unary { .. } => !matches!(position, Position::Left(_)),
+            Self::Script { .. } => matches!(position, Position::Base),
+            _ => false,
+        }
+    }
+
+    // Callers may build a tree without the parser. Borrow it without recursively
+    // cloning, formatting or descending into a potentially oversized subtree.
+    pub(crate) fn validate(&self) -> Result<(), ()> {
+        let mut pending = vec![(self, 0)];
+        let mut nodes = 0;
+        let mut bytes = MAX_FORMULA_BYTES;
+        while let Some((node, depth)) = pending.pop() {
+            nodes += 1;
+            if nodes > MAX_FORMULA_NODES || depth > MAX_FORMULA_DEPTH {
+                return Err(());
+            }
+            let mut child = |expr| pending.push((expr, depth + 1));
+            match node {
+                Self::Number(value) => {
+                    bytes = bytes.checked_sub(value.len()).ok_or(())?;
+                    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+                    let valid = match value.split_once('.') {
+                        Some((whole, part)) => digits(whole) && digits(part),
+                        None => digits(value),
+                    };
+                    if !valid {
+                        return Err(());
+                    }
+                }
+                Self::Identifier(name) => {
+                    bytes = bytes.checked_sub(name.len()).ok_or(())?;
+                    let mut chars = name.bytes();
+                    if !chars.next().is_some_and(|b| b.is_ascii_alphabetic())
+                        || !chars.all(|b| b.is_ascii_alphanumeric())
+                    {
+                        return Err(());
+                    }
+                }
+                Self::Unary { operand, .. }
+                | Self::Group { expr: operand, .. }
+                | Self::Sqrt(operand)
+                | Self::Function {
+                    argument: operand, ..
+                } => child(operand),
+                Self::Binary { left, right, .. }
+                | Self::Fraction {
+                    numerator: left,
+                    denominator: right,
+                } => {
+                    child(left);
+                    child(right);
+                }
+                Self::Script { base, sub, sup } => {
+                    if sub.is_none() && sup.is_none() {
+                        return Err(());
+                    }
+                    child(base);
+                    if let Some(sub) = sub {
+                        child(sub);
+                    }
+                    if let Some(sup) = sup {
+                        child(sup);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn parse_formula(source: &str) -> Result<FormulaExpr, ()> {
-    if source.is_empty() || !source.is_ascii() {
+    if source.is_empty() || source.len() > MAX_FORMULA_BYTES || !source.is_ascii() {
         return Err(());
     }
     let mut parser = Parser {
         source,
         position: 0,
+        nodes: 0,
     };
     parser.skip_whitespace();
     let expression = parser.parse_expression(0)?;
     parser.skip_whitespace();
     if parser.position == source.len() {
-        Ok(expression)
+        Ok(expression.expr)
     } else {
         Err(())
     }
@@ -159,9 +288,35 @@ pub(crate) fn parse_formula(source: &str) -> Result<FormulaExpr, ()> {
 struct Parser<'a> {
     source: &'a str,
     position: usize,
+    nodes: usize,
+}
+
+// Parser recursion bounds descent, but a loop can also grow the left subtree.
+struct Parsed {
+    expr: FormulaExpr,
+    height: usize,
 }
 
 impl Parser<'_> {
+    fn node(&mut self, height: usize, build: impl FnOnce() -> FormulaExpr) -> Result<Parsed, ()> {
+        if height > MAX_FORMULA_DEPTH || self.nodes >= MAX_FORMULA_NODES {
+            return Err(());
+        }
+        self.nodes += 1;
+        Ok(Parsed {
+            expr: build(),
+            height,
+        })
+    }
+
+    fn binary(&mut self, op: BinaryOp, left: Parsed, right: Parsed) -> Result<Parsed, ()> {
+        self.node(1 + left.height.max(right.height), || FormulaExpr::Binary {
+            op,
+            left: Box::new(left.expr),
+            right: Box::new(right.expr),
+        })
+    }
+
     fn bytes(&self) -> &[u8] {
         self.source.as_bytes()
     }
@@ -197,12 +352,12 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_expression(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_expression(&mut self, depth: usize) -> Result<Parsed, ()> {
         Self::check_depth(depth)?;
         self.parse_relation(depth)
     }
 
-    fn parse_relation(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_relation(&mut self, depth: usize) -> Result<Parsed, ()> {
         let left = self.parse_additive(depth)?;
         self.skip_whitespace();
         let op = match (self.peek(), self.peek_next()) {
@@ -218,14 +373,10 @@ impl Parser<'_> {
         };
         self.position += width;
         let right = self.parse_additive(depth)?;
-        Ok(FormulaExpr::Binary {
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        self.binary(op, left, right)
     }
 
-    fn parse_additive(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_additive(&mut self, depth: usize) -> Result<Parsed, ()> {
         let mut expression = self.parse_multiplicative(depth)?;
         loop {
             self.skip_whitespace();
@@ -236,17 +387,13 @@ impl Parser<'_> {
             };
             self.position += 1;
             let right = self.parse_multiplicative(depth)?;
-            expression = FormulaExpr::Binary {
-                op,
-                left: Box::new(expression),
-                right: Box::new(right),
-            };
+            expression = self.binary(op, expression, right)?;
         }
         Ok(expression)
     }
 
-    fn parse_multiplicative(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
-        let mut expression = self.parse_unary(depth)?;
+    fn parse_multiplicative(&mut self, depth: usize) -> Result<Parsed, ()> {
+        let mut expression = self.parse_signed(depth, true)?;
         loop {
             self.skip_whitespace();
             let op = match self.peek() {
@@ -255,17 +402,13 @@ impl Parser<'_> {
                 _ => break,
             };
             self.position += 1;
-            let right = self.parse_unary(depth)?;
-            expression = FormulaExpr::Binary {
-                op,
-                left: Box::new(expression),
-                right: Box::new(right),
-            };
+            let right = self.parse_signed(depth, true)?;
+            expression = self.binary(op, expression, right)?;
         }
         Ok(expression)
     }
 
-    fn parse_unary(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_signed(&mut self, depth: usize, scripts: bool) -> Result<Parsed, ()> {
         Self::check_depth(depth)?;
         self.skip_whitespace();
         let op = match self.peek() {
@@ -275,70 +418,51 @@ impl Parser<'_> {
         };
         if let Some(op) = op {
             self.position += 1;
-            let operand = self.parse_unary(depth + 1)?;
-            return Ok(FormulaExpr::Unary {
+            let operand = self.parse_signed(depth + 1, scripts)?;
+            return self.node(operand.height + 1, || FormulaExpr::Unary {
                 op,
-                operand: Box::new(operand),
+                operand: Box::new(operand.expr),
             });
         }
-        self.parse_script(depth)
+        if scripts {
+            self.parse_script(depth)
+        } else {
+            self.parse_primary(depth)
+        }
     }
 
-    fn parse_script(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_script(&mut self, depth: usize) -> Result<Parsed, ()> {
         let base = self.parse_primary(depth)?;
+        let mut height = base.height;
         let mut sub = None;
         let mut sup = None;
         loop {
             self.skip_whitespace();
-            match self.peek() {
-                Some(b'_') => {
-                    if sub.is_some() {
-                        return Err(());
-                    }
-                    self.position += 1;
-                    sub = Some(Box::new(self.parse_script_operand(depth + 1)?));
-                }
-                Some(b'^') => {
-                    if sup.is_some() {
-                        return Err(());
-                    }
-                    self.position += 1;
-                    sup = Some(Box::new(self.parse_script_operand(depth + 1)?));
-                }
+            let slot = match self.peek() {
+                Some(b'_') => &mut sub,
+                Some(b'^') => &mut sup,
                 _ => break,
+            };
+            if slot.is_some() {
+                return Err(());
             }
+            self.position += 1;
+            let operand = self.parse_signed(depth + 1, false)?;
+            height = height.max(operand.height);
+            *slot = Some(Box::new(operand.expr));
         }
         if sub.is_none() && sup.is_none() {
             Ok(base)
         } else {
-            Ok(FormulaExpr::Script {
-                base: Box::new(base),
+            self.node(height + 1, || FormulaExpr::Script {
+                base: Box::new(base.expr),
                 sub,
                 sup,
             })
         }
     }
 
-    fn parse_script_operand(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
-        Self::check_depth(depth)?;
-        self.skip_whitespace();
-        let op = match self.peek() {
-            Some(b'+') => Some(UnaryOp::Plus),
-            Some(b'-') => Some(UnaryOp::Minus),
-            _ => None,
-        };
-        if let Some(op) = op {
-            self.position += 1;
-            let operand = self.parse_script_operand(depth + 1)?;
-            return Ok(FormulaExpr::Unary {
-                op,
-                operand: Box::new(operand),
-            });
-        }
-        self.parse_primary(depth)
-    }
-
-    fn parse_primary(&mut self, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_primary(&mut self, depth: usize) -> Result<Parsed, ()> {
         Self::check_depth(depth)?;
         self.skip_whitespace();
         match self.peek() {
@@ -353,7 +477,7 @@ impl Parser<'_> {
                 if self.peek() == Some(b'(') {
                     self.parse_call(name, depth)
                 } else {
-                    Ok(FormulaExpr::Identifier(name.to_string()))
+                    self.node(0, || FormulaExpr::Identifier(name.to_string()))
                 }
             }
             Some(byte) if byte.is_ascii_digit() => self.parse_number(),
@@ -363,7 +487,7 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_number(&mut self) -> Result<FormulaExpr, ()> {
+    fn parse_number(&mut self) -> Result<Parsed, ()> {
         let start = self.position;
         while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             self.position += 1;
@@ -377,9 +501,8 @@ impl Parser<'_> {
                 self.position += 1;
             }
         }
-        Ok(FormulaExpr::Number(
-            self.source[start..self.position].to_string(),
-        ))
+        let value = &self.source[start..self.position];
+        self.node(0, || FormulaExpr::Number(value.to_string()))
     }
 
     fn parse_group(
@@ -387,20 +510,20 @@ impl Parser<'_> {
         delimiter: GroupDelimiter,
         close: u8,
         depth: usize,
-    ) -> Result<FormulaExpr, ()> {
+    ) -> Result<Parsed, ()> {
         self.position += 1;
         let expr = self.parse_expression(depth + 1)?;
         self.skip_whitespace();
         if !self.consume(close) {
             return Err(());
         }
-        Ok(FormulaExpr::Group {
+        self.node(expr.height + 1, || FormulaExpr::Group {
             delimiter,
-            expr: Box::new(expr),
+            expr: Box::new(expr.expr),
         })
     }
 
-    fn parse_call(&mut self, name: &str, depth: usize) -> Result<FormulaExpr, ()> {
+    fn parse_call(&mut self, name: &str, depth: usize) -> Result<Parsed, ()> {
         self.position += 1;
         match name {
             "sqrt" => {
@@ -409,7 +532,9 @@ impl Parser<'_> {
                 if !self.consume(b')') {
                     return Err(());
                 }
-                Ok(FormulaExpr::Sqrt(Box::new(argument)))
+                self.node(argument.height + 1, || {
+                    FormulaExpr::Sqrt(Box::new(argument.expr))
+                })
             }
             "frac" => {
                 let numerator = self.parse_expression(depth + 1)?;
@@ -422,9 +547,11 @@ impl Parser<'_> {
                 if !self.consume(b')') {
                     return Err(());
                 }
-                Ok(FormulaExpr::Fraction {
-                    numerator: Box::new(numerator),
-                    denominator: Box::new(denominator),
+                self.node(1 + numerator.height.max(denominator.height), || {
+                    FormulaExpr::Fraction {
+                        numerator: Box::new(numerator.expr),
+                        denominator: Box::new(denominator.expr),
+                    }
                 })
             }
             _ => {
@@ -436,9 +563,9 @@ impl Parser<'_> {
                 if !self.consume(b')') {
                     return Err(());
                 }
-                Ok(FormulaExpr::Function {
+                self.node(argument.height + 1, || FormulaExpr::Function {
                     name,
-                    argument: Box::new(argument),
+                    argument: Box::new(argument.expr),
                 })
             }
         }

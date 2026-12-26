@@ -1,6 +1,7 @@
 use inkfacet_content::{
-    Bookmark, EditionError, EditionKind, LayoutMap, LayoutProfile, LocateError, NodeKind,
-    PageLocation, Theme, emit_html, emit_typst, parse, resolve,
+    Block, Bookmark, Document, EditionError, EditionKind, FormulaExpr, LayoutMap, LayoutProfile,
+    LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation, Theme, emit_html, emit_typst, parse,
+    resolve,
 };
 use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
@@ -500,7 +501,7 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
         "<p id=\"p-close\" data-content-id=\"p-close\">同一句话在版面里出现两次，身份却由作者显式指定。"
     ));
     assert!(html.source.contains(
-        "<section id=\"sec-intro\" data-content-id=\"sec-intro\" aria-labelledby=\"sec-intro-title\">"
+        "<section id=\"sec-intro\" data-content-id=\"sec-intro\" aria-labelledby=\"_if_heading_sec-intro\">"
     ));
 }
 
@@ -581,7 +582,7 @@ $$ -x + (a - b) / {c + d} $$ {#eq-groups alt="分组"}
         "$ frac(a_1 + a_2, 2) $",
         "$ x_i^2 $",
         "$ sin(x) <= 1 $",
-        "$ -x + (a - b) / {c + d} $",
+        "$ -x + frac((a - b), c + d) $",
     ] {
         assert!(
             print.source.contains(expected),
@@ -613,8 +614,297 @@ $$ -x + (a - b) / {c + d} $$ {#eq-groups alt="分组"}
     assert!(html.source.contains("<mo>&lt;=</mo>"));
     assert!(!html.source.contains("<mo><=</mo>"));
     assert!(html.source.contains(
-        "<mrow><mo>(</mo><mi>a</mi><mo>-</mo><mi>b</mi><mo>)</mo></mrow><mo>/</mo><mrow><mi>c</mi><mo>+</mo><mi>d</mi></mrow>"
+        "<mfrac><mrow><mo>(</mo><mi>a</mi><mo>-</mo><mi>b</mi><mo>)</mo></mrow><mrow><mi>c</mi><mo>+</mo><mi>d</mi></mrow></mfrac>"
     ));
+}
+
+const GROUPS: &[(&str, &str, &str)] = &[
+    (
+        "a / {b + c}",
+        "frac(a, b + c)",
+        "<mfrac><mi>a</mi><mrow><mi>b</mi><mo>+</mo><mi>c</mi></mrow></mfrac>",
+    ),
+    (
+        "a - {b - c}",
+        "a - (b - c)",
+        "<mi>a</mi><mo>-</mo><mrow><mo>(</mo><mi>b</mi><mo>-</mo><mi>c</mi><mo>)</mo></mrow>",
+    ),
+    (
+        "{a + b} * c",
+        "(a + b) * c",
+        "<mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mo>*</mo><mi>c</mi>",
+    ),
+    (
+        "-{a + b}",
+        "-(a + b)",
+        "<mo>-</mo><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow>",
+    ),
+    (
+        "{a + b}^2",
+        "(a + b)^2",
+        "<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup>",
+    ),
+    (
+        "a / {b / c}",
+        "frac(a, frac(b, c))",
+        "<mfrac><mi>a</mi><mfrac><mi>b</mi><mi>c</mi></mfrac></mfrac>",
+    ),
+];
+
+fn math_sample(expression: &str) -> Document {
+    parse(&format!(
+        "## 式子 {{#intro}}\n\n$$ {expression} $$ {{#eq alt=\"半径\"}}"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn both_editions_preserve_visible_grouping() {
+    for &(input, typst, mathml) in GROUPS {
+        let doc = math_sample(input);
+        let print = emit_typst(&doc, &print_theme(), &LayoutProfile::print_one_column()).unwrap();
+        let web = emit_html(&doc, &print_theme(), &LayoutProfile::web(360)).unwrap();
+        assert!(print.source.contains(&format!("$ {typst} $")), "{input}");
+        assert!(
+            web.source
+                .contains(&format!("<mrow>{mathml}</mrow></math>")),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn structural_slots_and_explicit_parentheses_are_preserved() {
+    for (input, typst, pairs) in [
+        ("a - b - c", "a - b - c", 0),
+        ("a / b / c", "frac(frac(a, b), c)", 0),
+        ("a + {b - c}", "a + (b - c)", 1),
+        ("{a = b} < c", "(a = b) < c", 1),
+        ("a < {b = c}", "a < (b = c)", 1),
+        ("{-a}^2", "(-a)^2", 1),
+        ("{a^2}^3", "(a^2)^3", 1),
+        ("sqrt({a + b})", "sqrt(a + b)", 0),
+        ("x_{i+1}^{(a+b)}", "x_(i + 1)^((a + b))", 1),
+        ("(x) / (y)", "frac((x), (y))", 2),
+        ("mass2 + alpha", "\"mass2\" + \"alpha\"", 0),
+    ] {
+        let doc = math_sample(input);
+        let print = emit_typst(&doc, &print_theme(), &LayoutProfile::print_one_column()).unwrap();
+        assert!(print.source.contains(&format!("$ {typst} $")), "{input}");
+        compile_imported(input, &print.source);
+        let web = emit_html(&doc, &print_theme(), &LayoutProfile::web(360)).unwrap();
+        assert_eq!(web.source.matches("<mo>(</mo>").count(), pairs, "{input}");
+        assert_eq!(web.source.matches("<mo>)</mo>").count(), pairs, "{input}");
+    }
+}
+
+#[test]
+fn grouped_print_objects_and_ink_at_two_scales() {
+    for input in GROUPS.iter().map(|case| case.0).chain(["sqrt({a + b}^2)"]) {
+        let print = emit_typst(
+            &math_sample(input),
+            &print_theme(),
+            &LayoutProfile::print_one_column(),
+        )
+        .unwrap();
+        let (pages, imported) = compile_imported(input, &print.source);
+        assert_eq!(pages, 1);
+        let baselines = math_baselines(&imported);
+        let shapes = imported.counts.shapes;
+        // Each sample isolates one equation in the embedded math face.
+        match input {
+            "a / {b + c}" => {
+                assert_eq!(shapes, 1);
+                assert!(
+                    matches!(&baselines[..], [a, b, plus, c] if a < b && b == plus && plus == c)
+                );
+            }
+            "a / {b / c}" => {
+                assert_eq!(shapes, 2);
+                assert!(matches!(&baselines[..], [a, b, c] if a < b && b < c));
+            }
+            "{a + b}^2" | "sqrt({a + b}^2)" => {
+                let radical = input.starts_with("sqrt");
+                assert_eq!(shapes, usize::from(radical));
+                let base = &baselines[usize::from(radical)..];
+                assert_eq!(base.len(), 6); // ( a + b ) and a raised 2
+                assert!(base[..5].iter().all(|y| *y == base[0]));
+                assert!(base[5] < base[0]);
+            }
+            _ => {
+                // Both delimiters must contribute glyphs on the main line.
+                assert_eq!(baselines.len(), if input.starts_with('-') { 6 } else { 7 });
+                assert!(baselines.iter().all(|y| *y == baselines[0]));
+            }
+        }
+        let page = PreparedPage::new(&imported.scene).unwrap();
+        for scale in [1.25, 2.0] {
+            let raster = page
+                .render(Request {
+                    scale,
+                    ..Request::default()
+                })
+                .unwrap();
+            let width = raster.size().0 as usize;
+            let pixels = raster.pixels().as_chunks::<4>().0;
+            for y in &baselines {
+                let row = (y * scale) as usize;
+                let start = row - (5.0 * scale) as usize;
+                assert!(
+                    pixels[start * width..row * width]
+                        .iter()
+                        .any(|pixel| *pixel != [255; 4]),
+                    "{input} at {scale}x, row {row}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn heading_ids_do_not_collide_with_author_anchors() {
+    let doc = parse("## A {#intro}\n\n[B](#intro-title) {#p}\n\n## B {#intro-title}\n\n[A](#intro) {#intro-title-title}").unwrap();
+    let html = emit_html(&doc, &Theme::default(), &LayoutProfile::web(360))
+        .unwrap()
+        .source;
+    let ids: Vec<_> = html
+        .split(" id=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 6);
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        ids.len(),
+        "{ids:?}"
+    );
+    for id in ["intro", "intro-title"] {
+        assert!(html.contains(&format!(
+            "<section id=\"{id}\" data-content-id=\"{id}\" aria-labelledby=\"_if_heading_{id}\">"
+        )));
+        assert!(html.contains(&format!("<h2 id=\"_if_heading_{id}\">")));
+        assert!(html.contains(&format!("href=\"#{id}\"")));
+    }
+}
+
+fn reject_both(doc: &Document) {
+    let print = emit_typst(doc, &Theme::default(), &LayoutProfile::print_one_column());
+    let web = emit_html(doc, &Theme::default(), &LayoutProfile::web(360));
+    let Err(EditionError::InvalidDocument(error)) = print else {
+        panic!("expected print document rejection");
+    };
+    assert_eq!(web.unwrap_err(), EditionError::InvalidDocument(error));
+}
+
+fn formula_mut(doc: &mut Document) -> &mut inkfacet_content::Formula {
+    let Block::Formula(formula) = &mut doc.sections[0].blocks[0] else {
+        unreachable!()
+    };
+    formula
+}
+
+#[test]
+fn public_formula_cannot_bypass_validation() {
+    let mut doc = math_sample("x");
+    for expr in [
+        FormulaExpr::Number("1 $ #pagebreak() $".into()),
+        FormulaExpr::Number("1.".into()),
+        FormulaExpr::Number(".5".into()),
+        FormulaExpr::Number("1.2.3".into()),
+        FormulaExpr::Number("-1".into()),
+        FormulaExpr::Identifier("x #let".into()),
+        FormulaExpr::Identifier("2x".into()),
+        FormulaExpr::Identifier("x_y".into()),
+        FormulaExpr::Identifier("".into()),
+        FormulaExpr::Sqrt(Box::new(FormulaExpr::Identifier("a</mi>".into()))),
+        FormulaExpr::Script {
+            base: Box::new(FormulaExpr::Number("1".into())),
+            sub: None,
+            sup: None,
+        },
+    ] {
+        formula_mut(&mut doc).expr = expr;
+        reject_both(&doc);
+    }
+}
+
+#[test]
+fn both_emitters_recheck_public_tree_budgets_even_with_short_source() {
+    let mut tree = FormulaExpr::Identifier("x".into());
+    for _ in 0..9 {
+        tree = FormulaExpr::Fraction {
+            numerator: Box::new(tree.clone()),
+            denominator: Box::new(tree),
+        };
+    }
+    let deep = (0..32).fold(FormulaExpr::Number("1".into()), |expr, _| {
+        FormulaExpr::Sqrt(Box::new(expr))
+    });
+    for expr in [
+        deep,
+        FormulaExpr::Sqrt(Box::new(tree)),
+        FormulaExpr::Identifier("x".repeat(MAX_FORMULA_BYTES)),
+    ] {
+        let mut doc = math_sample("x");
+        formula_mut(&mut doc).expr = expr.clone();
+        emit_typst(&doc, &print_theme(), &LayoutProfile::print_one_column()).unwrap();
+        emit_html(&doc, &Theme::default(), &LayoutProfile::web(360)).unwrap();
+        formula_mut(&mut doc).expr = match expr {
+            FormulaExpr::Identifier(mut name) => {
+                name.push('y');
+                FormulaExpr::Identifier(name)
+            }
+            expr => FormulaExpr::Sqrt(Box::new(expr)),
+        };
+        reject_both(&doc);
+    }
+    let mut doc = math_sample("x");
+    formula_mut(&mut doc).source = "1".repeat(MAX_FORMULA_BYTES + 1);
+    reject_both(&doc);
+}
+
+#[test]
+fn public_document_must_retain_unique_ids_and_section_targets() {
+    let mut doc = parse("## A {#intro}\n\n[A](#intro) {#p}").unwrap();
+    let mut duplicate = doc.clone();
+    duplicate.sections.push(doc.sections[0].clone());
+    reject_both(&duplicate);
+    duplicate.sections.pop();
+    duplicate.sections[0]
+        .blocks
+        .push(doc.sections[0].blocks[0].clone());
+    reject_both(&duplicate);
+    duplicate.sections[0].blocks.pop();
+    duplicate.sections[0].id = doc.sections[0].blocks[0].id().clone();
+    reject_both(&duplicate);
+    doc.sections[0].id = "changed".parse().unwrap();
+    reject_both(&doc);
+    let mut note = parse("## A {#intro}\n\n:::note {#n}\n[A](#intro)\n:::").unwrap();
+    let Block::Note(n) = &mut note.sections[0].blocks[0] else {
+        unreachable!()
+    };
+    let inkfacet_content::Inline::Reference { target, .. } = &mut n.content[0] else {
+        unreachable!()
+    };
+    *target = n.id.clone();
+    reject_both(&note);
+}
+
+fn math_baselines(imported: &Imported) -> Vec<f32> {
+    let math_font = imported
+        .scene
+        .fonts
+        .iter()
+        .position(|font| font_postscript_name(&font.bytes).as_deref() == Some("NewCMMath-Regular"))
+        .expect("New Computer Modern Math font must be embedded in the page scene");
+    let mut baselines = Vec::new();
+    collect_math_baselines(
+        &imported.scene.items,
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        math_font,
+        &mut baselines,
+    );
+    baselines
 }
 
 #[test]
@@ -628,20 +918,7 @@ fn generated_math_uses_embedded_new_computer_modern_math_and_visible_rules() {
     .expect("print source");
     let (pages, imported) = compile_imported("math font", &source.source);
     assert_eq!(pages, 1);
-    let math_font = imported
-        .scene
-        .fonts
-        .iter()
-        .position(|font| font_postscript_name(&font.bytes).as_deref() == Some("NewCMMath-Regular"))
-        .expect("New Computer Modern Math font must be embedded in the page scene");
-
-    let mut baselines = Vec::new();
-    collect_math_baselines(
-        &imported.scene.items,
-        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        math_font,
-        &mut baselines,
-    );
+    let baselines = math_baselines(&imported);
     assert!(
         baselines.len() >= 20,
         "expected radicals, fractions and powers to draw math glyphs on page 1 of {pages}, got {} at {baselines:?}",

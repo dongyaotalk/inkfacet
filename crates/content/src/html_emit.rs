@@ -4,9 +4,10 @@
 //! Theme strings used inside the generated stylesheet are CSS-string escaped,
 //! and all semantic elements keep their explicit content ID as their anchor.
 
+use crate::formula::Position;
 use crate::{
-    Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, Inline, LayoutMap,
-    LayoutProfile, Theme,
+    BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, Inline,
+    LayoutMap, LayoutProfile, Theme,
 };
 use std::fmt::Write as _;
 
@@ -25,6 +26,7 @@ pub fn emit_html(
 ) -> Result<HtmlEdition, EditionError> {
     theme.validate()?;
     let viewport_width_px = profile.validate_web()?;
+    document.validate().map_err(EditionError::InvalidDocument)?;
     let title = document
         .sections
         .first()
@@ -131,7 +133,7 @@ pub fn emit_html(
 
     for section in &document.sections {
         let section_id = escape_attr(section.id.as_str());
-        let heading_id = escape_attr(&format!("{}-title", section.id));
+        let heading_id = format!("_if_heading_{section_id}");
         writeln!(
             source,
             "<section id=\"{section_id}\" data-content-id=\"{section_id}\" aria-labelledby=\"{heading_id}\">"
@@ -227,15 +229,38 @@ fn mathml(expr: &FormulaExpr) -> String {
     format!("<mrow>{}</mrow>", mathml_sequence(expr))
 }
 
+fn mathml_operand(expr: &FormulaExpr, position: Position) -> String {
+    if expr.needs_parentheses(position) {
+        mathml_parentheses(expr)
+    } else {
+        mathml_element(expr)
+    }
+}
+
+fn mathml_parentheses(expr: &FormulaExpr) -> String {
+    format!("<mrow><mo>(</mo>{}<mo>)</mo></mrow>", mathml_sequence(expr))
+}
+
 fn mathml_element(expr: &FormulaExpr) -> String {
     match expr {
         FormulaExpr::Number(value) => format!("<mn>{}</mn>", escape_html(value)),
         FormulaExpr::Identifier(name) => format!("<mi>{}</mi>", escape_html(name)),
-        FormulaExpr::Binary { .. } | FormulaExpr::Unary { .. } => {
-            format!("<mrow>{}</mrow>", mathml_sequence(expr))
+        FormulaExpr::Binary {
+            op: BinaryOp::Divide,
+            left: numerator,
+            right: denominator,
         }
+        | FormulaExpr::Fraction {
+            numerator,
+            denominator,
+        } => format!(
+            "<mfrac>{}{}</mfrac>",
+            mathml_element(numerator),
+            mathml_element(denominator)
+        ),
+        FormulaExpr::Binary { .. } | FormulaExpr::Unary { .. } => mathml(expr),
         FormulaExpr::Script { base, sub, sup } => {
-            let base = mathml_element(base);
+            let base = mathml_operand(base, Position::Base);
             match (sub, sup) {
                 (Some(sub), Some(sup)) => format!(
                     "<msubsup>{base}{}{}</msubsup>",
@@ -248,26 +273,16 @@ fn mathml_element(expr: &FormulaExpr) -> String {
                 (None, Some(sup)) => {
                     format!("<msup>{base}{}</msup>", mathml_element(sup))
                 }
-                (None, None) => base,
+                (None, None) => unreachable!("scripts validated before emission"),
             }
         }
         FormulaExpr::Group { delimiter, expr } => match delimiter {
-            GroupDelimiter::Parentheses => {
-                format!("<mrow><mo>(</mo>{}<mo>)</mo></mrow>", mathml_sequence(expr))
-            }
-            GroupDelimiter::Braces => format!("<mrow>{}</mrow>", mathml_sequence(expr)),
+            GroupDelimiter::Parentheses => mathml_parentheses(expr),
+            GroupDelimiter::Braces => mathml_element(expr),
         },
         FormulaExpr::Sqrt(expr) => {
             format!("<msqrt>{}</msqrt>", mathml_element(expr))
         }
-        FormulaExpr::Fraction {
-            numerator,
-            denominator,
-        } => format!(
-            "<mfrac>{}{}</mfrac>",
-            mathml_element(numerator),
-            mathml_element(denominator)
-        ),
         FormulaExpr::Function { name, argument } => format!(
             "<mrow><mi>{}</mi><mo>(</mo>{}<mo>)</mo></mrow>",
             escape_html(name.as_str()),
@@ -277,25 +292,23 @@ fn mathml_element(expr: &FormulaExpr) -> String {
 }
 
 fn mathml_sequence(expr: &FormulaExpr) -> String {
-    match expr {
-        FormulaExpr::Number(value) => format!("<mn>{}</mn>", escape_html(value)),
-        FormulaExpr::Identifier(name) => format!("<mi>{}</mi>", escape_html(name)),
+    match expr.unbraced() {
         FormulaExpr::Unary { op, operand } => format!(
             "<mo>{}</mo>{}",
             escape_html(op.as_str()),
-            mathml_element(operand)
+            mathml_operand(operand, Position::Sign)
         ),
+        expr @ FormulaExpr::Binary {
+            op: BinaryOp::Divide,
+            ..
+        } => mathml_element(expr),
         FormulaExpr::Binary { op, left, right } => format!(
             "{}<mo>{}</mo>{}",
-            mathml_element(left),
+            mathml_operand(left, Position::Left(*op)),
             escape_html(op.as_str()),
-            mathml_element(right)
+            mathml_operand(right, Position::Right(*op))
         ),
-        FormulaExpr::Group {
-            delimiter: GroupDelimiter::Braces,
-            expr,
-        } => mathml_sequence(expr),
-        _ => mathml_element(expr),
+        expr => mathml_element(expr),
     }
 }
 

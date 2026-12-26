@@ -43,6 +43,10 @@ The importer handles static outlines, native math, solid paths, transforms, clip
 
 `inkfacet edition` turns one restricted Chinese Markdown source with explicit IDs into both a reflowable semantic HTML page and a print PNG. `INPUT.md` and its referenced relative images are read under `INPUT.md`'s directory within `--max-input-bytes`, compilation runs in a temporary build directory that is always cleaned up, and both outputs must be new files published atomically by hard links so a failure leaves neither half. `--columns 1|2` selects the print column count, `--web-scale` scales Web type, and `--body-font` overrides the print and Web body family when supplying `--font-dir`. `--page`, `--scale`, `--max-resource-bytes`, `--max-pixels` and `--max-work-bytes` match `render`.
 
+Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).
+
+Use a unique ID starting with an ASCII letter for each section and block. Links point to section IDs. HTML keeps author IDs such as `intro` and `intro-title` unchanged and reserves `_if_heading_` for generated heading IDs.
+
 The following command assumes `book.md` and any images it references exist in the current directory, and uses the chapter sample fonts:
 
 ```sh
