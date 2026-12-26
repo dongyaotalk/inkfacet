@@ -53,11 +53,13 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 每个节和内容块都需要以 ASCII 字母开头的全篇唯一 ID，链接指向节 ID。HTML 保留作者的 `intro` 和 `intro-title` 等 ID，自动生成的标题 ID 使用专用前缀 `_if_heading_`。
 
-以下命令假设当前目录有 `book.md` 及其所需图片，并使用课文示例字体：
+在仓库根目录运行[两节弦长小课](examples/edition/README.md)。仓库已包含源文档、标记图和纸面字体。
 
 ```sh
-cargo run --locked -- edition book.md --html book.html --png book.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+cargo run --locked -- edition examples/edition/chord-note.md --html target/chord-note.html --png target/chord-note.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
+
+打开 `target/chord-note.html`，点击“第二节”查看弦长为什么是 8 厘米，再回到第一节展开测量注释。打开 `target/chord-note.png`，同一条注释会出现在双栏页面底部的脚注里。再次运行时请换用两个新文件名。
 
 ## 按用途选择入口
 
