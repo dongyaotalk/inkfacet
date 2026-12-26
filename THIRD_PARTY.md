@@ -10,7 +10,9 @@
 
 ## Rust dependencies
 
-[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct rendering libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, [png](https://crates.io/crates/png) (MIT OR Apache-2.0) for streaming CLI output, and [skrifa](https://crates.io/crates/skrifa) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
+[Cargo.lock](Cargo.lock) records the exact crate versions and registry checksums. The direct rendering libraries are [tiny-skia](https://crates.io/crates/tiny-skia) (BSD-3-Clause) for rasterization and PNG encoding, [png](https://crates.io/crates/png) (MIT OR Apache-2.0) for PNG validation and streaming CLI output, and [skrifa](https://crates.io/crates/skrifa) (MIT OR Apache-2.0) for outlines. Cargo fetches them at build time.
+
+The CLI uses [base64 0.22.1](https://crates.io/crates/base64/0.22.1) (MIT OR Apache-2.0) to embed validated PNG bytes and [same-file 1.0.6](https://crates.io/crates/same-file/1.0.6) (Unlicense OR MIT) to compare open file identities. Both versions were already locked. The content library has no production dependencies. Exported HTML carries a copy of every referenced PNG. Check image redistribution terms before sharing it.
 
 Use `cargo metadata --locked --format-version 1` for the complete resolved package list and declared licenses. [Dependency policy](deny.toml) is enforced by [CI](.github/workflows/dependencies.yml). Before distributing a binary, collect the actual copyright and license notices from the exact linked crates, including transitive dependencies. Include the font notice and license. A license identifier list alone is insufficient.
 

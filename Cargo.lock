@@ -1014,11 +1014,13 @@ dependencies = [
 name = "inkfacet-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "base64 0.22.1",
  "inkfacet-content",
  "inkfacet-import-typst",
  "inkfacet-render-cpu",
  "inkfacet-scene",
  "png",
+ "same-file",
  "skrifa 0.50.0",
  "tiny-skia",
 ]

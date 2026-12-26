@@ -1,16 +1,22 @@
 use crate::{args::EditionJob, output};
-use inkfacet_content::{Block, Document, LayoutProfile, Theme, emit_html, emit_typst, parse};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use inkfacet_content::{
+    Block, Document, EmbeddedPng, ImagePath, LayoutProfile, Theme, emit_html_with_pngs, emit_typst,
+    parse,
+};
 use inkfacet_render_cpu::{PreparedPage, Raster};
 use inkfacet_scene::PageScene;
 use std::{
-    collections::HashSet,
-    fs, io,
+    collections::HashMap,
+    fs,
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 const ENTRY: &str = "edition.typ";
 const WEB_VIEWPORT_PX: u32 = 720;
+const MAX_HTML_BYTES: usize = 128 << 20;
 
 struct Staging {
     root: PathBuf,
@@ -43,13 +49,20 @@ impl Drop for Staging {
     }
 }
 
-struct Asset {
-    relative: String,
-    bytes: Vec<u8>,
+fn read_snapshot(reader: impl Read, length: u64) -> io::Result<Vec<u8>> {
+    let limit = length
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("file length overflow"))?;
+    let mut bytes = Vec::new();
+    reader.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != length {
+        return Err(io::Error::other("file length changed while reading"));
+    }
+    Ok(bytes)
 }
 
 fn read_limited(path: &Path, display: &str, remaining: &mut u64) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("{display}: {e}"))?;
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("{display}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{display}: not a regular file"));
     }
@@ -60,15 +73,13 @@ fn read_limited(path: &Path, display: &str, remaining: &mut u64) -> Result<Vec<u
             *remaining
         ));
     }
-    let bytes = fs::read(path).map_err(|e| format!("{display}: {e}"))?;
-    let read = bytes.len() as u64;
-    if read > *remaining {
-        return Err(format!(
-            "{display}: {read} bytes exceed --max-input-bytes ({} remaining)",
-            *remaining
-        ));
+    let file = fs::File::open(path).map_err(|e| format!("{display}: {e}"))?;
+    let opened = file.metadata().map_err(|e| format!("{display}: {e}"))?;
+    if !opened.is_file() || opened.len() != length {
+        return Err(format!("{display}: file changed before reading"));
     }
-    *remaining -= read;
+    let bytes = read_snapshot(file, length).map_err(|e| format!("{display}: {e}"))?;
+    *remaining -= length;
     Ok(bytes)
 }
 
@@ -94,22 +105,75 @@ fn controlled_components(relative: &str) -> Result<Vec<&std::ffi::OsStr>, String
         .collect())
 }
 
+// Reject unsupported chunks even when a decoder would ignore malformed
+// ancillary data. Step over chunk bodies so payload bytes cannot match tags.
+fn check_chunks(bytes: &[u8]) -> Result<(), &'static str> {
+    let mut rest = bytes
+        .strip_prefix(b"\x89PNG\r\n\x1a\n")
+        .ok_or("invalid PNG signature")?;
+    while let Some((header, tail)) = rest.split_first_chunk::<8>() {
+        let size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        rest = tail
+            .get(size.checked_add(4).ok_or("PNG chunk overflow")?..)
+            .ok_or("truncated PNG chunk")?;
+        match &header[4..] {
+            b"acTL" | b"fcTL" | b"fdAT" => return Err("unsupported animated PNG"),
+            b"iCCP" => return Err("unsupported PNG color profile"),
+            b"IEND" if size == 0 && rest.is_empty() => return Ok(()),
+            b"IEND" => return Err("invalid PNG end or trailing data"),
+            _ => {}
+        }
+    }
+    Err("missing PNG end")
+}
+
+fn validate_png(bytes: &[u8], remaining: &mut usize) -> Result<(), String> {
+    check_chunks(bytes)?;
+    let mut options = png::DecodeOptions::default();
+    options.set_ignore_checksums(false);
+    options.set_skip_ancillary_crc_failures(false);
+    options.set_ignore_text_chunk(true);
+    let mut decoder = png::Decoder::new_with_options(io::Cursor::new(bytes), options);
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let invalid = |e| format!("invalid PNG: {e}");
+    let header = decoder.read_header_info().map_err(invalid)?;
+    let charge = (header.width as usize)
+        .checked_mul(header.height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("PNG resource bytes overflow")?;
+    *remaining = remaining
+        .checked_sub(charge)
+        .ok_or("PNG resource bytes exceed --max-resource-bytes")?;
+    let mut reader = decoder.read_info().map_err(invalid)?;
+    while reader.next_row().map_err(invalid)?.is_some() {}
+    reader.finish().map_err(invalid)
+}
+
+fn charge_payload(length: usize, remaining: &mut usize) -> Result<(), String> {
+    *remaining = base64::encoded_len(length, true)
+        .and_then(|size| remaining.checked_sub(size))
+        .ok_or_else(|| format!("embedded PNGs exceed HTML limit of {MAX_HTML_BYTES} bytes"))?;
+    Ok(())
+}
+
 fn collect_assets(
     document: &Document,
     root: &Path,
     remaining: &mut u64,
-) -> Result<Vec<Asset>, String> {
+    mut resource_bytes: usize,
+) -> Result<HashMap<ImagePath, Vec<u8>>, String> {
     let canonical_root =
         fs::canonicalize(root).map_err(|e| format!("input directory {}: {e}", root.display()))?;
-    let mut seen = HashSet::new();
-    let mut assets = Vec::new();
+    let mut assets: HashMap<ImagePath, Vec<u8>> = HashMap::new();
+    let mut html_bytes = MAX_HTML_BYTES;
     for section in &document.sections {
         for block in &section.blocks {
             let Block::Figure(figure) = block else {
                 continue;
             };
             let relative = figure.path.as_str();
-            if !seen.insert(relative.to_string()) {
+            if let Some(bytes) = assets.get(&figure.path) {
+                charge_payload(bytes.len(), &mut html_bytes)?;
                 continue;
             }
             let components = controlled_components(relative)?;
@@ -118,6 +182,9 @@ fn collect_assets(
                 return Err(format!(
                     "figure image {relative:?} conflicts with the temporary build entry"
                 ));
+            }
+            if !lower.ends_with(".png") {
+                return Err(format!("figure image {relative:?}: expected a .png file"));
             }
             let mut prefix = canonical_root.clone();
             let last = components.len() - 1;
@@ -143,13 +210,24 @@ fn collect_assets(
                 return Err(format!("figure image {relative:?} escapes source root"));
             }
             let bytes = read_limited(&canonical, &format!("figure image {relative:?}"), remaining)?;
-            assets.push(Asset {
-                relative: relative.to_string(),
-                bytes,
-            });
+            charge_payload(bytes.len(), &mut html_bytes)?;
+            validate_png(&bytes, &mut resource_bytes)
+                .map_err(|e| format!("figure image {relative:?}: {e}"))?;
+            assets.insert(figure.path.clone(), bytes);
         }
     }
     Ok(assets)
+}
+
+fn encode_assets(
+    assets: &HashMap<ImagePath, Vec<u8>>,
+) -> Result<HashMap<ImagePath, EmbeddedPng>, String> {
+    let mut images = HashMap::new();
+    for (path, bytes) in assets {
+        let image = EmbeddedPng::from_base64(STANDARD.encode(bytes)).map_err(|e| e.to_string())?;
+        images.insert(path.clone(), image);
+    }
+    Ok(images)
 }
 
 fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
@@ -163,7 +241,7 @@ fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let assets = collect_assets(&document, parent, &mut remaining)?;
+    let assets = collect_assets(&document, parent, &mut remaining, job.import.resource_bytes)?;
 
     let mut base_theme = Theme::default();
     if let Some(family) = &job.body_font {
@@ -178,8 +256,14 @@ fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
     } else {
         LayoutProfile::print_one_column()
     };
-    let html = emit_html(&document, &web_theme, &LayoutProfile::web(WEB_VIEWPORT_PX))
-        .map_err(|e| format!("HTML edition: {e}"))?;
+    let html = emit_html_with_pngs(
+        &document,
+        &web_theme,
+        &LayoutProfile::web(WEB_VIEWPORT_PX),
+        &encode_assets(&assets)?,
+        MAX_HTML_BYTES,
+    )
+    .map_err(|e| format!("HTML edition: {e}"))?;
     let typst = emit_typst(&document, &base_theme, &print_profile)
         .map_err(|e| format!("print edition: {e}"))?;
 
@@ -187,19 +271,25 @@ fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
     let entry = staging.root.join(ENTRY);
     fs::write(&entry, typst.source.as_bytes()).map_err(|e| format!("temporary build: {e}"))?;
     let mut staged_bytes = typst.source.len() as u64;
-    for asset in &assets {
-        let target = staging.root.join(&asset.relative);
+    for (path, bytes) in assets {
+        let target = staging.root.join(path.as_str());
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("temporary build: {e}"))?;
         }
-        fs::write(&target, &asset.bytes).map_err(|e| format!("temporary build: {e}"))?;
-        staged_bytes = staged_bytes.saturating_add(asset.bytes.len() as u64);
+        fs::File::create_new(&target)
+            .and_then(|mut f| f.write_all(&bytes))
+            .map_err(|e| format!("temporary build: {e}"))?;
+        staged_bytes = staged_bytes
+            .checked_add(bytes.len() as u64)
+            .ok_or("staged input length overflow")?;
     }
     // The source read already charged INPUT.md and every copied image. Allow
     // the compiler to charge its staged entry and images again while leaving
     // exactly the remaining input budget for added font files.
     let options = inkfacet_import_typst::Options {
-        max_input_bytes: staged_bytes.saturating_add(remaining),
+        max_input_bytes: staged_bytes
+            .checked_add(remaining)
+            .ok_or("compiler input budget overflow")?,
         font_dir: job.options.font_dir.clone(),
     };
     let compiled = inkfacet_import_typst::compile(&entry, &options).map_err(|e| e.to_string())?;
@@ -252,4 +342,29 @@ pub fn run(job: &EditionJob) -> Result<(), (u8, String)> {
     println!("{} ({} bytes)", job.html.display(), html.len());
     println!("{} ({w} × {h} px)", job.png.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_read_detects_growth_shrinkage_and_overflow() {
+        let mut growing = io::Cursor::new(b"abcde");
+        assert!(read_snapshot(&mut growing, 2).is_err());
+        assert_eq!(growing.position(), 3);
+        assert!(read_snapshot(b"ab".as_slice(), 3).is_err());
+        assert!(read_snapshot(io::empty(), u64::MAX).is_err());
+        assert_eq!(read_snapshot(b"abc".as_slice(), 3).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn encoding_charges_padding_before_allocation() {
+        let bytes = include_bytes!("../../../examples/mark.png");
+        let mut remaining = STANDARD.encode(bytes).len();
+        charge_payload(bytes.len(), &mut remaining).unwrap();
+        assert_eq!(remaining, 0);
+        assert!(charge_payload(1, &mut remaining).is_err());
+        assert!(charge_payload(usize::MAX, &mut remaining).is_err());
+    }
 }

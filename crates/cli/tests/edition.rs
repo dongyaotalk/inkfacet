@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -147,6 +148,63 @@ fn long_source() -> String {
     source
 }
 
+fn assert_embedded_marks(html: &str, count: usize) {
+    let original = include_bytes!("../../../examples/mark.png");
+    let reference = Pixmap::decode_png(original).unwrap();
+    assert!(!html.contains("images/mark.png"));
+    assert_eq!(html.matches("<img ").count(), count);
+    for tag in html.split("<img ").skip(1) {
+        let (src, tail) = tag.split_once("\" alt=\"").unwrap();
+        assert!(tail.starts_with("弦长与半径\">"));
+        let encoded = src.strip_prefix("src=\"data:image/png;base64,").unwrap();
+        let bytes = STANDARD.decode(encoded).unwrap();
+        assert_eq!(bytes, original);
+        let image = Pixmap::decode_png(&bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (12, 12));
+        assert_eq!(image.data(), reference.data());
+    }
+}
+
+#[test]
+fn relocated_html_keeps_the_original_png_after_moving_the_input() {
+    let p = Project::new();
+    let input = p.0.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::rename(p.0.join("images"), input.join("images")).unwrap();
+    fs::write(input.join("book.md"), SOURCE).unwrap();
+    fs::create_dir(p.0.join("output")).unwrap();
+    let out = p.run(&[
+        "edition",
+        "input/book.md",
+        "--html",
+        "output/page.html",
+        "--png",
+        "output/page.png",
+        "--font-dir",
+        chapter_font_dir().to_str().unwrap(),
+        "--body-font",
+        "InkFacet Chapter",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::rename(input, p.0.join("moved")).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.0.join("moved/book.md")).unwrap(),
+        SOURCE
+    );
+    let html = fs::read_to_string(p.0.join("output/page.html")).unwrap();
+    assert_embedded_marks(&html, 1);
+    assert_eq!(
+        fs::read(p.0.join("moved/images/mark.png")).unwrap(),
+        include_bytes!("../../../examples/mark.png")
+    );
+    assert_eq!(fs::read_dir(p.0.join("output")).unwrap().count(), 2);
+    p.assert_clean();
+}
+
 #[test]
 fn exports_print_png_and_scaled_semantic_html_from_one_source() {
     let p = Project::new();
@@ -171,7 +229,7 @@ fn exports_print_png_and_scaled_semantic_html_from_one_source() {
     assert!(html.contains("<details id=\"note-terms\" class=\"note\""));
     assert!(html.contains("<math display=\"block\" aria-label=\"半径等于弦长。\">"));
     assert!(html.contains("<msup><mi>a</mi><mn>2</mn></msup>"));
-    assert!(html.contains("<img src=\"images/mark.png\" alt=\"弦长与半径\">"));
+    assert_embedded_marks(&html, 1);
     assert!(html.contains("id=\"p-close\""));
     let single_png = fs::read(p.0.join("single.png")).unwrap();
     let single_image = Pixmap::decode_png(&single_png).unwrap();
@@ -224,7 +282,7 @@ fn exports_print_png_and_scaled_semantic_html_from_one_source() {
     assert!(scaled.contains("font-family: \"InkFacet Chapter\", serif"));
     assert!(scaled.contains("<details id=\"note-terms\" class=\"note\""));
     assert!(scaled.contains("<math display=\"block\" aria-label=\"半径等于弦长。\">"));
-    assert!(scaled.contains("<img src=\"images/mark.png\" alt=\"弦长与半径\">"));
+    assert_embedded_marks(&scaled, 1);
     let double_png = fs::read(p.0.join("double.png")).unwrap();
     let double_image = Pixmap::decode_png(&double_png).unwrap();
     assert_eq!((double_image.width(), double_image.height()), (420, 595));
@@ -397,6 +455,20 @@ fn rejects_invalid_content_and_missing_or_escaping_assets() {
     p.fail_with("## 缺少编号的标题\n\n正文。", &[], 3, "missing explicit ID");
     p.fail_with(MISSING_SOURCE, &[], 3, "images/missing.png");
     p.fail_with(ESCAPE_SOURCE, &[], 3, "unsafe image path");
+    for path in ["https://example.org/mark.png", "data:image/png;base64,AAAA"] {
+        p.fail_with(
+            &SOURCE.replace("images/mark.png", path),
+            &[],
+            3,
+            "unsafe image path",
+        );
+    }
+    p.fail_with(
+        &SOURCE.replace("mark.png", "mark.jpg"),
+        &[],
+        3,
+        "expected a .png",
+    );
     let font = chapter_font_dir();
     let font = font.to_str().unwrap();
     p.fail_with(
@@ -439,10 +511,114 @@ fn rejects_symlinked_images() {
     let p = Project::new();
     symlink(&target, p.0.join("images/link.png")).unwrap();
     p.fail_with(LINK_SOURCE, &[], 3, "symlink");
+    symlink(&outside.0, p.0.join("linked-dir")).unwrap();
+    p.fail_with(
+        &LINK_SOURCE.replace("images/link.png", "linked-dir/outside.png"),
+        &[],
+        3,
+        "symlink",
+    );
     assert_eq!(
         fs::read(&target).unwrap(),
         include_bytes!("../../../examples/mark.png")
     );
+}
+
+#[test]
+fn repeated_images_share_input_bytes_including_the_font_budget() {
+    let p = Project::new();
+    let source = format!("{SOURCE}\n![弦长与半径](images/mark.png) {{#repeat}}\n");
+    let font = chapter_font_dir();
+    let base = font_args(font.to_str().unwrap());
+    let exact = source.len() as u64
+        + fs::metadata(p.0.join("images/mark.png")).unwrap().len()
+        + fs::metadata(font.join("InkFacetChapter.otf"))
+            .unwrap()
+            .len();
+    p.fail_with(
+        &source,
+        &[&base[..], &["--max-input-bytes", &(exact - 1).to_string()]].concat(),
+        3,
+        "input needs",
+    );
+    let result = p.edition(
+        "out.html",
+        "out.png",
+        &[&base[..], &["--max-input-bytes", &exact.to_string()]].concat(),
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_embedded_marks(&fs::read_to_string(p.0.join("out.html")).unwrap(), 2);
+    p.assert_clean();
+}
+
+fn test_png(animated: bool, extra: Option<(png::chunk::ChunkType, &[u8])>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    if animated {
+        encoder.set_animated(2, 0).unwrap();
+    }
+    let mut writer = encoder.write_header().unwrap();
+    if let Some((chunk, data)) = extra {
+        writer.write_chunk(chunk, data).unwrap();
+    }
+    writer.write_image_data(&[0]).unwrap();
+    if animated {
+        writer.write_image_data(&[255]).unwrap();
+    }
+    writer.finish().unwrap();
+    bytes
+}
+
+#[test]
+fn repeated_payloads_exceed_the_html_limit_before_publication() {
+    let p = Project::new();
+    let mut text = vec![b'x'; 1 << 20];
+    text[1] = 0;
+    let png = test_png(false, Some((png::chunk::tEXt, &text)));
+    fs::write(p.0.join("images/mark.png"), png).unwrap();
+    let mut source = String::from("## 图 {#s}\n");
+    for n in 0..96 {
+        source.push_str(&format!("\n![图](images/mark.png) {{#img-{n}}}\n"));
+    }
+    p.fail_with(&source, &[], 3, "HTML limit of 134217728 bytes");
+}
+
+#[test]
+fn validates_images_beyond_the_selected_print_page() {
+    let p = Project::new();
+    let source = format!(
+        "{}![弦长与半径](images/mark.png) {{#last}}\n",
+        long_source()
+    );
+    let mark = include_bytes!("../../../examples/mark.png");
+    let mut corrupt = mark.to_vec();
+    let idat = corrupt.windows(4).position(|s| s == b"IDAT").unwrap();
+    corrupt[idat + 6] ^= 1;
+    let mut bad_end = mark.to_vec();
+    *bad_end.last_mut().unwrap() ^= 1;
+    for (data, message) in [
+        (b"GIF89a".to_vec(), "invalid PNG signature"),
+        (mark[..mark.len() - 2].to_vec(), "truncated PNG"),
+        ([mark.as_slice(), b"x"].concat(), "trailing data"),
+        (corrupt, "invalid PNG"),
+        (bad_end, "invalid PNG"),
+        (test_png(true, None), "animated PNG"),
+        (
+            test_png(false, Some((png::chunk::iCCP, b"ICC\0\0bad"))),
+            "color profile",
+        ),
+    ] {
+        fs::write(p.0.join("images/mark.png"), data).unwrap();
+        p.fail_with(&source, &["--page", "1"], 3, message);
+    }
+    fs::write(p.0.join("images/mark.png"), mark).unwrap();
+    fs::write(p.0.join("images/other.png"), mark).unwrap();
+    let two = format!("{source}\n![弦长](images/other.png) {{#other}}\n");
+    p.fail_with(&two, &["--max-resource-bytes", "1151"], 3, "resource bytes");
 }
 
 #[test]

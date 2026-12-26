@@ -17,7 +17,7 @@ Later     reader integration → viewport anchoring and interaction
 | [render-cpu](../crates/render-cpu/src/lib.rs) | Path conversion, clipping, static outlines, image sampling, raster pixels, PNG bytes, cooperative cancellation and generation-guarded reader sessions | File access, shaping, fallback fonts and layout |
 | [import-typst](../crates/import-typst/src/lib.rs) | Local project policy, compilation, diagnostics, physical page selection and scene conversion | Rasterization and external exporters |
 | [content](../crates/content/src/lib.rs) | Restricted Chinese document tree with explicit `ContentId`s, UTF-8 `SourceSpan`s, `Theme` and `LayoutProfile`, print-Typst and semantic-HTML emitters, `LayoutMap` and `Bookmark` locators | Rasterization, Typst compiler/page types, browser layout, viewport positioning and template engines |
-| [cli](../crates/cli/src/main.rs) | Command selection, an optional built-in scene, arguments, exit status and streaming PNG output | Backend-specific rendering behavior |
+| [cli](../crates/cli/src/main.rs) | Command selection, an optional built-in scene, arguments, exit status, edition assets, streaming PNG output and file publication | Backend-specific rendering behavior |
 
 ## Invariants
 
@@ -42,6 +42,10 @@ The [page importer](../crates/import-typst/src/import.rs) reads the full selecte
 The [content crate](../crates/content/src/lib.rs) owns the restricted Chinese source model and produces two editions from the same explicit-ID document tree. It parses sections, paragraphs, notes, controlled relative image paths, restricted ASCII formulas with accessible text and intra-document section references; every element keeps its exact source byte span. `Theme` carries typography and colours, while `LayoutProfile` separates print sheets (one or two columns) from a Web viewport, and invalid configuration fails before emission.
 
 [`emit_typst`](../crates/content/src/typst_emit.rs) produces print Typst with footnotes, figures, links and native math. [`emit_html`](../crates/content/src/html_emit.rs) produces semantic HTML with `<details>` notes, image alternatives and MathML. Both include readable formula alternatives and escape author text for each target. An HTML section keeps its author ID. Its `aria-labelledby` points to `_if_heading_` followed by that ID. Author IDs must start with an ASCII letter, so generated headings cannot shadow link targets or [bookmark anchors](../crates/content/src/locator.rs).
+
+The [edition CLI](../crates/cli/src/edition.rs) reads each distinct relative image path once, validates the PNG through the final chunk and uses the same snapshot for Typst staging and Base64 encoding. The library keeps `emit_html` for relative paths. `emit_html_with_pngs` requires an `ImagePath` to `EmbeddedPng` map, fixes the MIME prefix and checks the final UTF-8 byte count while writing. Missing entries fail. Decoding and file access stay in the CLI.
+
+[Publication](../crates/cli/src/output.rs) retains open handles to the two synced temporary files. Separate hard links protect existing destinations. A failed second link triggers a best-effort identity check and rollback of the first. Check and unlink are separate operations. See [0015](decisions/0015-edition-delivery.md) for budgets, error reporting and crash limits.
 
 The [formula parser](../crates/content/src/formula.rs) limits each trimmed ASCII expression to 16 KiB, 1,024 nodes and 32 root-to-leaf edges. It checks descent before recursion and propagates actual subtree height when constructing nodes, including left folds. Both emitters validate the public document before generating output. They check global ID uniqueness and section references, then use a bounded iterative walk for each formula, checking token grammar, total leaf bytes, script slots, node count and depth. Invalid trees return `EditionError::InvalidDocument` with the failing source span.
 
