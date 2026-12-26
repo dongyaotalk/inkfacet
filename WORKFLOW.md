@@ -42,8 +42,16 @@ The [contract workflow](.github/workflows/pr-contract.yml) runs only the base re
 
 PR edits and new commits trigger validation. Issue-only edits may leave an earlier result visible. After any task change, edit the PR description to trigger a fresh run and recheck before merge. No status check substitutes for reviewing the actual scope or behavior.
 
-Protect `main` against direct pushes, deletions and force pushes. Require an up-to-date branch and green `pr-contract`, `Linux checks`, `Tests on macos-latest`, `Tests on windows-latest` and `Licenses, sources and advisories`. Resolve conversations before merging. Do not invent a human approval or use a bypass. The repository owner can merge a fully checked PR without self-approval. Merge only with authorization. Confirm the issue closed and verify the resulting main checks.
+Protect `main` against direct pushes, deletions and force pushes. Require an up-to-date branch and green `pr-contract`, `Linux checks`, `Tests on windows-latest` and `Licenses, sources and advisories`. Resolve conversations before merging. Do not invent a human approval or use a bypass. The repository owner can merge a fully checked PR without self-approval. Merge only with authorization. Confirm the issue closed and verify the resulting main checks.
+
+### macOS compatibility
+
+Ordinary PRs and pushes to main run Linux and Windows, without queuing a macOS runner. The [macOS workflow](.github/workflows/macos-compat.yml) runs daily at 03:17 UTC, on manual dispatch, and on PRs changing either the routine or macOS CI workflow. For Apple-specific changes, dispatch it on the topic branch and verify the tested commit before merge. CI workflow edits must pass the macOS check when it runs. Record the exact run and SHA; do not count an absent run as a pass. A scheduled failure needs investigation, but is not a pending check on unrelated PRs. The PR contract, dependency checks, Fixed Typst fixtures policy and local checks are unchanged.
+
+A release candidate must pass macOS separately on the exact commit; see the [release checklist](docs/release.md). Do not wait for an unrelated nightly run in a routine task.
 
 ## 中文速查
 
 先创建或认领开发任务 Issue，填写负责人、分支、任务 ID 和逐行精确文件清单。维护者确认并添加 `claimed` 后，从最新主分支创建任务分支。按范围开发和测试，提交 PR 时单独写一行 `Closes #编号`，并填写同一任务 ID。先开 PR 后补 Issue 无效。更新任务范围后重新触发检查。通过全部必需检查并获得合并授权后才可合并，不直接推送主分支。
+
+普通 PR 与 main 不等待远程 macOS；工作流变更、Apple 专项和候选发布按上方规则验证，不能把未运行写成已通过。
