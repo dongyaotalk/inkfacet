@@ -4,7 +4,7 @@ This is a manual review procedure. A merge, CI success or an agent handoff does 
 
 - [ ] Confirm the [issue-first workflow](../WORKFLOW.md) and required checks for each included change.
 - [ ] Verify the milestone gates in the [roadmap](roadmap.md) against a fresh clone. Record the exact revision and toolchain.
-- [ ] Run `bash scripts/check.sh` and inspect Linux, macOS, Windows and dependency checks for that revision. Re-run the README commands. Verify the CLI and help output match both READMEs.
+- [ ] Run `bash scripts/check.sh` and inspect Linux, Windows and dependency checks for that revision. Require successful remote macOS compatibility on the exact candidate commit before release. If there is no matching successful run, manually dispatch `macos-compat.yml` on the candidate branch, for example `gh workflow run macos-compat.yml --ref main` for a candidate on main. Verify its `headSha` equals the candidate SHA and its conclusion is `success`; if the branch moved, do not use the mismatched run. Record the run URL. A local test or a green nightly for another SHA does not qualify. Re-run the README commands. Verify the CLI and help output match both READMEs.
 - [ ] Inspect unexpected changes to pixels, supported features and failure behavior. Record architecture, operating system, peak memory methodology and unresolved issues.
 - [ ] Confirm ownership, package and repository names, version, changelog, artifact contents, fixture licenses, font notices and dependency license texts. Review the entire tracked tree for credentials and private material.
 - [ ] Verify the private security contact and the permissions of any delivery job. Keep signing material outside the repository.
