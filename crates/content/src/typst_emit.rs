@@ -99,7 +99,7 @@ pub fn emit_typst(
                     .expect("writing to a String cannot fail");
                 }
                 Block::Formula(formula) => {
-                    let math = typst_math(&formula.expr);
+                    let math = typst_block_math(&formula.expr, columns);
                     writeln!(
                         source,
                         "#block[$ {math} $#linebreak()#text({}, font: {}, size: {}pt, fill: {})] <{}>\n",
@@ -177,6 +177,9 @@ fn typst_math(expr: &FormulaExpr) -> String {
             let right = typst_operand(right, Position::Right(*op));
             format!("{left} {} {right}", op.as_str())
         }
+        FormulaExpr::RelationChain { terms, relations } => {
+            typst_relation_chain(terms, relations, false)
+        }
         FormulaExpr::Script { base, sub, sup } => {
             let mut body = typst_operand(base, Position::Base);
             for (marker, slot) in [('_', sub), ('^', sup)] {
@@ -204,7 +207,165 @@ fn typst_math(expr: &FormulaExpr) -> String {
         } => typst_math(expr),
         FormulaExpr::Sqrt(expr) => format!("sqrt({})", typst_math(expr)),
         FormulaExpr::Function { name, argument } => format!("{name}({})", typst_math(argument)),
+        FormulaExpr::Apply { function, argument } => {
+            format!("{function}({})", typst_math(argument))
+        }
+        FormulaExpr::Sum {
+            index,
+            lower,
+            upper,
+            body,
+        } => {
+            let lower = typst_math(lower);
+            let upper_value = typst_math(upper);
+            let mut output = format!("sum_({index}={lower})^");
+            if matches!(
+                upper.unbraced(),
+                FormulaExpr::Number(_) | FormulaExpr::Identifier(_)
+            ) {
+                output.push_str(&upper_value);
+            } else {
+                write!(output, "({upper_value})").expect("writing to a String cannot fail");
+            }
+            let body_value = typst_math(body);
+            if sum_body_needs_parentheses(body) {
+                write!(output, " ({body_value})").expect("writing to a String cannot fail");
+            } else {
+                output.push(' ');
+                output.push_str(&body_value);
+            }
+            output
+        }
+        FormulaExpr::Points(labels) => labels.join(" "),
     }
+}
+
+fn typst_relation_chain(
+    terms: &[FormulaExpr],
+    relations: &[BinaryOp],
+    break_lines: bool,
+) -> String {
+    let mut body = String::new();
+    for (index, term) in terms.iter().enumerate() {
+        if index > 0 {
+            if break_lines {
+                if index > 1 {
+                    body.push_str(" \\ &");
+                } else {
+                    body.push_str(" &");
+                }
+            } else {
+                body.push(' ');
+            }
+            body.push_str(relations[index - 1].as_str());
+            body.push(' ');
+        }
+        let position = if index == 0 {
+            Position::Left(relations[0])
+        } else if index + 1 == terms.len() {
+            Position::Right(relations[index - 1])
+        } else {
+            Position::Left(relations[index - 1])
+        };
+        body.push_str(&typst_operand(term, position));
+    }
+    body
+}
+
+fn typst_block_math(expr: &FormulaExpr, columns: u8) -> String {
+    if columns != 2 {
+        return typst_math(expr);
+    }
+    match expr.unbraced() {
+        FormulaExpr::RelationChain { terms, relations } => {
+            typst_relation_chain(terms, relations, true)
+        }
+        FormulaExpr::Binary { op, left, right }
+            if matches!(
+                op,
+                BinaryOp::Equal
+                    | BinaryOp::Less
+                    | BinaryOp::Greater
+                    | BinaryOp::LessEqual
+                    | BinaryOp::GreaterEqual
+            ) && formula_width_em(expr) > TWO_COLUMN_WIDTH_BUDGET_EM =>
+        {
+            format!(
+                "{} {} \\ {}",
+                typst_operand(left, Position::Left(*op)),
+                op.as_str(),
+                typst_operand(right, Position::Right(*op))
+            )
+        }
+        _ => typst_math(expr),
+    }
+}
+
+/// Rough typographic width in em, used only to decide whether a top-level
+/// relation in a narrow two-column display should break after its operator.
+/// The two-column measure is about 13.9 em at 12 pt; the budget keeps room for
+/// glyph bearings and math operator spacing that this dependency-free estimate
+/// cannot measure.
+const TWO_COLUMN_WIDTH_BUDGET_EM: f32 = 12.0;
+
+fn formula_width_em(expr: &FormulaExpr) -> f32 {
+    match expr {
+        FormulaExpr::Number(value) => 0.55 * value.len() as f32,
+        FormulaExpr::Identifier(name) => 0.62 * name.len() as f32,
+        FormulaExpr::Unary { operand, .. } => 0.75 + formula_width_em(operand),
+        FormulaExpr::Binary {
+            op: BinaryOp::Divide,
+            left,
+            right,
+        }
+        | FormulaExpr::Fraction {
+            numerator: left,
+            denominator: right,
+        } => formula_width_em(left).max(formula_width_em(right)) + 0.45,
+        FormulaExpr::Binary { op, left, right } => {
+            let operator = if *op == BinaryOp::Multiply { 1.1 } else { 1.15 };
+            formula_width_em(left) + operator + formula_width_em(right)
+        }
+        FormulaExpr::RelationChain { terms, relations } => {
+            let terms = terms.iter().map(formula_width_em).sum::<f32>();
+            terms + 1.15 * relations.len() as f32
+        }
+        FormulaExpr::Script { base, sub, sup } => {
+            let script = sub
+                .as_deref()
+                .map(formula_width_em)
+                .unwrap_or(0.0)
+                .max(sup.as_deref().map(formula_width_em).unwrap_or(0.0));
+            formula_width_em(base) + 0.65 * script
+        }
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Parentheses,
+            expr,
+        } => formula_width_em(expr) + 0.65,
+        FormulaExpr::Group {
+            delimiter: GroupDelimiter::Braces,
+            expr,
+        } => formula_width_em(expr),
+        FormulaExpr::Sqrt(expr) => formula_width_em(expr) + 0.8,
+        FormulaExpr::Function { argument, .. } => 1.85 + formula_width_em(argument),
+        FormulaExpr::Apply { argument, .. } => 0.62 + 0.65 + formula_width_em(argument),
+        FormulaExpr::Sum { body, .. } => formula_width_em(body).max(1.6) + 0.6,
+        FormulaExpr::Points(labels) => {
+            0.62 * labels.iter().map(String::len).sum::<usize>() as f32
+                + 0.35 * labels.len().saturating_sub(1) as f32
+        }
+    }
+}
+
+fn sum_body_needs_parentheses(expr: &FormulaExpr) -> bool {
+    matches!(
+        expr.unbraced(),
+        FormulaExpr::Unary { .. }
+            | FormulaExpr::Binary { .. }
+            | FormulaExpr::RelationChain { .. }
+            | FormulaExpr::Sum { .. }
+            | FormulaExpr::Points(_)
+    )
 }
 
 fn number(value: f32) -> String {

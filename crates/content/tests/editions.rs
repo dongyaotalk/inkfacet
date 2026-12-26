@@ -1,7 +1,7 @@
 use inkfacet_content::{
-    Block, Bookmark, Document, EditionError, EditionKind, EmbeddedPng, FormulaExpr, ImagePath,
-    Inline, LayoutMap, LayoutProfile, LocateError, MAX_FORMULA_BYTES, NodeKind, PageLocation,
-    TextRange, Theme, emit_html, emit_html_with_pngs, emit_typst, parse, resolve,
+    BinaryOp, Block, Bookmark, Document, EditionError, EditionKind, EmbeddedPng, FormulaExpr,
+    ImagePath, Inline, LayoutMap, LayoutProfile, LocateError, MAX_FORMULA_BYTES, NodeKind,
+    PageLocation, TextRange, Theme, emit_html, emit_html_with_pngs, emit_typst, parse, resolve,
 };
 use inkfacet_import_typst::{ImportLimits, Imported, Options, compile};
 use inkfacet_render_cpu::PreparedPage;
@@ -817,6 +817,73 @@ fn grouped_print_objects_and_ink_at_two_scales() {
     }
 }
 
+const EXTENDED_MATH_SOURCE: &str = r#"## 半径与弓高 {#extended}
+
+图里记下 $points(O, M, B)$，再核对 $0 < e < h$。 {#p-extended}
+
+$$ r = frac((L/2)^2 + h^2, 2 * h) = frac(L^2, 8 * h) + frac(h, 2) $$ {#eq-chain alt="半径连续等式"}
+
+$$ apply(y, x) = sqrt(r^2 - x^2) - sqrt(r^2 - (L/2)^2) $$ {#eq-height alt="高度式"}
+
+$$ E = sqrt(frac(1, n) * sum(i, 1, n, (y_i - apply(y, x_i))^2)) $$ {#eq-rmse alt="误差式"}
+
+$$ points(O, M, B) $$ {#eq-points alt="三个点"}
+"#;
+
+#[test]
+fn extended_math_structures_emit_native_typst_and_accessible_mathml() {
+    let doc = parse(EXTENDED_MATH_SOURCE).unwrap();
+    let print = emit_typst(&doc, &print_theme(), &LayoutProfile::print_one_column()).unwrap();
+    for expected in [
+        "$O M B$",
+        "$0 < e < h$",
+        "$ r = frac((frac(L, 2))^2 + h^2, 2 * h) = frac(L^2, 8 * h) + frac(h, 2) $",
+        "$ y(x) = sqrt(r^2 - x^2) - sqrt(r^2 - (frac(L, 2))^2) $",
+        "$ E = sqrt(frac(1, n) * sum_(i=1)^n (y_i - y(x_i))^2) $",
+        "$ O M B $",
+    ] {
+        assert!(
+            print.source.contains(expected),
+            "missing native Typst math {expected:?} in:\n{}",
+            print.source
+        );
+    }
+    for raw in ["apply(", "sum(", "points("] {
+        assert!(
+            !print.source.contains(raw),
+            "raw author syntax leaked: {raw}"
+        );
+    }
+    let (_, imported) = compile_imported("extended math structures", &print.source);
+    assert!(
+        !math_baselines(&imported).is_empty(),
+        "extended math must draw with the embedded math face"
+    );
+
+    let web = emit_html(&doc, &print_theme(), &LayoutProfile::web(360)).unwrap();
+    for expected in [
+        "<math display=\"inline\" aria-label=\"点 O、点 M、点 B\"><mrow><mrow><mi>O</mi><mi>M</mi><mi>B</mi></mrow></mrow></math>",
+        "<math display=\"inline\" aria-label=\"0 小于 e 小于 h\"><mrow><mn>0</mn><mo>&lt;</mo><mi>e</mi><mo>&lt;</mo><mi>h</mi></mrow></math>",
+        "<mi>r</mi><mo>=</mo><mfrac><mrow><msup><mrow><mo>(</mo><mfrac><mi>L</mi><mn>2</mn></mfrac><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msup><mi>h</mi><mn>2</mn></msup></mrow><mrow><mn>2</mn><mo>*</mo><mi>h</mi></mrow></mfrac><mo>=</mo>",
+        "<mrow><mi>y</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>=</mo><mrow><msqrt>",
+        "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover>",
+        "<msup><mrow><mo>(</mo><msub><mi>y</mi><mi>i</mi></msub><mo>-</mo><mrow><mi>y</mi><mo>(</mo><msub><mi>x</mi><mi>i</mi></msub><mo>)</mo></mrow><mo>)</mo></mrow><mn>2</mn></msup>",
+        "aria-label=\"半径连续等式\"",
+    ] {
+        assert!(
+            web.source.contains(expected),
+            "missing structured Web math {expected:?} in:\n{}",
+            web.source
+        );
+    }
+    for raw in ["apply(", "sum(", "points(", "frac("] {
+        assert!(
+            !web.source.contains(raw),
+            "raw restricted math leaked: {raw}"
+        );
+    }
+}
+
 #[test]
 fn heading_ids_do_not_collide_with_author_anchors() {
     let doc = parse("## A {#intro}\n\n[B](#intro-title) {#p}\n\n## B {#intro-title}\n\n[A](#intro) {#intro-title-title}").unwrap();
@@ -862,6 +929,8 @@ fn formula_mut(doc: &mut Document) -> &mut inkfacet_content::Formula {
 #[test]
 fn public_formula_cannot_bypass_validation() {
     let mut doc = math_sample("x");
+    let id = |name: &str| FormulaExpr::Identifier(name.into());
+    let one = || FormulaExpr::Number("1".into());
     for expr in [
         FormulaExpr::Number("1 $ #pagebreak() $".into()),
         FormulaExpr::Number("1.".into()),
@@ -878,6 +947,70 @@ fn public_formula_cannot_bypass_validation() {
             sub: None,
             sup: None,
         },
+        FormulaExpr::RelationChain {
+            terms: vec![id("x")],
+            relations: vec![BinaryOp::Equal],
+        },
+        FormulaExpr::RelationChain {
+            terms: vec![id("x"), id("x")],
+            relations: vec![BinaryOp::Add],
+        },
+        FormulaExpr::RelationChain {
+            terms: vec![id("x"), id("x"), id("x")],
+            relations: vec![BinaryOp::Equal, BinaryOp::Less],
+        },
+        FormulaExpr::Apply {
+            function: "".into(),
+            argument: Box::new(id("x")),
+        },
+        FormulaExpr::Apply {
+            function: "sin".into(),
+            argument: Box::new(id("x")),
+        },
+        FormulaExpr::Apply {
+            function: "y".into(),
+            argument: Box::new(id("x #let")),
+        },
+        FormulaExpr::Sum {
+            index: "1".into(),
+            lower: Box::new(one()),
+            upper: Box::new(id("n")),
+            body: Box::new(id("i")),
+        },
+        FormulaExpr::Sum {
+            index: "ii".into(),
+            lower: Box::new(one()),
+            upper: Box::new(id("n")),
+            body: Box::new(id("ii")),
+        },
+        FormulaExpr::Sum {
+            index: "i".into(),
+            lower: Box::new(one()),
+            upper: Box::new(id("n")),
+            body: Box::new(id("x")),
+        },
+        FormulaExpr::Sum {
+            index: "i".into(),
+            lower: Box::new(id("i")),
+            upper: Box::new(id("n")),
+            body: Box::new(id("i")),
+        },
+        FormulaExpr::Sum {
+            index: "i".into(),
+            lower: Box::new(one()),
+            upper: Box::new(id("i")),
+            body: Box::new(id("i")),
+        },
+        FormulaExpr::Sum {
+            index: "i".into(),
+            lower: Box::new(one()),
+            upper: Box::new(id("n")),
+            body: Box::new(id("i #let")),
+        },
+        FormulaExpr::Points(vec![]),
+        FormulaExpr::Points(vec!["O".into()]),
+        FormulaExpr::Points(vec!["o".into(), "M".into()]),
+        FormulaExpr::Points(vec!["O".into(), "MB".into()]),
     ] {
         formula_mut(&mut doc).expr = expr;
         reject_both(&doc);

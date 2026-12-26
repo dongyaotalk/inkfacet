@@ -17,11 +17,12 @@
 //!   segments are rejected.
 //! - A formula is `$$ expression $$ {#formula-id alt="accessible text"}`.
 //!   The expression is parsed into an owned [`FormulaExpr`] AST with numbers,
-//!   identifiers, unary `+/-`, binary `+ - * /`, relations `= < > <= >=`,
-//!   combined superscripts/subscripts, parenthesized/braced groups,
-//!   `sqrt(expr)`, `frac(num, den)` and an explicit allowlist of safe
-//!   single-argument functions; the accessible alternative is required and
-//!   non-empty.
+//!   identifiers, unary `+/-`, binary `+ - * /`, relations `= < > <= >=`
+//!   (including controlled same-operator chains), combined
+//!   superscripts/subscripts, parenthesized/braced groups, `sqrt(expr)`,
+//!   `frac(num, den)`, an explicit allowlist of safe single-argument
+//!   functions, `apply(name, expr)`, `sum(index, lower, upper, body)` and
+//!   `points(A, B, ...)`; the accessible alternative is required and non-empty.
 //! - An inline reference is `[label](#section-id)` and must target a section
 //!   in the same document. It is recognized before inline math, so `$` inside
 //!   a label stays part of that label.
@@ -45,7 +46,7 @@ mod typst_emit;
 
 pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
-    MathFunction, UnaryOp,
+    MAX_POINT_LABELS, MathFunction, UnaryOp,
 };
 pub use html_emit::{EmbeddedPng, HtmlEdition, emit_html, emit_html_with_pngs};
 pub use locator::{

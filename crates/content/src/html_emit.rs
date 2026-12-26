@@ -359,6 +359,31 @@ fn mathml_element(expr: &FormulaExpr) -> String {
             escape_html(name.as_str()),
             mathml_sequence(argument)
         ),
+        FormulaExpr::RelationChain { .. } => mathml(expr),
+        FormulaExpr::Apply { function, argument } => format!(
+            "<mrow><mi>{}</mi><mo>(</mo>{}<mo>)</mo></mrow>",
+            escape_html(function.as_str()),
+            mathml_sequence(argument)
+        ),
+        FormulaExpr::Sum {
+            index,
+            lower,
+            upper,
+            body,
+        } => format!(
+            "<munderover><mo>∑</mo><mrow><mi>{}</mi><mo>=</mo>{}</mrow>{}</munderover>{}",
+            escape_html(index.as_str()),
+            mathml_element(lower),
+            mathml_element(upper),
+            mathml_element(body)
+        ),
+        FormulaExpr::Points(labels) => format!(
+            "<mrow>{}</mrow>",
+            labels
+                .iter()
+                .map(|label| format!("<mi>{}</mi>", escape_html(label)))
+                .collect::<String>()
+        ),
     }
 }
 
@@ -379,6 +404,25 @@ fn mathml_sequence(expr: &FormulaExpr) -> String {
             escape_html(op.as_str()),
             mathml_operand(right, Position::Right(*op))
         ),
+        FormulaExpr::RelationChain { terms, relations } => {
+            let mut output = String::new();
+            for (index, term) in terms.iter().enumerate() {
+                if index > 0 {
+                    output.push_str("<mo>");
+                    output.push_str(&escape_html(relations[index - 1].as_str()).to_string());
+                    output.push_str("</mo>");
+                }
+                let position = if index == 0 {
+                    Position::Left(relations[0])
+                } else if index + 1 == terms.len() {
+                    Position::Right(relations[index - 1])
+                } else {
+                    Position::Left(relations[index - 1])
+                };
+                output.push_str(&mathml_operand(term, position));
+            }
+            output
+        }
         expr => mathml_element(expr),
     }
 }

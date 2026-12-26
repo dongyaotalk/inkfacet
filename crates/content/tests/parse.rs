@@ -1,6 +1,6 @@
 use inkfacet_content::{
     BinaryOp, Block, ContentId, Error, ErrorKind, FormulaExpr, GroupDelimiter, ImagePath, Inline,
-    MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MathFunction, UnaryOp, parse,
+    MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_POINT_LABELS, MathFunction, UnaryOp, parse,
 };
 
 const IDENTICAL_SENTENCE: &str = "同一句话在版面里出现两次，身份却由作者显式指定。";
@@ -417,6 +417,20 @@ fn collect_math_functions(expr: &FormulaExpr, found: &mut Vec<MathFunction>) {
             found.push(*name);
             collect_math_functions(argument, found);
         }
+        FormulaExpr::RelationChain { terms, .. } => {
+            for term in terms {
+                collect_math_functions(term, found);
+            }
+        }
+        FormulaExpr::Apply { argument, .. } => collect_math_functions(argument, found),
+        FormulaExpr::Sum {
+            lower, upper, body, ..
+        } => {
+            collect_math_functions(lower, found);
+            collect_math_functions(upper, found);
+            collect_math_functions(body, found);
+        }
+        FormulaExpr::Points(_) => {}
     }
 }
 
@@ -540,9 +554,142 @@ $$ -x + +2.5 * (a - b) $$ {#eq-unary alt="符号与小数"}
 }
 
 #[test]
+fn accepts_controlled_chains_applications_sums_and_points() {
+    let source = r#"## 扩展 {#sec-extended}
+
+几何中的点记为 $points(O, M, B)$，并注意 $0 < e < h$。 {#p-extended}
+
+$$ r = frac((L/2)^2 + h^2, 2 * h) = frac(L^2, 8 * h) + frac(h, 2) $$ {#eq-chain alt="连续等式"}
+
+$$ 0 < e < h $$ {#eq-order alt="连续比较"}
+
+$$ apply(r, h + e) - apply(r, h) $$ {#eq-apply alt="函数记号"}
+
+$$ sum(i, 1, n, (y_i - apply(y, x_i))^2) $$ {#eq-sum alt="求和"}
+
+$$ points(O, M, B) $$ {#eq-points alt="点名"}
+
+$$ a <= b <= c $$ {#eq-chain-le alt="小于等于链"}
+"#;
+    let document = parse(source).expect("extended restricted formulas parse");
+    let section = document.section("sec-extended").expect("section");
+    let Block::Paragraph(paragraph) = &section.blocks[0] else {
+        panic!("expected paragraph");
+    };
+    let Inline::Math {
+        source: points_source,
+        alt: points_alt,
+        expr: points_expr,
+        span: points_span,
+    } = &paragraph.content[1]
+    else {
+        panic!("expected inline points sequence");
+    };
+    assert_eq!(points_source, "points(O, M, B)");
+    assert_eq!(points_alt, "点 O、点 M、点 B");
+    assert_eq!(
+        points_expr,
+        &FormulaExpr::Points(vec!["O".into(), "M".into(), "B".into()])
+    );
+    assert_eq!(points_span.slice(source), Some("$points(O, M, B)$"));
+    let Inline::Math {
+        source: order_source,
+        alt: order_alt,
+        expr: order_expr,
+        ..
+    } = &paragraph.content[3]
+    else {
+        panic!("expected inline relation chain");
+    };
+    assert_eq!(order_source, "0 < e < h");
+    assert_eq!(order_alt, "0 小于 e 小于 h");
+    assert!(matches!(
+        order_expr,
+        FormulaExpr::RelationChain { terms, relations }
+            if terms.len() == 3 && relations == &[BinaryOp::Less, BinaryOp::Less]
+    ));
+
+    let blocks = &section.blocks[1..];
+    let formulas: Vec<_> = blocks
+        .iter()
+        .map(|block| match block {
+            Block::Formula(formula) => formula,
+            other => panic!("expected formula, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(formulas.len(), 6);
+    let FormulaExpr::RelationChain { terms, relations } = &formulas[0].expr else {
+        panic!("expected equality chain");
+    };
+    assert_eq!(terms.len(), 3);
+    assert_eq!(relations, &[BinaryOp::Equal, BinaryOp::Equal]);
+    assert_eq!(terms[0], FormulaExpr::Identifier("r".into()));
+    assert!(matches!(
+        &formulas[1].expr,
+        FormulaExpr::RelationChain { terms, relations }
+            if terms.len() == 3 && relations == &[BinaryOp::Less, BinaryOp::Less]
+    ));
+    let FormulaExpr::Binary {
+        op: BinaryOp::Subtract,
+        left,
+        right,
+    } = &formulas[2].expr
+    else {
+        panic!("expected subtraction of applications");
+    };
+    assert_eq!(
+        left.as_ref(),
+        &FormulaExpr::Apply {
+            function: "r".into(),
+            argument: Box::new(FormulaExpr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(FormulaExpr::Identifier("h".into())),
+                right: Box::new(FormulaExpr::Identifier("e".into())),
+            }),
+        }
+    );
+    assert_eq!(
+        right.as_ref(),
+        &FormulaExpr::Apply {
+            function: "r".into(),
+            argument: Box::new(FormulaExpr::Identifier("h".into())),
+        }
+    );
+    let FormulaExpr::Sum {
+        index,
+        lower,
+        upper,
+        body,
+    } = &formulas[3].expr
+    else {
+        panic!("expected summation");
+    };
+    assert_eq!(index, "i");
+    assert_eq!(lower.as_ref(), &FormulaExpr::Number("1".into()));
+    assert_eq!(upper.as_ref(), &FormulaExpr::Identifier("n".into()));
+    assert!(matches!(
+        body.as_ref(),
+        FormulaExpr::Script { base, sub: None, sup: Some(sup) }
+            if matches!(base.as_ref(), FormulaExpr::Group { .. })
+                && sup.as_ref() == &FormulaExpr::Number("2".into())
+    ));
+    assert_eq!(
+        formulas[4].expr,
+        FormulaExpr::Points(vec!["O".into(), "M".into(), "B".into()])
+    );
+    assert!(matches!(
+        &formulas[5].expr,
+        FormulaExpr::RelationChain { terms, relations }
+            if terms.len() == 3
+                && relations == &[BinaryOp::LessEqual, BinaryOp::LessEqual]
+    ));
+}
+
+#[test]
 fn rejects_unknown_functions_wrong_arity_duplicate_scripts_and_excess_depth() {
     for expression in [
         "unknown(x)",
+        "y(x)",
         "sqrt(x, y)",
         "sqrt()",
         "frac(x)",
@@ -555,7 +702,24 @@ fn rejects_unknown_functions_wrong_arity_duplicate_scripts_and_excess_depth() {
         "x_i^",
         "1.",
         ".5",
-        "x = y = z",
+        "x = y < z",
+        "a <= b < c",
+        "a < b > c",
+        "apply(sin, x)",
+        "apply(1, x)",
+        "apply(y)",
+        "apply(y, x, z)",
+        "sum(i, 1, n)",
+        "sum(i, 1, n, x, y)",
+        "sum(1, 1, n, x)",
+        "sum(ii, 1, n, x_i)",
+        "sum(i, i, n, x_i)",
+        "sum(i, 1, n, x)",
+        "sum(i, 1, n, x_j)",
+        "points(O)",
+        "points()",
+        "points(O, m)",
+        "points(O, MB)",
     ] {
         let source = document_with_block(&format!("$$ {expression} $$ {{#eq alt=\"说明\"}}"));
         let error = parse_error(&source);
@@ -592,6 +756,32 @@ fn rejects_unknown_functions_wrong_arity_duplicate_scripts_and_excess_depth() {
             "excessively deep expression {expression:?} should be rejected, got {error}"
         );
     }
+}
+
+#[test]
+fn extended_formula_parameter_and_budget_limits_hold() {
+    let labels: Vec<String> = (0..MAX_POINT_LABELS)
+        .map(|index| char::from(b'A' + index as u8).to_string())
+        .collect();
+    check_formula(&format!("points({})", labels.join(", ")), true);
+    let mut too_many = labels.clone();
+    too_many.push("Q".into());
+    check_formula(&format!("points({})", too_many.join(", ")), false);
+
+    for (depth, accepted) in [(MAX_FORMULA_DEPTH, true), (MAX_FORMULA_DEPTH + 1, false)] {
+        check_formula(
+            &format!("{}y{}", "apply(y, ".repeat(depth), ")".repeat(depth)),
+            accepted,
+        );
+        check_formula(
+            &format!("{}i{}", "sum(i, 1, n, ".repeat(depth), ")".repeat(depth)),
+            accepted,
+        );
+    }
+    let accepted_chain = vec!["x"; 1023].join(" = ");
+    let rejected_chain = vec!["x"; 1024].join(" = ");
+    check_formula(&accepted_chain, true);
+    check_formula(&rejected_chain, false);
 }
 
 #[test]
