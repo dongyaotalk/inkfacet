@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Reader queries](crates/import-typst/src/text_query.rs) support bounded literal search with cancellation and resume, point hits, rectangle and endpoint selections, and whole-cluster copy. [Range bookmarks](crates/content/tests/text_locations.rs) distinguish repeated quotes after edits. Verified paragraphs can project to several physical pages. The optional indexed print emitter preserves inline math alternatives as atomic names.
+
 - **`inkfacet-import-typst`** adds `Document::page_size_pt`, `page_text` and `page_text_with_limits`. The optional [page index](docs/decisions/0017-page-text-index.md) owns shaped UTF-8, glyph clusters, selection bands, outline bounds and label fragments. It reports incomplete evidence and rejects mixed layout snapshots. Existing drawing and anchor APIs remain unchanged.
 - [Optional desktop preview](examples/viewer/README.md) with page navigation, drag, pointer zoom, fit, reset and diagnostics. The isolated example presents CPU pixels in one egui texture through Glow. Its terminal mode still runs without the desktop feature.
 - [Headless viewer example](examples/viewer/README.md) with an isolated lockfile, a single rendering worker, replaceable requests, checked logical-to-device coordinates, stale-reply tests and a separate Linux workflow.
