@@ -15,10 +15,42 @@ use crate::interaction::{TextCache, TextReply};
 
 pub const CACHE_BYTES: u64 = 2 << 20;
 
-// Clones share one open instance. Reopening the same path gets a new identity.
+#[derive(Debug)]
+enum Source {
+    File {
+        path: PathBuf,
+        fonts: Option<PathBuf>,
+    },
+    #[cfg(feature = "desktop")]
+    Generated {
+        file: Arc<crate::edition::GeneratedTypst>,
+        fonts: Option<PathBuf>,
+    },
+}
+
+impl Source {
+    fn path(&self) -> &PathBuf {
+        match self {
+            Self::File { path, .. } => path,
+            #[cfg(feature = "desktop")]
+            Self::Generated { file, .. } => file.path_buf(),
+        }
+    }
+
+    fn fonts(&self) -> &Option<PathBuf> {
+        match self {
+            Self::File { fonts, .. } => fonts,
+            #[cfg(feature = "desktop")]
+            Self::Generated { fonts, .. } => fonts,
+        }
+    }
+}
+
+// Clones share one open instance. Reopening the same path gets a new identity;
+// generated sources stay owned through the shared generated-file handle.
 #[derive(Clone, Debug)]
 pub struct Project {
-    source: Arc<(PathBuf, Option<PathBuf>)>,
+    source: Arc<Source>,
     pub revision: u64,
     pub layout: u64,
 }
@@ -26,18 +58,54 @@ pub struct Project {
 impl Project {
     pub fn new(path: PathBuf, fonts: Option<PathBuf>) -> Self {
         Self {
-            source: Arc::new((path, fonts)),
+            source: Arc::new(Source::File { path, fonts }),
             revision: 0,
             layout: 0,
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn generated(
+        file: Arc<crate::edition::GeneratedTypst>,
+        fonts: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            source: Arc::new(Source::Generated { file, fonts }),
+            revision: 0,
+            layout: 0,
+        }
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        self.source.path()
+    }
+
+    pub fn font_dir(&self) -> Option<PathBuf> {
+        self.source.fonts().clone()
     }
 }
 
 impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.source, &other.source)
-            && self.revision == other.revision
-            && self.layout == other.layout
+        if self.revision != other.revision || self.layout != other.layout {
+            return false;
+        }
+        match (self.source.as_ref(), other.source.as_ref()) {
+            (Source::File { .. }, Source::File { .. }) => Arc::ptr_eq(&self.source, &other.source),
+            #[cfg(feature = "desktop")]
+            (
+                Source::Generated {
+                    file: left,
+                    fonts: left_fonts,
+                },
+                Source::Generated {
+                    file: right,
+                    fonts: right_fonts,
+                },
+            ) => Arc::ptr_eq(left, right) && left_fonts == right_fonts,
+            #[cfg(feature = "desktop")]
+            _ => false,
+        }
     }
 }
 
@@ -449,12 +517,11 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
     };
     'document: loop {
         let project = job.key.project.clone();
-        let (path, fonts) = project.source.as_ref();
         let options = Options {
-            font_dir: fonts.clone(),
+            font_dir: project.font_dir(),
             ..Default::default()
         };
-        let document = compile(path, &options).map_err(|e| e.to_string());
+        let document = compile(project.path(), &options).map_err(|e| e.to_string());
         // This cache belongs to this worker, open instance, revision and layout.
         #[cfg(feature = "desktop")]
         let mut cache = TextCache::default();
@@ -864,9 +931,9 @@ mod tests {
 
     fn compile_direct(p: &Project) -> inkfacet_import_typst::Document {
         compile(
-            &p.source.0,
+            p.path(),
             &Options {
-                font_dir: p.source.1.clone(),
+                font_dir: p.font_dir(),
                 ..Default::default()
             },
         )
