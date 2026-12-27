@@ -1,11 +1,14 @@
-use crate::{args::EditionJob, output};
+use crate::{
+    args::{EditionJob, EditionSettings},
+    output,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inkfacet_content::{
     Block, Document, EmbeddedPng, ImagePath, LayoutProfile, Theme, emit_html_with_pngs, emit_typst,
     parse,
 };
-use inkfacet_render_cpu::{PreparedPage, Raster};
-use inkfacet_scene::PageScene;
+use inkfacet_render_cpu::{Limits, PreparedPage, Raster};
+use inkfacet_scene::{PageScene, Request};
 use std::{
     collections::HashMap,
     fs,
@@ -230,42 +233,53 @@ fn encode_assets(
     Ok(images)
 }
 
-fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
-    let mut remaining = job.options.max_input_bytes;
-    let input_display = format!("input {}", job.input.display());
-    let source = read_limited(&job.input, &input_display, &mut remaining)?;
-    let source = String::from_utf8(source).map_err(|e| format!("{input_display}: {e}"))?;
-    let document = parse(&source).map_err(|e| format!("content {}: {e}", job.input.display()))?;
-    let parent = job
-        .input
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let assets = collect_assets(&document, parent, &mut remaining, job.import.resource_bytes)?;
+pub(crate) struct Prepared {
+    pub html: String,
+    pub document: inkfacet_import_typst::Document,
+}
 
-    let mut base_theme = Theme::default();
-    if let Some(family) = &job.body_font {
-        base_theme.body_family = family.clone();
-        base_theme.heading_family = family.clone();
+fn base_theme(settings: &EditionSettings) -> Theme {
+    let mut theme = Theme::default();
+    if let Some(family) = &settings.body_font {
+        theme.body_family = family.clone();
+        theme.heading_family = family.clone();
     }
-    let web_theme = base_theme
-        .scaled(job.web_scale)
+    theme
+}
+
+fn build_html(
+    settings: &EditionSettings,
+    document: &Document,
+    assets: &HashMap<ImagePath, Vec<u8>>,
+) -> Result<String, String> {
+    let web_theme = base_theme(settings)
+        .scaled(settings.web_scale)
         .map_err(|e| format!("web theme: {e}"))?;
-    let print_profile = if job.columns == 2 {
+    emit_html_with_pngs(
+        document,
+        &web_theme,
+        &LayoutProfile::web(WEB_VIEWPORT_PX),
+        &encode_assets(assets)?,
+        MAX_HTML_BYTES,
+    )
+    .map(|edition| edition.source)
+    .map_err(|e| format!("HTML edition: {e}"))
+}
+
+fn compile_typst(
+    settings: &EditionSettings,
+    document: &Document,
+    assets: HashMap<ImagePath, Vec<u8>>,
+    remaining_input_bytes: u64,
+) -> Result<inkfacet_import_typst::Document, String> {
+    let theme = base_theme(settings);
+    let print_profile = if settings.columns == 2 {
         LayoutProfile::print_two_columns()
     } else {
         LayoutProfile::print_one_column()
     };
-    let html = emit_html_with_pngs(
-        &document,
-        &web_theme,
-        &LayoutProfile::web(WEB_VIEWPORT_PX),
-        &encode_assets(&assets)?,
-        MAX_HTML_BYTES,
-    )
-    .map_err(|e| format!("HTML edition: {e}"))?;
-    let typst = emit_typst(&document, &base_theme, &print_profile)
-        .map_err(|e| format!("print edition: {e}"))?;
+    let typst =
+        emit_typst(document, &theme, &print_profile).map_err(|e| format!("print edition: {e}"))?;
 
     let staging = Staging::new()?;
     let entry = staging.root.join(ENTRY);
@@ -288,33 +302,57 @@ fn load(job: &EditionJob) -> Result<(String, PageScene), String> {
     // exactly the remaining input budget for added font files.
     let options = inkfacet_import_typst::Options {
         max_input_bytes: staged_bytes
-            .checked_add(remaining)
+            .checked_add(remaining_input_bytes)
             .ok_or("compiler input budget overflow")?,
-        font_dir: job.options.font_dir.clone(),
+        font_dir: settings.options.font_dir.clone(),
     };
     let compiled = inkfacet_import_typst::compile(&entry, &options).map_err(|e| e.to_string())?;
     drop(staging);
     for warning in &compiled.warnings {
         eprintln!("warning: {warning}");
     }
-    let imported = compiled
-        .import(job.page, job.import)
-        .map_err(|e| e.to_string())?;
-    Ok((html.source, imported.scene))
+    Ok(compiled)
 }
 
-fn draw(job: &EditionJob, scene: PageScene) -> Result<Raster, String> {
-    let region = job.request.target(scene.size).map_err(|e| {
+pub(crate) fn prepare(settings: &EditionSettings) -> Result<Prepared, String> {
+    let mut remaining = settings.options.max_input_bytes;
+    let input_display = format!("input {}", settings.input.display());
+    let source = read_limited(&settings.input, &input_display, &mut remaining)?;
+    let source = String::from_utf8(source).map_err(|e| format!("{input_display}: {e}"))?;
+    let document =
+        parse(&source).map_err(|e| format!("content {}: {e}", settings.input.display()))?;
+    let parent = settings
+        .input
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let assets = collect_assets(
+        &document,
+        parent,
+        &mut remaining,
+        settings.import.resource_bytes,
+    )?;
+    let html = build_html(settings, &document, &assets)?;
+    let document = compile_typst(settings, &document, assets, remaining)?;
+    Ok(Prepared { html, document })
+}
+
+pub(crate) fn draw_scene(
+    request: &Request,
+    limits: Limits,
+    scene: PageScene,
+) -> Result<Raster, String> {
+    let region = request.target(scene.size).map_err(|e| {
         format!(
             "{} × {} pt at {} px/pt: {e}",
-            scene.size.0, scene.size.1, job.request.scale
+            scene.size.0, scene.size.1, request.scale
         )
     })?;
-    output::check_budget(region, job.limits)?;
+    output::check_budget(region, limits)?;
     let prepared = PreparedPage::new(&scene).map_err(|e| e.to_string())?;
     drop(scene);
     prepared
-        .render_with(job.request, job.limits, |_, _, _| {})
+        .render_with(*request, limits, |_, _, _| {})
         .map_err(|e| e.to_string())
 }
 
@@ -326,8 +364,12 @@ pub fn run(job: &EditionJob) -> Result<(), (u8, String)> {
             Err(e) => return Err((5, format!("output {}: {e}", path.display()))),
         }
     }
-    let (html, scene) = load(job).map_err(|e| (3, e))?;
-    let raster = draw(job, scene).map_err(|e| (4, format!("render page {}: {e}", job.page)))?;
+    let Prepared { html, document } = prepare(&job.settings).map_err(|e| (3, e))?;
+    let imported = document
+        .import(job.page, job.settings.import)
+        .map_err(|e| (3, e.to_string()))?;
+    let raster = draw_scene(&job.settings.request, job.settings.limits, imported.scene)
+        .map_err(|e| (4, format!("render page {}: {e}", job.page)))?;
     let (w, h) = raster.size();
     output::save_pair(&job.html, &html, &job.png, &raster).map_err(|e| {
         (

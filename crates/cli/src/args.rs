@@ -4,35 +4,52 @@ use inkfacet_scene::Request;
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     str::FromStr,
 };
 
-const HELP: &str = "InkFacet — render one physical page to PNG on the CPU
+pub const DEFAULT_MAX_PAGES: usize = 256;
+pub const MAX_PAGES: usize = 9999;
+pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 256 << 20;
+
+const HELP: &str = "InkFacet — render physical pages to PNG on the CPU
 
 Usage: inkfacet render INPUT.typ OUTPUT.png [OPTIONS]
        inkfacet edition INPUT.md --html OUTPUT.html --png OUTPUT.png [OPTIONS]
+       inkfacet edition INPUT.md --book-dir NEWDIR [OPTIONS]
        inkfacet demo OUTPUT.png [--scale N]
        inkfacet --help | --version
 
-Render and edition options (positive numbers):
-  --page N                Physical page, starting at 1 (default 1)
+Render and edition options (positive numbers, sizes in bytes):
+  --page N                Physical page starting at 1 (default 1; rejected with --book-dir)
   --scale N               Pixels per point (render/edition 2, demo 1)
   --font-dir DIR          Add static fonts from one directory
   --max-input-bytes N     Source, local files and added fonts (67108864)
   --max-resource-bytes N  Copied fonts and decoded image buffers (134217728)
-  --max-pixels N          Output pixels (16777216, also 64 MiB per surface)
+  --max-pixels N          Output pixels per page (16777216, also 64 MiB per surface)
   --max-work-bytes N      Live surfaces or target plus PNG buffers (134217728)
 
 Edition options:
-  --html OUTPUT.html      New semantic HTML output (required)
-  --png OUTPUT.png        New rendered print PNG output (required)
+  --html OUTPUT.html      New semantic HTML output (required without --book-dir)
+  --png OUTPUT.png        New rendered print PNG output (required without --book-dir)
   --columns 1|2           Print columns (default 1)
   --web-scale N           Web type scale (default 1)
   --body-font FAMILY      Override print and Web body and heading family
 
+Book-directory options:
+  --book-dir NEWDIR       New directory for index.html, page-NNNN.png and manifest.tsv
+  --max-pages N           Maximum physical pages, 1 to 9999 (default 256)
+  --max-output-bytes N    Cumulative bytes of index, pages and manifest (268435456)
+
+Exit status:
+  2  invalid or conflicting arguments
+  3  input, content, asset, compile, page-limit or import failure
+  4  render or output-byte budget failure
+  5  output or filesystem failure
+
 Use trusted local projects only. No system font search or package downloads.
-Outputs must be new files on a filesystem supporting hard links.";
+Existing files are protected; book mode creates one new directory and publishes
+manifest.tsv last as its completion marker.";
 
 pub struct Job {
     pub input: Option<PathBuf>,
@@ -44,23 +61,35 @@ pub struct Job {
     pub limits: Limits,
 }
 
-pub struct EditionJob {
+pub struct EditionSettings {
     pub input: PathBuf,
-    pub html: PathBuf,
-    pub png: PathBuf,
     pub columns: usize,
     pub web_scale: f32,
     pub body_font: Option<String>,
-    pub page: usize,
     pub options: Options,
     pub import: ImportLimits,
     pub request: Request,
     pub limits: Limits,
 }
 
+pub struct EditionJob {
+    pub settings: EditionSettings,
+    pub html: PathBuf,
+    pub png: PathBuf,
+    pub page: usize,
+}
+
+pub struct BookJob {
+    pub settings: EditionSettings,
+    pub book_dir: PathBuf,
+    pub max_pages: usize,
+    pub max_output_bytes: u64,
+}
+
 pub enum Task {
     Render(Job),
     Edition(EditionJob),
+    Book(BookJob),
 }
 
 fn positive<T: FromStr + Default + PartialOrd>(flag: &str, value: &OsStr) -> Result<T, String> {
@@ -76,6 +105,31 @@ fn has_extension(path: &Path, extension: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
 }
 
+fn book_directory(value: &OsStr) -> Result<PathBuf, String> {
+    if value.is_empty() {
+        return Err("--book-dir must not be empty".into());
+    }
+    if value
+        .to_str()
+        .is_some_and(|text| text.ends_with('/') || text.ends_with('\\'))
+    {
+        return Err(format!(
+            "--book-dir must not end with a path separator, got {value:?}"
+        ));
+    }
+    let path = PathBuf::from(value);
+    if path.file_name().is_none()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(format!(
+            "--book-dir must name a new directory without '..', got {value:?}"
+        ));
+    }
+    Ok(path)
+}
+
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Task>, String> {
     let first = args.next();
     match first.as_deref().and_then(OsStr::to_str) {
@@ -88,7 +142,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Task>, S
             Ok(None)
         }
         Some("render") => parse_render(args).map(|job| Some(Task::Render(job))),
-        Some("edition") => parse_edition(args).map(|job| Some(Task::Edition(job))),
+        Some("edition") => parse_edition(args).map(Some),
         Some("demo") => parse_demo(args).map(|job| Some(Task::Render(job))),
         _ => Err(HELP.into()),
     }
@@ -184,14 +238,17 @@ fn parse_render(mut args: impl Iterator<Item = OsString>) -> Result<Job, String>
     Ok(job)
 }
 
-fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<EditionJob, String> {
+fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, String> {
     let input: PathBuf = args.next().ok_or(HELP)?.into();
     let mut html = None;
     let mut png = None;
+    let mut book_dir = None;
     let mut columns = 1;
     let mut web_scale: f32 = 1.;
     let mut body_font = None;
-    let mut page = 1;
+    let mut page = None;
+    let mut max_pages = None;
+    let mut max_output_bytes = None;
     let mut options = Options::default();
     let mut import = ImportLimits::default();
     let mut request = Request {
@@ -221,6 +278,7 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<EditionJob,
                 }
                 png = Some(PathBuf::from(value));
             }
+            "--book-dir" => book_dir = Some(book_directory(&value)?),
             "--columns" => {
                 columns = value
                     .to_str()
@@ -241,7 +299,17 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<EditionJob,
                     .ok_or("--body-font must be a non-empty UTF-8 family")?;
                 body_font = Some(family.to_string());
             }
-            "--page" => page = positive(flag, &value)?,
+            "--page" => page = Some(positive(flag, &value)?),
+            "--max-pages" => {
+                let pages: usize = positive(flag, &value)?;
+                if pages > MAX_PAGES {
+                    return Err(format!(
+                        "--max-pages must be at most {MAX_PAGES}, got {pages}"
+                    ));
+                }
+                max_pages = Some(pages);
+            }
+            "--max-output-bytes" => max_output_bytes = Some(positive(flag, &value)?),
             "--scale" => {
                 request.scale = positive(flag, &value)?;
                 if !request.scale.is_finite() {
@@ -261,18 +329,45 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<EditionJob,
             _ => return Err(format!("invalid option {flag}, see --help")),
         }
     }
+    let settings = EditionSettings {
+        input,
+        columns,
+        web_scale,
+        body_font,
+        options,
+        import,
+        request,
+        limits,
+    };
+    if let Some(book_dir) = book_dir {
+        if html.is_some() || png.is_some() {
+            return Err("--book-dir cannot be combined with --html or --png".into());
+        }
+        if page.is_some() {
+            return Err("--book-dir cannot be combined with --page".into());
+        }
+        return Ok(Task::Book(BookJob {
+            settings,
+            book_dir,
+            max_pages: max_pages.unwrap_or(DEFAULT_MAX_PAGES),
+            max_output_bytes: max_output_bytes.unwrap_or(DEFAULT_MAX_OUTPUT_BYTES),
+        }));
+    }
+    if max_pages.is_some() || max_output_bytes.is_some() {
+        return Err("--max-pages and --max-output-bytes require --book-dir".into());
+    }
     let html = html.ok_or("missing --html OUTPUT.html")?;
     let png = png.ok_or("missing --png OUTPUT.png")?;
     if html == png {
         return Err("--html and --png outputs must differ".into());
     }
-    if html == input {
+    if html == settings.input {
         return Err(format!(
             "--html output would overwrite input {}",
             html.display()
         ));
     }
-    if png == input {
+    if png == settings.input {
         return Err(format!(
             "--png output would overwrite input {}",
             png.display()
@@ -284,17 +379,10 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<EditionJob,
     if !has_extension(&png, "png") {
         return Err("--png output must have a .png extension".into());
     }
-    Ok(EditionJob {
-        input,
+    Ok(Task::Edition(EditionJob {
+        settings,
         html,
         png,
-        columns,
-        web_scale,
-        body_font,
-        page,
-        options,
-        import,
-        request,
-        limits,
-    })
+        page: page.unwrap_or(1),
+    }))
 }

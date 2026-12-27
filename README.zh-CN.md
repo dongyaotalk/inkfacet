@@ -51,6 +51,15 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 - 完整 HTML 上限为 128 MiB。每次引用同一张图片都要再计入一份完整的 Base64 数据。
 - 请在支持硬链接的文件系统上选用两个新路径。CLI 同步两个临时文件后先链接 HTML。若 PNG 链接失败，程序会核对 HTML 文件身份后再尝试删除。清理失败时请检查报错中的路径。并发改写、强制退出或掉电都可能留下部分输出或临时文件。详见[双文件交付设计](docs/decisions/0015-edition-delivery.md)。
 
+#### 一次导出整篇纸面版
+
+给 `edition` 加上 `--book-dir NEWDIR`，可只编译一次就导出整篇物理纸面页与可离线阅读的 HTML。它不能与 `--html`、`--png` 或显式 `--page` 同用；`--columns`、`--web-scale`、`--body-font`、`--font-dir`、`--scale` 与共享预算参数保持原义。`NEWDIR` 必须是不存在的新目录，不能包含 `..` 或以路径分隔符结尾。CLI 只解析并编译源文档一次，随后按物理页顺序导入、绘制并流式编码第 1、2……页，每页处理完即释放。目录中写入 `index.html`（与单页模式生成的 HTML 相同）、固定宽度的 `page-0001.png` 等页面文件，最后发布 `manifest.tsv`。
+
+- `--max-pages N` 限制物理页数，默认 256，允许 1 到 9999；固定四位文件名保证按文件名排序即页序。超出上限会在创建 `NEWDIR` 前以退出码 3 失败。
+- `--max-output-bytes N` 限制 `index.html`、全部页面 PNG 与 `manifest.tsv` 的累计字节数，单位为字节，默认 268435456（256 MiB）。写入前先计入清单预留；某页在流式写入中超出上限即停止，并以退出码 4 失败。
+- `manifest.tsv` 是 UTF-8、制表符分隔的版本 1 清单，依次包含 `format_version`、`page_count`、`index_file`、`index_bytes`、列头 `page`、`file`、`width_px`、`height_px`、`scale`、`bytes`，以及每个物理页一行，记录实际尺寸、倍率与写入字节数。它以不覆盖已有文件的方式最后发布，是整篇完成的标记：缺少合法清单的目录视为未完成。
+- 退出码 2 表示参数无效或冲突，3 表示输入、内容、资产、编译、页数限制或导入失败，4 表示渲染或输出字节预算失败，5 表示输出或文件系统失败（包括目标目录、文件或软链接已存在）。失败时只撤销仍匹配本次运行句柄的文件，遇到外部文件会保留并报告，目录仅在为空时删除。强制退出可能留下缺少 `manifest.tsv` 的目录，请视为未完成，检查后自行移走或删除，再向新目录重跑。多文件发布不保证崩溃原子性。详见[整篇导出设计](docs/decisions/0018-complete-edition.md)。
+
 独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。
 
 段落和注释中可用单美元写行内数学，例如 `把弦长记成 $L$，把弓高记成 $h$。`。Typst 输出原生行内数学，HTML 输出带转义可访问名称的 `<math display="inline">`。引用会优先识别，因此链接标签里的 `$` 仍是标签文本；`\$` 写出字面美元，`$5 与 $10 元` 这样的普通金额保留为文本，双美元仍只用于块公式。简单式子使用规范化名称（如 `x_i`、`x_i^2`），复杂式子使用由 AST 派生的中文读法（如 `r 减 h`）。行内数学不增加全局 ID；书签逻辑文本按顺序包含可访问名称，在单双栏纸面、100%/150% Web 字号和开头插入新段后保持稳定。文法还支持同类关系链（如 `0 < e < h`）、显式函数应用 `apply(y, x)`、带上下限求和 `sum(i, 1, n, ...)` 与点名序列 `points(O, M, B)`；乘法须显式写 `*`，混合关系、任意函数以及 LaTeX/Typst 原文仍会被拒绝。可查看完整的[六节桥课](examples/edition/bridge.md)，它保留了原始的 18 处行内公式和五处独立公式。详见[行内数学规则](docs/decisions/0016-inline-math.md)。
@@ -64,6 +73,14 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 ```
 
 打开 `target/chord-note.html`，点击“第二节”查看弦长为什么是 8 厘米，再回到第一节展开测量注释。打开 `target/chord-note.png`，同一条注释会出现在双栏页面底部的脚注里。再次运行时请换用两个新文件名。
+
+在仓库根目录把五页桥课按双栏整篇导出到新目录：
+
+```sh
+cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+新目录内包含 `index.html`、`page-0001.png` 至 `page-0004.png` 和最后发布的 `manifest.tsv`；改用 `--columns 1 --scale 1.25` 会写出五页 525 × 744 像素的页面。每次运行请换用新目录。
 
 ### 试用阅读示例
 

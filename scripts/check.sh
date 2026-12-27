@@ -91,4 +91,56 @@ grep -Fq 'kept.png already exists' "$scratch/error"
 test "$(edition_sentinel_digest)" = "$before"
 test ! -e "$scratch/unpublished.html"
 
+book=(edition examples/edition/chord-note.md --columns 2 --web-scale 1.5 --scale 1.25
+      --font-dir examples/chapter --body-font "InkFacet Chapter" --book-dir "$scratch/book")
+"${cli[@]}" "${book[@]}"
+python3 - "$scratch/book" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+root = Path(sys.argv[1])
+index = (root / "index.html").read_bytes()
+assert b'id="note-measure"' in index and b"<details" in index
+raw = (root / "manifest.tsv").read_text("utf8")
+assert raw.endswith("\n")
+lines = raw.split("\n")
+assert len(lines) == 7, lines
+assert lines[0] == "format_version\t1"
+assert lines[1] == "page_count\t1"
+assert lines[2] == "index_file\tindex.html"
+assert lines[3] == f"index_bytes\t{len(index)}"
+assert lines[4] == "page\tfile\twidth_px\theight_px\tscale\tbytes"
+page, name, width, height, scale, size = lines[5].split("\t")
+assert (page, name, width, height, scale) == ("1", "page-0001.png", "525", "744", "1.25")
+data = (root / name).read_bytes()
+assert len(data) == int(size)
+assert data[:8] == b"\x89PNG\r\n\x1a\n"
+assert struct.unpack(">II", data[16:24]) == (525, 744)
+assert sorted(path.name for path in root.iterdir()) == ["index.html", "manifest.tsv", name]
+PY
+
+book_snapshot() {
+  python3 - "$1" <<'PY'
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+for path in sorted(root.iterdir()):
+    print(path.name, sha256(path.read_bytes()).hexdigest())
+PY
+}
+before=$(book_snapshot "$scratch/book")
+if "${cli[@]}" "${book[@]}" 2>"$scratch/error"; then
+  echo 'Expected edition book mode to reject an existing directory' >&2
+  exit 1
+else
+  status=$?
+fi
+test "$status" -eq 5
+grep -Fq 'book directory' "$scratch/error"
+grep -Fq 'already exists' "$scratch/error"
+test "$(book_snapshot "$scratch/book")" = "$before"
+
 python3 scripts/check-project.py
