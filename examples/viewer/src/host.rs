@@ -10,6 +10,9 @@ use std::{
     time::Instant,
 };
 
+#[cfg(feature = "desktop")]
+use crate::interaction::{TextCache, TextReply};
+
 pub const CACHE_BYTES: u64 = 2 << 20;
 
 // Clones share one open instance. Reopening the same path gets a new identity.
@@ -48,6 +51,21 @@ pub struct Key {
     max_pixels: u64,
 }
 
+#[cfg(feature = "desktop")]
+#[derive(Clone, PartialEq, Debug)]
+pub struct TextKey {
+    worker: thread::ThreadId,
+    project: Project,
+    physical: usize,
+    serial: u64,
+}
+
+enum Work {
+    Render(Job),
+    #[cfg(feature = "desktop")]
+    Text(TextKey, Option<String>),
+}
+
 struct Job {
     key: Key,
     input: Instant,
@@ -74,6 +92,8 @@ pub struct Stats {
     pub replacements: u64,
     pub cancellations: u64,
     pub discarded: u64,
+    #[cfg(feature = "desktop")]
+    pub discarded_text: u64,
     pub delivered: u64,
     pub peak_output: usize,
     pub peak_retained: u64,
@@ -88,9 +108,44 @@ struct Slots {
     ready: Option<(Key, Result<Display, String>)>,
     closed: bool,
     stats: Stats,
+    #[cfg(feature = "desktop")]
+    text: TextSlots,
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Default)]
+struct TextSlots {
+    presented: Option<(Project, usize)>,
+    latest: Option<TextKey>,
+    pending: Option<(TextKey, Option<String>)>,
+    ready: Option<Result<TextReply, String>>,
 }
 
 impl Slots {
+    #[cfg(feature = "desktop")]
+    fn cancel_text(&mut self) {
+        let pending = self.text.pending.take().is_some();
+        let ready = self.text.ready.take().is_some();
+        if pending || ready {
+            self.stats.discarded_text += 1;
+        }
+        self.text.latest = None;
+    }
+    fn leave_page(&mut self) {
+        self.invalidate();
+        #[cfg(feature = "desktop")]
+        {
+            self.cancel_text();
+            self.text.presented = None;
+        }
+    }
+    fn idle(&self) -> bool {
+        #[cfg(feature = "desktop")]
+        if self.text.pending.is_some() {
+            return false;
+        }
+        self.pending.is_none()
+    }
     fn invalidate(&mut self) {
         self.latest = None;
         if self.pending.take().is_some() {
@@ -120,21 +175,26 @@ struct Mailbox {
 }
 
 impl Mailbox {
-    fn next(&self) -> Option<Job> {
+    fn next(&self) -> Option<Work> {
         let mut s = self
             .changed
-            .wait_while(self.slots.lock().unwrap(), |s| {
-                !s.closed && s.pending.is_none()
-            })
+            .wait_while(self.slots.lock().unwrap(), |s| !s.closed && s.idle())
             .unwrap();
+        // A waiting raster has priority. Same-page resizes keep text valid.
+        #[cfg(feature = "desktop")]
+        if s.pending.is_none()
+            && let Some((key, query)) = s.text.pending.take()
+        {
+            return Some(Work::Text(key, query));
+        }
         let (key, input) = s.pending.take()?;
         s.busy = true;
         s.sample();
-        Some(Job {
+        Some(Work::Render(Job {
             key,
             input,
             started: Instant::now(),
-        })
+        }))
     }
 
     fn current(&self, key: &Key) -> bool {
@@ -163,7 +223,7 @@ impl Mailbox {
     fn close(&self) {
         let mut s = self.slots.lock().unwrap();
         s.closed = true;
-        s.invalidate();
+        s.leave_page();
         drop(s);
         self.notify();
     }
@@ -248,6 +308,14 @@ impl Host {
             return Err("worker closed".into());
         }
         self.serial = key.serial;
+        #[cfg(feature = "desktop")]
+        if s.text
+            .presented
+            .as_ref()
+            .is_some_and(|(p, n)| p != project || *n != key.physical)
+        {
+            s.leave_page();
+        }
         s.invalidate();
         s.latest = Some(key.clone());
         s.pending = Some((key.clone(), input));
@@ -274,7 +342,57 @@ impl Host {
 
     #[cfg(feature = "desktop")]
     pub fn invalidate(&self) {
-        self.shared.slots.lock().unwrap().invalidate();
+        self.shared.slots.lock().unwrap().leave_page();
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn cancel_text(&self) {
+        self.shared.slots.lock().unwrap().cancel_text();
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn request_text(
+        &mut self,
+        project: &Project,
+        index: i64,
+        query: Option<&str>,
+    ) -> Result<TextKey, String> {
+        let mut s = self.shared.slots.lock().unwrap();
+        let physical = physical(index)?;
+        if s.closed || s.text.presented.as_ref() != Some(&(project.clone(), physical)) {
+            return Err("Page no longer active".into());
+        }
+        s.cancel_text();
+        if query.is_some_and(|q| q.len() > crate::interaction::QUERY_BYTES) {
+            return Err("Query too long".into());
+        }
+        self.serial = self
+            .serial
+            .checked_add(1)
+            .ok_or("request counter exhausted")?;
+        let key = TextKey {
+            worker: self.worker.as_ref().ok_or("worker closed")?.thread().id(),
+            project: project.clone(),
+            physical,
+            serial: self.serial,
+        };
+        s.text.latest = Some(key.clone());
+        s.text.pending = Some((key.clone(), query.map(str::to_owned)));
+        self.shared.changed.notify_all();
+        Ok(key)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn poll_text(&self, key: &TextKey) -> Result<Option<TextReply>, String> {
+        let mut s = self.shared.slots.lock().unwrap();
+        if s.closed || s.text.latest.as_ref() != Some(key) {
+            return Err("Text request cancelled".into());
+        }
+        let Some(result) = s.text.ready.take() else {
+            return Ok(None);
+        };
+        s.text.latest = None;
+        result.map(Some)
     }
 
     fn take(s: &mut Slots, key: &Key) -> Result<Option<Display>, String> {
@@ -290,6 +408,10 @@ impl Host {
         s.latest = None;
         if result.is_ok() {
             s.stats.delivered += 1;
+            #[cfg(feature = "desktop")]
+            {
+                s.text.presented = Some((key.project.clone(), key.physical));
+            }
         }
         result.map(Some)
     }
@@ -316,10 +438,15 @@ enum Stage {
     Registered,
     Committed,
     BeforeDelivery,
+    #[cfg(feature = "desktop")]
+    TextReady,
 }
 
 fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
-    let Some(mut job) = queue.next() else { return };
+    // Text is accepted only after the first delivered raster.
+    let Some(Work::Render(mut job)) = queue.next() else {
+        return;
+    };
     'document: loop {
         let project = job.key.project.clone();
         let (path, fonts) = project.source.as_ref();
@@ -328,6 +455,9 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
             ..Default::default()
         };
         let document = compile(path, &options).map_err(|e| e.to_string());
+        // This cache belongs to this worker, open instance, revision and layout.
+        #[cfg(feature = "desktop")]
+        let mut cache = TextCache::default();
         let warnings: Arc<[String]> = document
             .as_ref()
             .map(|doc| doc.warnings.clone().into())
@@ -362,7 +492,39 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
                 hook(Stage::BeforeDelivery);
                 queue.finish(&job.key, output);
                 let Some(next) = queue.next() else { return };
-                job = next;
+                #[cfg(feature = "desktop")]
+                let next = {
+                    let mut work = next;
+                    while let Work::Text(key, query) = work {
+                        let current =
+                            || queue.slots.lock().unwrap().text.latest.as_ref() == Some(&key);
+                        let output = document.as_ref().map_err(Clone::clone).and_then(|doc| {
+                            if project != key.project || physical != key.physical {
+                                return Err("Layout changed".into());
+                            }
+                            cache.read(doc, physical, query.as_deref(), current)
+                        });
+                        hook(Stage::TextReady);
+                        let mut s = queue.slots.lock().unwrap();
+                        if s.text.latest.as_ref() == Some(&key) {
+                            s.text.ready = Some(output);
+                            drop(s);
+                            queue.notify();
+                        } else {
+                            s.stats.discarded_text += 1;
+                            // Never wait for more work while holding the mailbox mutex.
+                            drop(s);
+                        }
+                        let Some(next) = queue.next() else { return };
+                        work = next;
+                    }
+                    work
+                };
+                match next {
+                    Work::Render(next) => job = next,
+                    #[cfg(feature = "desktop")]
+                    Work::Text(..) => unreachable!(),
+                }
                 if job.key.project != project {
                     continue 'document;
                 }
@@ -668,6 +830,36 @@ mod tests {
             assert_eq!(raster.size(), (3, 2));
             assert_eq!(raster.pixels(), pixel.repeat(6));
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn late_text_with_same_query_is_never_accepted_and_stale_worker_wakes() {
+        let (mut host, gate) = paused(Stage::TextReady);
+        let project = lesson();
+        let key = submit(&mut host, &project, 0);
+        host.receive(&key).unwrap();
+        let stale = host.request_text(&project, 0, Some("半径")).unwrap();
+        gate.wait();
+        let new = host.request_text(&project, 0, Some("半径")).unwrap();
+        gate.release();
+        assert!(host.poll_text(&stale).is_err());
+        let limit = Instant::now() + Duration::from_secs(30);
+        let reply = loop {
+            if let Some(reply) = host.poll_text(&new).unwrap() {
+                break reply;
+            }
+            assert!(Instant::now() < limit);
+            thread::yield_now();
+        };
+        assert!(!reply.scan.unwrap().hits.is_empty());
+        let old = host.request_text(&project, 0, None).unwrap();
+        let next = submit(&mut host, &project, 3);
+        assert!(host.poll_text(&old).is_err());
+        host.receive(&next).unwrap();
+        let closed = host.request_text(&project, 3, None).unwrap();
+        assert!(host.shutdown().discarded_text >= 1);
+        assert!(host.poll_text(&closed).is_err());
     }
 
     fn compile_direct(p: &Project) -> inkfacet_import_typst::Document {

@@ -98,6 +98,7 @@ struct Reader {
     requested: Option<Viewport>,
     pending: Option<Key>,
     texture: Texture,
+    text: crate::interaction::Interaction,
     error: Option<String>,
     diagnostics: bool,
     detail: String,
@@ -125,6 +126,7 @@ impl Reader {
             requested: None,
             pending: None,
             texture: Texture::default(),
+            text: Default::default(),
             error: None,
             diagnostics: false,
             detail: String::new(),
@@ -135,6 +137,7 @@ impl Reader {
 
     fn page(&mut self, index: i64) {
         self.host.invalidate();
+        self.text.leave();
         self.pending = None;
         self.requested = None;
         self.texture.handle = None;
@@ -156,6 +159,7 @@ impl Reader {
                 p.clone()
             }
         };
+        self.text = Default::default();
         self.title = name;
         self.pages = 0;
         self.camera.zoom = 1.25;
@@ -217,7 +221,9 @@ impl Reader {
                     let prev = self.index > 0;
                     let next = self.index + 1 < self.pages as i64;
                     if ui.add_enabled(prev, Button::new("Prev")).clicked()
-                        || prev && ui.input(|i| i.key_pressed(egui::Key::ArrowLeft))
+                        || prev
+                            && !ui.ctx().egui_wants_keyboard_input()
+                            && ui.input(|i| i.key_pressed(egui::Key::ArrowLeft))
                     {
                         self.page(self.index - 1);
                     }
@@ -228,7 +234,9 @@ impl Reader {
                     };
                     ui.label(RichText::new(format!(" {} / {pages} ", self.index + 1)).size(15.));
                     if ui.add_enabled(next, Button::new("Next")).clicked()
-                        || next && ui.input(|i| i.key_pressed(egui::Key::ArrowRight))
+                        || next
+                            && !ui.ctx().egui_wants_keyboard_input()
+                            && ui.input(|i| i.key_pressed(egui::Key::ArrowRight))
                     {
                         self.page(self.index + 1);
                     }
@@ -263,6 +271,21 @@ impl Reader {
                     });
                 });
             });
+        let jump = egui::Frame::new()
+            .fill(Color32::WHITE)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.text.toolbar(ui, &self.host)
+            })
+            .inner;
+        if let Some((page, point)) = jump {
+            if self.index != page {
+                self.page(page)
+            }
+            self.text.reveal = Some(point);
+            ui.ctx().request_repaint();
+        }
     }
     fn position(&mut self, extent: [f64; 2]) {
         let Some((w, h)) = self.size else { return };
@@ -270,6 +293,13 @@ impl Reader {
         if self.fit {
             self.camera.zoom = ((extent[0] - 2. * MARGIN) / page[0]).clamp(0.05, 8.);
             self.camera.offset[0] = (extent[0] - page[0] * self.camera.zoom) / 2.;
+        }
+        if let Some((x, y)) = self.text.reveal.take() {
+            self.center = false;
+            self.camera.offset = [
+                extent[0] / 2. - f64::from(x) * self.camera.zoom,
+                extent[1] / 2. - f64::from(y) * self.camera.zoom,
+            ];
         }
         for i in 0..2 {
             let space = extent[i] - page[i] * self.camera.zoom;
@@ -287,13 +317,18 @@ impl Reader {
         if self.size.is_none() {
             return;
         }
-        let mut delta = response.drag_delta();
+        let mut delta = if self.text.left_pans() || response.dragged_by(egui::PointerButton::Middle)
+        {
+            response.drag_delta()
+        } else {
+            egui::Vec2::ZERO
+        };
         if let Some(cursor) = response.hover_pos() {
             let (scroll, zoom) = response
                 .ctx
                 .input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
             delta += scroll;
-            if zoom != 1. || response.double_clicked() {
+            if zoom != 1. || (self.text.left_pans() && response.double_clicked()) {
                 let anchor = cursor - response.rect.min;
                 self.fit = false;
                 let zoom = if response.double_clicked() {
@@ -455,8 +490,15 @@ impl Reader {
                     Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
                     Color32::WHITE,
                 );
+                if self.measure.is_none() {
+                    self.text
+                        .poll(ui, &mut self.host, &self.project, self.index);
+                    self.text.overlay(&response, &painter, target, view, origin);
+                }
                 if let Some(p) = response.hover_pos().filter(|p| target.contains(*p)) {
-                    ui.ctx().set_cursor_icon(if response.dragged() {
+                    ui.ctx().set_cursor_icon(if !self.text.left_pans() {
+                        egui::CursorIcon::Text
+                    } else if response.dragged() {
                         egui::CursorIcon::Grabbing
                     } else {
                         egui::CursorIcon::Grab
@@ -509,6 +551,7 @@ impl Reader {
                     ));
                     if self.pending.is_none() && self.error.is_none() && self.requested.is_some() {
                         ui.label(&self.detail);
+                        ui.label(&self.text.metrics);
                     }
                 });
         }
@@ -574,6 +617,20 @@ mod tests {
         wait(&mut reader, 1);
         let id = reader.texture.handle.as_ref().unwrap().id();
         reader.diagnostics = true;
+        for _ in 0..3 {
+            assert!(!tick(&mut reader).0.contains(&id));
+            assert!(reader.pending.is_none());
+        }
+        assert_eq!(reader.texture.uploads, 1);
+        let start = Instant::now();
+        while !reader.text.indexed() {
+            tick(&mut reader);
+            assert!(start.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Text selection, debug geometry and a second repaint produce no new
+        // raster delivery and no delta for the page texture.
+        reader.text.test_select_first();
         for _ in 0..3 {
             assert!(!tick(&mut reader).0.contains(&id));
             assert!(reader.pending.is_none());

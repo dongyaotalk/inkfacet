@@ -6,6 +6,8 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib"]
 # Additional permissions by dependency. See THIRD_PARTY.md.
 exceptions = [
     { crate = "libloading@0.8.9", allow = ["ISC"] },
+    { crate = "clipboard-win@5.5.1", allow = ["BSL-1.0"] },
+    { crate = "error-code@3.4.1", allow = ["BSL-1.0"] },
     { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
     { crate = "icu_collator", allow = ["Unicode-3.0"] },
     { crate = "icu_collator_data", allow = ["Unicode-3.0"] },
