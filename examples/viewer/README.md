@@ -1,6 +1,6 @@
-# Headless viewer example
+# InkFacet viewer
 
-Run a reader's page loop from the terminal. This example uses the public import, scene and CPU crates. It opens no windows and writes no document files. The [five-page chapter](../chapter/README.md) and the [chord diagram](../chord.typ) use the repository's existing assets.
+Preview the [five-page chapter](../chapter/README.md) or the [chord diagram](../chord.typ). Both modes use the public import, scene and CPU crates. Neither writes a page file. The default build has no window toolkit.
 
 ## Run from the repository root
 
@@ -10,20 +10,34 @@ V=examples/viewer/Cargo.toml
 cargo run --locked --manifest-path "$V" -- --headless
 cargo run --locked --manifest-path "$V" -- --headless examples/chord.typ
 cargo run --locked --manifest-path "$V" -- --headless examples/chapter/chapter.typ --font-dir examples/chapter
+cargo run --release --locked --manifest-path "$V" --features desktop
 ```
 
 The default input and font directory are relative to the example manifest. For your own trusted project supply a local `.typ` entry point and optionally `--font-dir DIR`. The importer uses the entry's parent as project root and does not search system fonts. Compilation has no sandbox or hard memory ceiling. Do not open untrusted files.
+
+### Desktop
+
+Use a graphical session with OpenGL support. The optional `desktop` feature selects eframe, egui and Glow. Linux builds target X11. Only the presentation step needs a graphics context. To try a trusted project, append `-- path/to/main.typ --font-dir path/to/fonts` to the last command. The Local button retries that input. Select either built-in sample to recover from an error.
+
+- Choose 从一段旧拱桥量出半径 or 圆与弦. The names use the bundled subsets. English controls use printable ASCII. Arbitrary diagnostic text can contain unsupported characters. The terminal also receives the error.
+- Use Prev and Next or the left and right arrow keys. Page numbers count physical pages from one. Try both zoom presets on page four. Reset returns to one logical unit per page point. Fit width tracks the window width within the 5% to 800% zoom range.
+- Drag the page or scroll to pan. Double-click to switch between 125% and 200% at the pointer. Pinch or use the platform zoom modifier with the wheel for finer control. At a pan limit a strip of paper stays accessible. Display density multiplies the logical zoom.
+- Diagnostics shows the current crop, device scale, tile bytes, upload count, timing and page coordinates. Hide details collapses it. While a request is pending, previous pixels and coordinates are unavailable.
+
+### Terminal
 
 For each one-based physical page the example requests the top-left 512 × 512 device pixels at 1.25 and 2 px/pt. Smaller pages clip the window. Look for ten delivered frames for the default chapter. Each line gives the actual dimensions, the center mapped into page and logical coordinates, the page-local ticket generation and the retained view bytes. The final counters distinguish superseded pending jobs, cancellation signals, discarded replies and consumed frames. The sequential demonstration normally has zero replacements. Run the barrier tests below to exercise contention.
 
 ## Trace one request
 
-1. [main.rs](src/main.rs) parses the project, submits a view and waits for the matching result. Blocking receive suits this terminal probe. A window event loop should consume results asynchronously.
+1. [main.rs](src/main.rs) parses the project, submits a view and waits for the matching result. The terminal waits on the mailbox. The [native UI](src/app.rs) polls after processing input and is woken by the worker.
 2. [viewport.rs](src/viewport.rs) converts a zero-based page index and page-relative logical edges. Multiply edges by the device pixel ratio, round the start down and end up, then intersect with the engine's rounded page dimensions. Only the intersection consumes the target budget.
 3. [host.rs](src/host.rs) keeps one worker, one replaceable pending job and one completed result. The worker owns the compiled document, prepares one physical page and borrows it in a session until the page changes. A new project instance, input revision or layout revision triggers compilation. Change the revision explicitly when inputs change. The probe does not watch files.
 4. A new intent cancels any registered ticket. The worker checks identity again when registering and before delivery. A receiver must present the exact request key, including the worker, open project, revisions, sequence, page, viewport and pixel limit. It receives owned tightly packed premultiplied RGBA8 only after successful commit. Closing discards pending work and replies, cancels the active ticket and joins the worker. Compilation and import can finish before shutdown returns.
 
-The view retains at most 2 MiB of tiles. The terminal's target cap is 262,144 pixels (1 MiB RGBA). CPU defaults also apply. These bounds exclude the compiler, prepared data, outstanding consumer buffers and allocator overhead. See [measurements and tradeoffs](../../docs/decisions/viewer-example.md).
+5. [texture.rs](src/texture.rs) checks the dimensions and byte length before copying the exact premultiplied colors to egui. A matching texture can be updated in place. A size change releases the old handle.
+
+The view retains at most 2 MiB of tiles. The terminal's target cap is 262,144 pixels (1 MiB RGBA). The desktop caps each raster at 8,388,608 pixels (32 MiB). A page texture also has a 4096 px edge cap and must fit the backend limit. A large crop can require reducing the window size or zoom. CPU defaults also apply. These bounds exclude the compiler, prepared data, outstanding consumer buffers and allocator overhead. See [measurements and tradeoffs](../../docs/decisions/viewer-example.md).
 
 ## Reproduce the checks
 
@@ -32,12 +46,26 @@ export CARGO_TARGET_DIR="$PWD/target/viewer"
 V=examples/viewer/Cargo.toml
 cargo fmt --manifest-path "$V" --all -- --check
 cargo clippy --manifest-path "$V" --locked --all-targets --all-features -- -D warnings
+cargo test --manifest-path "$V" --locked
+cargo build --manifest-path "$V" --locked --features desktop
 cargo test --manifest-path "$V" --locked --all-features
 cargo test --manifest-path "$V" --locked compare_direct_and_queued -- --nocapture --test-threads=1
 cargo test --manifest-path "$V" --locked replacement_before_and_after_registration -- --nocapture
-cargo deny --manifest-path "$V" --locked --all-features --config deny.toml check
+cargo deny --manifest-path "$V" --locked --all-features --config examples/viewer/deny.toml check
 ```
 
-Use cargo-deny 0.22.2 for parity with the pinned [viewer workflow](../../.github/workflows/viewer.yml). The example has its own lockfile and mirrors the root Typst compatibility patch. Root workspace checks do not run the example. The Linux workflow checks both its code and its dependency graph on relevant changes.
+Use cargo-deny 0.22.2 for parity with the pinned [viewer workflow](../../.github/workflows/viewer.yml). The example has its own lockfile and mirrors the root Typst compatibility patch. Root workspace checks do not run the example. The Linux workflow builds the desktop feature and checks both modes without opening a native window. The viewer policy mirrors the root file with [one version-specific exception](../../THIRD_PARTY.md).
 
 The tests compare every byte in 48 off-grid windows against whole-page draws, check transparent and half-alpha samples, force late replies and test pixel limits, device scale, navigation and shutdown. Timings are diagnostics with no speed threshold.
+
+For paired timings, build the release binary with the desktop feature, then run these commands from the same graphical session.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/viewer"
+V=examples/viewer/Cargo.toml
+cargo build --release --locked --manifest-path "$V" --features desktop
+"$CARGO_TARGET_DIR/release/inkfacet-viewer" --headless --measure
+"$CARGO_TARGET_DIR/release/inkfacet-viewer" --measure
+```
+
+The second run opens a window and closes after the last measured submission. Both request chapter page 4 at 2 device px/pt with alternating 512 × 512 crops. Compare the fingerprints and counts, then the stage timings. Total starts at host submission and ends at receipt or texture submission. It excludes physical display latency. See the [decision record](../../docs/decisions/viewer-example.md) for the measurements and a separate replacement burst.

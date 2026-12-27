@@ -29,3 +29,24 @@ The original [Typst inputs](tools/reference/fixtures/chord.typ) and generated ma
 The experimental Typst stack also pulls in ttf-parser 0.25.1 transitively. Keep this trusted-fixture tool outside the production workspace and its dependency audit. See the [parser decision](docs/decisions/0001-scene.md).
 
 The main workspace uses [citationberg 0.7.0 with its upstream XML update](https://github.com/typst/citationberg/commit/06a591e2f237d25e1dfdedac3f3d1494c496c52d), under MIT OR Apache-2.0. The first build also needs access to that Git source.
+
+## Optional viewer desktop dependencies
+
+The [viewer](examples/viewer/README.md) selects eframe 0.38.1 with egui and Glow (MIT OR Apache-2.0 for eframe and egui). It disables their default fonts and embeds InkFacet Chapter and InkFacet Sample for controls. Keep both OFL notices above.
+
+The maintainer approved ISC for [libloading 0.8.9](https://crates.io/crates/libloading/0.8.9) in the [viewer policy](examples/viewer/deny.toml) only. The Linux window stack uses this crate through glutin, x11rb and winit's xkbcommon-dl dependency. The exception matches that exact release. Keep the following notice from its LICENSE in all copies.
+
+```text
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+```

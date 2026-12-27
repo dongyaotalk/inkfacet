@@ -1,16 +1,20 @@
+#[cfg(feature = "desktop")]
+mod app;
 mod host;
+#[cfg(feature = "desktop")]
+mod texture;
 mod viewport;
 
-use host::{Host, Project};
+use host::{Display, Host, Project};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::ExitCode,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use viewport::Viewport;
 
-const USAGE: &str = "usage: inkfacet-viewer --headless [INPUT.typ] [--font-dir DIR]";
+const USAGE: &str = "usage: inkfacet-viewer [--headless] [INPUT.typ [--font-dir DIR] | --measure]\nWindow mode requires --features desktop";
 const VIEW_PIXELS: u64 = 512 * 512;
 
 fn chapter() -> PathBuf {
@@ -18,9 +22,6 @@ fn chapter() -> PathBuf {
 }
 
 fn project(mut args: impl Iterator<Item = OsString>) -> Result<Project, String> {
-    if args.next().as_deref() != Some("--headless".as_ref()) {
-        return Err(USAGE.into());
-    }
     let mut file = None;
     let mut fonts = None;
     while let Some(arg) = args.next() {
@@ -60,7 +61,12 @@ fn probe(project: Project) -> Result<(), String> {
             let frame = host.receive(&request)?;
             count = i64::try_from(frame.pages).map_err(|_| "page count overflow")?;
             let (w, h) = frame.raster.size();
-            if (w, h) != (frame.region.width, frame.region.height)
+            if view
+                .request(frame.size, VIEW_PIXELS)
+                .map_err(|e| e.to_string())?
+                .region
+                != Some(frame.region)
+                || (w, h) != (frame.region.width, frame.region.height)
                 || frame.raster.pixels().len() as u64 != u64::from(w) * u64::from(h) * 4
             {
                 return Err("unexpected viewport buffer".into());
@@ -86,8 +92,110 @@ fn probe(project: Project) -> Result<(), String> {
     Ok(())
 }
 
+// Alternate adjacent device windows to force real updates even on a cache hit.
+// Record only delivered results. Fingerprinting and printing are outside timings.
+#[derive(Default)]
+struct Measurement {
+    samples: Vec<[Duration; 6]>,
+    fingerprint: u64,
+}
+
+impl Measurement {
+    fn finished(&self) -> bool {
+        self.samples.len() >= 111
+    }
+
+    fn view(&self, dpr: f64) -> Result<Viewport, String> {
+        let x = 112. + (self.samples.len() % 2) as f64;
+        Viewport::new(
+            2. / dpr,
+            dpr,
+            [x + 0.25, 152.25, x + 511.75, 663.75].map(|v| v / dpr),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn record(&mut self, frame: &Display, upload: Option<[Duration; 2]>) -> bool {
+        let [input, start, draw, ready] = frame.marks;
+        let [copy, submit] = upload.unwrap_or_default();
+        let times = [
+            start - input,
+            draw - start,
+            ready - draw,
+            copy,
+            submit,
+            input.elapsed(),
+        ];
+        for &pixel in frame.raster.pixels().as_chunks::<4>().0 {
+            self.fingerprint = (self.fingerprint ^ u64::from(u32::from_le_bytes(pixel)))
+                .wrapping_mul(1099511628211);
+        }
+        if self.samples.is_empty() {
+            println!("First request {times:?}, {:?} device px", frame.region);
+        }
+        self.samples.push(times);
+        if !self.finished() {
+            return false;
+        }
+        println!(
+            "10 warm-ups, 100 measured, fingerprint {:016x}",
+            self.fingerprint
+        );
+        for (i, name) in ["queue", "prepare", "draw", "convert", "submit", "total"]
+            .into_iter()
+            .enumerate()
+        {
+            if upload.is_none() && (3..=4).contains(&i) {
+                continue;
+            }
+            let mut values: Vec<_> = self.samples[11..].iter().map(|row| row[i]).collect();
+            values.sort_unstable();
+            println!(
+                "{name} median {:?}, P95 {:?}",
+                (values[49] + values[50]) / 2,
+                values[94]
+            );
+        }
+        true
+    }
+}
+
+fn measure(project: Project) -> Result<(), String> {
+    let mut host = Host::new();
+    let mut run = Measurement::default();
+    loop {
+        let key = host.submit(&project, 3, run.view(1.)?, VIEW_PIXELS)?;
+        if run.record(&host.receive(&key)?, None) {
+            break;
+        }
+    }
+    println!("{:?}", host.shutdown());
+    Ok(())
+}
+
+fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let mut args = args.peekable();
+    let headless = args.next_if(|a| a == "--headless").is_some();
+    let timing = args.next_if(|a| a == "--measure").is_some();
+    if timing && args.peek().is_some() {
+        return Err(USAGE.into());
+    }
+    let local = args.peek().is_some();
+    let input = project(args)?;
+    if headless {
+        return if timing { measure(input) } else { probe(input) };
+    }
+    #[cfg(feature = "desktop")]
+    return app::open(input, local, timing);
+    #[cfg(not(feature = "desktop"))]
+    {
+        let _ = local;
+        Err(USAGE.into())
+    }
+}
+
 fn main() -> ExitCode {
-    match project(std::env::args_os().skip(1)).and_then(probe) {
+    match run(std::env::args_os().skip(1)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -101,20 +209,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requires_explicit_headless_mode_and_valid_single_paths() {
+    fn measurement_uses_identical_device_pixels_at_fractional_dpr() {
+        let run = Measurement::default();
+        for dpr in [1., 1.1, 1.25, 1.5, 2.] {
+            let req = run
+                .view(dpr)
+                .unwrap()
+                .request((416.6, 544.6), VIEW_PIXELS)
+                .unwrap();
+            assert_eq!(req.scale, 2.);
+            let r = req.region.unwrap();
+            assert_eq!((r.x, r.y, r.width, r.height), (112, 152, 512, 512));
+        }
+    }
+
+    #[test]
+    fn validates_cli_before_opening_a_window() {
         let parse = |s: &str| project(s.split_whitespace().map(OsString::from));
-        assert!(parse("--headless").is_ok());
-        assert!(parse("--headless input.typ --font-dir fonts").is_ok());
+        assert!(parse("").is_ok());
+        assert!(parse("input.typ --font-dir fonts").is_ok());
+        #[cfg(not(feature = "desktop"))]
+        assert!(run(std::iter::empty()).is_err());
         for bad in [
-            "",
             "--desktop",
+            "--measure input.typ",
             "--headless lesson.md",
             "--headless --font-dir",
             "--headless a.typ b.typ",
             "--headless --font-dir a --font-dir b",
             "--headless --oops",
         ] {
-            assert!(parse(bad).is_err(), "{bad}");
+            assert!(
+                run(bad.split_whitespace().map(OsString::from)).is_err(),
+                "{bad}"
+            );
         }
     }
 }

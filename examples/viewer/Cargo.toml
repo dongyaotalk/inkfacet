@@ -11,7 +11,11 @@ license = "MIT OR Apache-2.0"
 [lints.rust]
 unsafe_code = "forbid"
 
+[features]
+desktop = ["dep:eframe"]
+
 [dependencies]
+eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11"] }
 inkfacet-import-typst = { path = "../../crates/import-typst" }
 inkfacet-render-cpu = { path = "../../crates/render-cpu" }
 inkfacet-scene = { path = "../../crates/scene" }

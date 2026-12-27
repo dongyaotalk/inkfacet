@@ -77,6 +77,10 @@ The [standalone host](../examples/viewer/src/host.rs) keeps a document on one wo
 
 The [viewport conversion](../examples/viewer/src/viewport.rs) clips outward-rounded device edges against the engine's rounded page extent before charging the target. For a page point `p`, device origin `r`, texture origin `a` in logical units, device scale `d` and effective pixels per point `s`, the displayed point is `a + (p × s − r) / d`. The [example decision](decisions/viewer-example.md) records limits and request ordering experiments.
 
+The example's optional [desktop UI](../examples/viewer/src/app.rs) dispatches intents on a native egui event loop. A worker wakes the loop after releasing the mailbox lock. The UI polls after applying input, clears requests when changing documents or pages, and hides old pixels and pointer coordinates while a replacement is pending. The viewport key includes device scale even when the physical crop stays the same. New page geometry can require a second request for centering or fit.
+
+For canvas-relative page offset `b`, the texture origin is `a = b + r / d`. Drag translates `b`. To zoom from scale `s` to `t` about pointer `c`, set `b = c + (b − c) × t / s` before constraining the pan to leave a reachable edge. The [texture adapter](../examples/viewer/src/texture.rs) copies premultiplied RGBA8 directly to egui, checks the display's texture limit, and retains one page handle. Glow composites the UI. The production renderer has no dependency on the host or its presentation backend.
+
 ## Local geometry
 
 Each group maps local points to its parent by `(ax + cy + e, bx + dy + f)`. The page scale and tile translation apply last. Groups restore the incoming transform on return. Singular transforms and more than 32 nested groups fail. Clip depth is counted independently. The same nonzero or even-odd rule applies when a curve is painted or used as a mask. Quadratic and cubic segments use absolute local coordinates. Solid strokes have local widths, caps, joins and miter limits. Dashed strokes are outside this subset.

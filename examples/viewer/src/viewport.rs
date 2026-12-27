@@ -85,9 +85,76 @@ impl Viewport {
     }
 }
 
+// Coordinates are logical units relative to the canvas. Preserve subpixel
+// drag residuals. Only the sampled device edges are rounded.
+#[cfg(any(feature = "desktop", test))]
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub zoom: f64,
+    pub offset: [f64; 2],
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            zoom: 1.,
+            offset: [0.; 2],
+        }
+    }
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl Camera {
+    pub fn pan(&mut self, delta: [f64; 2]) {
+        self.offset[0] += delta[0];
+        self.offset[1] += delta[1];
+    }
+
+    pub fn zoom_at(&mut self, cursor: [f64; 2], zoom: f64, dpr: f64) {
+        let scale = |z: f64| f64::from((z * dpr) as f32);
+        let ratio = scale(zoom) / scale(self.zoom);
+        for (pos, anchor) in self.offset.iter_mut().zip(cursor) {
+            *pos = anchor + (*pos - anchor) * ratio;
+        }
+        self.zoom = zoom;
+    }
+
+    pub fn window(self, [w, h]: [f64; 2], dpr: f64) -> Result<(Viewport, [f64; 2]), Error> {
+        let [x, y] = self.offset;
+        let view = Viewport::new(self.zoom, dpr, [-x, -y, w - x, h - y])?;
+        let origin = [
+            x + f64::from(view.region.x) / dpr,
+            y + f64::from(view.region.y) / dpr,
+        ];
+        Ok((view, origin))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_then_zoom_keeps_pointer_within_one_device_pixel() {
+        for dpr in [1., 1.25, 2.] {
+            let mut camera = Camera::default();
+            camera.pan([24.5, 31.25]);
+            camera.pan([-171.7, -12.25]);
+            let cursor = [182.3, 206.8];
+            let (first, origin) = camera.window([512., 400.], dpr).unwrap();
+            let pt = first.to_page(cursor, origin);
+            assert!((pt[0] - (cursor[0] + 147.2)).abs() <= 1. / dpr);
+            for scale in [1.25, 2., 3.17, 1.] {
+                camera.zoom_at(cursor, scale, dpr);
+                let (view, origin) = camera.window([512., 400.], dpr).unwrap();
+                let pos = view.to_ui(pt, origin);
+                for axis in 0..2 {
+                    assert!((pos[axis] - cursor[axis]).abs() * dpr <= 1.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn device_edges_round_out_then_clip_to_rounded_page() {
