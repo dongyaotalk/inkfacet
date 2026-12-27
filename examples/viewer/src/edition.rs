@@ -507,6 +507,7 @@ impl EditionShowcase {
         }
         let scale = self.web_scale;
         let revision = self.revision;
+        let content = content_digest(&source);
         let identity = write_export_file_with(path, &source, HTML_BUDGET_BYTES, || {
             self.revision == revision && self.web_scale == scale
         })?;
@@ -516,6 +517,7 @@ impl EditionShowcase {
             web_scale: scale,
             revision,
             identity,
+            content,
         };
         self.export = Some(export.clone());
         Ok(export)
@@ -1045,9 +1047,21 @@ impl GeneratedTypst {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileIdentity {
     #[cfg(unix)]
-    Unix { device: u64, inode: u64 },
+    Unix {
+        device: u64,
+        inode: u64,
+        length: u64,
+        modified: i64,
+        modified_nanos: i64,
+        changed: i64,
+        changed_nanos: i64,
+    },
     #[cfg(not(unix))]
-    Other { length: u64 },
+    Other {
+        length: u64,
+        modified: Option<(u64, u32)>,
+        created: Option<(u64, u32)>,
+    },
 }
 
 fn file_identity(metadata: &fs::Metadata) -> FileIdentity {
@@ -1057,12 +1071,25 @@ fn file_identity(metadata: &fs::Metadata) -> FileIdentity {
         FileIdentity::Unix {
             device: metadata.dev(),
             inode: metadata.ino(),
+            length: metadata.len(),
+            modified: metadata.mtime(),
+            modified_nanos: metadata.mtime_nsec(),
+            changed: metadata.ctime(),
+            changed_nanos: metadata.ctime_nsec(),
         }
     }
     #[cfg(not(unix))]
     {
+        let timestamp = |value: std::io::Result<std::time::SystemTime>| {
+            value
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| (duration.as_secs(), duration.subsec_nanos()))
+        };
         FileIdentity::Other {
             length: metadata.len(),
+            modified: timestamp(metadata.modified()),
+            created: timestamp(metadata.created()),
         }
     }
 }
@@ -1153,18 +1180,34 @@ impl TempSource {
                 )));
             }
         };
-        let identity = file_identity(&metadata);
+        let opened_identity = file_identity(&metadata);
         if let Err(error) = handle
             .write_all(source.as_bytes())
             .and_then(|_| handle.sync_all())
         {
+            let current_identity = handle
+                .metadata()
+                .map(|metadata| file_identity(&metadata))
+                .unwrap_or(opened_identity);
             drop(handle);
-            let _ = remove_owned_file(&file, identity);
+            let _ = remove_owned_file(&file, current_identity);
             let _ = fs::remove_dir(root);
             return Err(CreateTempError::Io(format!(
                 "could not write generated Typst source: {error}"
             )));
         }
+        let identity = match handle.metadata() {
+            Ok(metadata) => file_identity(&metadata),
+            Err(error) => {
+                let current_identity = opened_identity;
+                drop(handle);
+                let _ = remove_owned_file(&file, current_identity);
+                let _ = fs::remove_dir(root);
+                return Err(CreateTempError::Io(format!(
+                    "could not recheck generated Typst source: {error}"
+                )));
+            }
+        };
         drop(handle);
         Ok(Self {
             root: root.to_path_buf(),
@@ -1244,6 +1287,16 @@ pub struct ExportedHtml {
     web_scale: WebScale,
     revision: (u64, u64),
     identity: FileIdentity,
+    content: u64,
+}
+
+fn content_digest(bytes: &[u8]) -> u64 {
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        digest ^= u64::from(*byte);
+        digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    digest
 }
 
 impl ExportedHtml {
@@ -1269,11 +1322,18 @@ impl ExportedHtml {
 
     pub fn still_owned(&self) -> bool {
         match fs::symlink_metadata(&self.path) {
-            Ok(metadata) => {
-                metadata.file_type().is_file() && file_identity(&metadata) == self.identity
+            Ok(metadata)
+                if metadata.file_type().is_file() && metadata.len() == self.bytes as u64 =>
+            {
+                if file_identity(&metadata) != self.identity {
+                    return false;
+                }
             }
-            Err(_) => false,
+            _ => return false,
         }
+        fs::read(&self.path)
+            .map(|bytes| bytes.len() == self.bytes && content_digest(&bytes) == self.content)
+            .unwrap_or(false)
     }
 
     pub fn browser_handoff(&self) -> Result<BrowserHandoff, HandoffError> {
@@ -1387,7 +1447,7 @@ fn write_export_file_with(
             )));
         }
     };
-    let identity = match handle.metadata() {
+    let opened_identity = match handle.metadata() {
         Ok(metadata) if metadata.file_type().is_file() => file_identity(&metadata),
         Ok(_) => {
             drop(handle);
@@ -1415,9 +1475,26 @@ fn write_export_file_with(
         Ok(())
     })();
     if let Err(error) = result {
+        let current_identity = handle
+            .metadata()
+            .map(|metadata| file_identity(&metadata))
+            .unwrap_or(opened_identity);
         drop(handle);
-        return Err(cleanup_failed_export(path, identity, error));
+        return Err(cleanup_failed_export(path, current_identity, error));
     }
+    let identity = match handle.metadata() {
+        Ok(metadata) if metadata.file_type().is_file() => file_identity(&metadata),
+        Ok(_) => {
+            drop(handle);
+            return Err(ExportError::OwnershipChanged);
+        }
+        Err(error) => {
+            drop(handle);
+            return Err(ExportError::Io(format!(
+                "could not recheck exported file: {error}"
+            )));
+        }
+    };
     drop(handle);
     let current = fs::symlink_metadata(path)
         .map_err(|error| ExportError::Io(format!("could not recheck exported file: {error}")))?;
@@ -1882,6 +1959,10 @@ mod tests {
         showcase.ensure_initial_layout().unwrap();
         let owned = showcase.export_html(&path).unwrap();
         assert!(owned.still_owned());
+        let mut rewritten = fs::read(&path).unwrap();
+        rewritten[0] ^= 0xff;
+        fs::write(&path, &rewritten).unwrap();
+        assert!(!owned.still_owned());
         fs::remove_file(&path).unwrap();
         fs::write(&path, b"replaced after export").unwrap();
         assert!(!owned.still_owned());
