@@ -147,6 +147,8 @@ pub struct TextRun {
     /// Page-local block or paragraph start ordinal when observed.
     pub flow: Option<usize>,
     pub next: Connection,
+    /// A line transition with contiguous offsets inside one source span.
+    pub soft_wrap: bool,
     pub clipped: bool,
     pub detached: bool,
     pub complex_layout: bool,
@@ -209,8 +211,16 @@ pub struct Coverage {
 }
 
 #[derive(Debug)]
+pub(crate) struct Equation {
+    pub runs: Range<usize>,
+    pub alt: String,
+}
+
+#[derive(Debug)]
 pub struct PageText {
-    layout: Arc<()>,
+    pub(crate) layout: Arc<()>,
+    pub(crate) revision: Option<(u64, u64)>,
+    pub(crate) equations: Vec<Equation>,
     physical: usize,
     size: Pt,
     text: String,
@@ -348,11 +358,14 @@ impl Document {
             doc: self,
             limits,
             open: Vec::new(),
+            span_end: None,
             context: Context::default(),
             discontinuity: 0,
             page: PageText {
                 physical,
                 size,
+                equations: Vec::new(),
+                revision: self.revision,
                 layout: self.layout.get_or_init(|| Arc::new(())).clone(),
                 text: String::new(),
                 runs: Vec::new(),
@@ -381,6 +394,7 @@ struct Open {
     loc: Location,
     previous: Context,
     scope: Option<usize>,
+    equation: Option<usize>,
     discontinuity: usize,
 }
 struct Index<'a> {
@@ -388,6 +402,7 @@ struct Index<'a> {
     limits: TextLimits,
     page: PageText,
     open: Vec<Open>,
+    span_end: Option<(typst::syntax::Span, usize)>,
     context: Context,
     discontinuity: usize,
 }
@@ -509,6 +524,39 @@ impl Index<'_> {
                 } else {
                     None
                 };
+                let mut equation = None;
+                if let Some(eq) = elem.to_packed::<typst::math::EquationElem>() {
+                    let p = &mut self.page;
+                    let name = eq
+                        .alt
+                        .as_option()
+                        .as_ref()
+                        .and_then(|v| v.as_deref())
+                        .unwrap_or_default();
+                    reserve(
+                        &mut p.equations,
+                        1,
+                        &mut p.usage.index_bytes,
+                        self.limits.index_bytes,
+                        "index bytes",
+                    )?;
+                    charge(
+                        &mut p.usage.index_bytes,
+                        name.len(),
+                        self.limits.index_bytes,
+                        "index bytes",
+                    )?;
+                    let mut alt = String::new();
+                    alt.try_reserve_exact(name.len())
+                        .map_err(|_| TextIndexError::Allocation)?;
+                    alt.push_str(name);
+                    equation = Some(p.equations.len());
+                    let start = p.runs.len();
+                    p.equations.push(Equation {
+                        runs: start..start,
+                        alt,
+                    });
+                }
                 match elem.elem().name() {
                     "par" | "block" | "heading" => {
                         self.context.flow = Some(self.page.usage.items - 1)
@@ -528,6 +576,7 @@ impl Index<'_> {
                 self.open.push(Open {
                     loc,
                     previous,
+                    equation,
                     scope,
                     discontinuity: self.discontinuity,
                 });
@@ -549,6 +598,12 @@ impl Index<'_> {
                 }
                 let top = self.open.pop().unwrap();
                 self.context = top.previous;
+                if let Some(i) = top.equation
+                    && !detached
+                    && top.discontinuity == self.discontinuity
+                {
+                    self.page.equations[i].runs.end = self.page.runs.len();
+                }
                 if let Some(id) = top.scope {
                     let p = &mut self.page;
                     let scope = &mut p.scopes[id];
@@ -694,6 +749,7 @@ impl Index<'_> {
             order,
             flow: self.context.flow,
             next: Connection::End,
+            soft_wrap: false,
             clipped,
             detached,
             complex_layout: self.context.complex || transformed || detached,
@@ -701,11 +757,21 @@ impl Index<'_> {
         };
         let mut separator = false;
         if let Some(last) = p.runs.last_mut() {
-            last.next = connection(last, &run);
+            let contiguous = t.glyphs.first().is_some_and(|g| {
+                !g.span.0.is_detached()
+                    && g.span.1 != u16::MAX
+                    && self.span_end == Some((g.span.0, usize::from(g.span.1)))
+            });
+            last.next = connection(last, &run, contiguous);
+            last.soft_wrap = last.next == Connection::Line && contiguous;
             separator = last.next != Connection::Adjacent;
             p.coverage.uncertain_order |=
                 matches!(last.next, Connection::Unknown | Connection::ColumnCandidate);
         }
+        self.span_end = t.glyphs.last().and_then(|g| {
+            let end = usize::from(g.span.1).checked_add(g.range().len())?;
+            (end < usize::from(u16::MAX)).then_some((g.span.0, end))
+        });
         p.coverage.incomplete_mapping |= missing;
         p.coverage.clipped |= clipped;
         p.coverage.detached |= detached;
@@ -784,7 +850,7 @@ fn map(ts: Transform, p: Point) -> Result<Pt> {
     finite(point(p.transform(ts)))
 }
 
-fn connection(a: &TextRun, b: &TextRun) -> Connection {
+fn connection(a: &TextRun, b: &TextRun, contiguous: bool) -> Connection {
     let dy = b.baseline_start.1 - a.baseline_end.1;
     let dx = b.baseline_start.0 - a.baseline_end.0;
     if !b.complex_layout && dy < -1.0 && dx > 1.0 {
@@ -804,7 +870,8 @@ fn connection(a: &TextRun, b: &TextRun) -> Connection {
     if dy.abs() < 0.01 && dx.abs() < 0.01 {
         return Connection::Adjacent;
     }
-    if dy > 1.0 && a.flow.is_some() {
+    if dy > 1.0 && (a.flow.is_some() || contiguous && a.paint_order + 1 == b.paint_order && dx < 0.)
+    {
         return Connection::Line;
     }
     Connection::Unknown
@@ -1040,6 +1107,7 @@ mod tests {
             inner: typst_layout::PagedDocument::new(vec![page].into(), Default::default()),
             warnings: Vec::new(),
             layout: Default::default(),
+            revision: None,
         };
         let good = doc.page_text(1).unwrap();
         assert_eq!(good.scopes[0].page_bytes, Some(0..9));

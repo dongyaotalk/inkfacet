@@ -3,6 +3,7 @@ mod geometry;
 mod image;
 mod import;
 pub mod text_index;
+pub mod text_query;
 pub use import::{Counts, ImportLimits, Imported, Problem};
 pub use text_index::{PageText, TextIndexError, TextLimits};
 use typst::introspection::Introspector;
@@ -18,6 +19,7 @@ pub struct LabelPosition {
 
 pub struct Document {
     inner: PagedDocument,
+    revision: Option<(u64, u64)>,
     // Only indexed documents allocate a shared layout identity.
     layout: std::sync::OnceLock<std::sync::Arc<()>>,
     pub warnings: Vec<String>,
@@ -135,6 +137,7 @@ pub fn compile(input: &Path, options: &Options) -> Result<Document, Error> {
     Ok(Document {
         inner,
         layout: Default::default(),
+        revision: None,
         warnings,
     })
 }

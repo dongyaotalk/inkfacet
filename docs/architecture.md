@@ -39,9 +39,13 @@ The [page importer](../crates/import-typst/src/import.rs) reads the full selecte
 
 ### Optional page text
 
-[Page text](decisions/0017-page-text-index.md) lives beside the scene importer. `Document::page_size_pt` reads the physical frame size. Only `page_text` and `page_text_with_limits` visit shaped text and pair label events for the requested page. They keep item-local glyph ranges, page UTF-8 offsets and source spans separate. Clusters can span adjacent styles. Selection corners follow transformed advance bands while optional ink rectangles enclose static glyph bounds before clipping.
+[Page text](decisions/0017-page-text-index.md) lives beside the scene importer. `Document::page_size_pt` reads the physical frame size. The `page_text` and `page_text_with_limits` methods visit shaped text and pair label events for the requested page. They keep item-local glyph ranges, page UTF-8 offsets and source spans separate. Clusters can span adjacent styles. Selection corners follow transformed advance bands while optional ink rectangles enclose static glyph bounds before clipping.
 
 A private identity shared by one compilation guards consecutive pages. Callers must inspect coverage, flow evidence and run boundaries before interpreting the text. No cross-page owner is inferred from a point anchor. [Tests](../crates/import-typst/tests/text_index.rs) check extraction budgets independently of drawing limits, including cumulative index reservations and temporary tag storage.
+
+[Queries](../crates/import-typst/src/text_query.rs) consume those facts. The importer owns glyph geometry, literal matching, cancellation and per-batch limits. A host can navigate a batch in physical order, then resume on the same document and query. Endpoint hits and fragments carry the layout identity. A page-space hit identifies a whole glyph cluster. A narrower literal match inside a ligature keeps its original range alongside the expanded selection.
+
+The host binds the resource and logical revision with `with_revision`, obtains `logical_text` from the content document and passes its anchor, text and plain or atomic byte ranges to `Passage::project`. The importer verifies the entire labeled scope on consecutive pages. The [range tests](../crates/content/tests/text_locations.rs) demonstrate this value conversion. Neither production crate depends on the other. The optional `emit_typst_indexed` supplies escaped native alternatives for inline equations without allocating IDs. Element-level locations remain available independently.
 
 ## Content editions
 

@@ -143,16 +143,62 @@ pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
     nodes
 }
 
-fn inline_text(content: &[Inline]) -> String {
-    let mut text = String::new();
-    for inline in content {
-        match inline {
-            Inline::Text { text: value, .. } => text.push_str(value),
-            Inline::Reference { label, .. } => text.push_str(label),
-            Inline::Math { alt, .. } => text.push_str(alt),
-        }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    Text,
+    Link,
+    Math,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogicalPart {
+    pub range: TextRange,
+    pub kind: PartKind,
+}
+/// Offsets address this string only. Math contributes its accessible name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogicalText {
+    pub text: String,
+    pub parts: Vec<LogicalPart>,
+}
+
+fn display(inline: &Inline) -> (&str, PartKind) {
+    match inline {
+        Inline::Text { text, .. } => (text, PartKind::Text),
+        Inline::Reference { label, .. } => (label, PartKind::Link),
+        Inline::Math { alt, .. } => (alt, PartKind::Math),
     }
-    text
+}
+fn inline_text(content: &[Inline]) -> String {
+    content.iter().map(|i| display(i).0).collect()
+}
+
+impl Document {
+    /// Paragraph and note bodies in a validated document. Geometry is separate.
+    pub fn logical_text(&self, node_id: &str) -> Option<LogicalText> {
+        let content = self
+            .sections
+            .iter()
+            .flat_map(|s| &s.blocks)
+            .find_map(|b| match b {
+                Block::Paragraph(p) if p.id.as_str() == node_id => Some(&p.content),
+                Block::Note(p) if p.id.as_str() == node_id => Some(&p.content),
+                _ => None,
+            })?;
+        let mut text = String::new();
+        let mut parts = Vec::new();
+        for inline in content {
+            let (s, kind) = display(inline);
+            let start = text.len();
+            text.push_str(s);
+            if !s.is_empty() {
+                parts.push(LogicalPart {
+                    range: TextRange::new(start, text.len()),
+                    kind,
+                });
+            }
+        }
+        Some(LogicalText { text, parts })
+    }
 }
 
 /// A UTF-8 byte range inside one element's plain text.
@@ -187,6 +233,105 @@ pub struct Bookmark {
 }
 
 const CONTEXT_CHARS: usize = 24;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeError {
+    InvalidRange,
+    Stale,
+    Ambiguous,
+    Missing,
+}
+
+impl fmt::Display for RangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidRange => "invalid bookmark range or context",
+            Self::Stale => "bookmark revision mismatch",
+            Self::Ambiguous => "equally supported occurrences",
+            Self::Missing => "node or quote missing",
+        })
+    }
+}
+impl std::error::Error for RangeError {}
+
+impl Bookmark {
+    /// Capture the selected occurrence. This logical API checks UTF-8 only.
+    pub fn from_range(
+        document: &Document,
+        node_id: &str,
+        range: TextRange,
+    ) -> Result<Self, RangeError> {
+        let node = content_nodes(document)
+            .into_iter()
+            .find(|n| n.id.as_str() == node_id)
+            .ok_or(RangeError::Missing)?;
+        let quote = node
+            .text
+            .get(range.start..range.end)
+            .filter(|s| !s.is_empty())
+            .ok_or(RangeError::InvalidRange)?;
+        Ok(Self {
+            node_id: node.id,
+            quote: quote.into(),
+            range,
+            prefix: context_before(&node.text, range.start),
+            suffix: context_after(&node.text, range.end),
+        })
+    }
+
+    /// Supply the saved and current (resource, logical revision) keys.
+    /// Edits invalidate the old offset, even when it still spells the quote.
+    pub fn resolve_strict(
+        &self,
+        map: &LayoutMap,
+        saved: (u64, u64),
+        current: (u64, u64),
+    ) -> Result<Located, RangeError> {
+        if saved.0 != current.0 {
+            return Err(RangeError::Stale);
+        }
+        if self.quote.is_empty()
+            || self.range.end.checked_sub(self.range.start) != Some(self.quote.len())
+            || [&self.prefix, &self.suffix]
+                .iter()
+                .any(|s| s.chars().count() > CONTEXT_CHARS)
+        {
+            return Err(RangeError::InvalidRange);
+        }
+        let node = map.node(self.node_id.as_str()).ok_or(RangeError::Missing)?;
+        let text = &node.text;
+        if saved == current {
+            let TextRange { start, end } = self.range;
+            if text.get(start..end) != Some(&self.quote)
+                || context_before(text, start) != self.prefix
+                || context_after(text, end) != self.suffix
+            {
+                return Err(RangeError::Stale);
+            }
+            return Ok(located(node, self.range, map.edition));
+        }
+        // Include overlapping candidates and retain only the best score and ties.
+        let mut best = None;
+        let mut tied = false;
+        for (start, _) in text
+            .char_indices()
+            .filter(|(i, _)| text[*i..].starts_with(&self.quote))
+        {
+            let range = TextRange::new(start, start + self.quote.len());
+            let score = context_score(text, self, range);
+            if best.is_none_or(|(n, _)| score > n) {
+                best = Some((score, range));
+                tied = false;
+            } else if best.is_some_and(|(n, _)| n == score) {
+                tied = true;
+            }
+        }
+        let (_, range) = best.ok_or(RangeError::Missing)?;
+        if tied {
+            return Err(RangeError::Ambiguous);
+        }
+        Ok(located(node, range, map.edition))
+    }
+}
 
 impl Bookmark {
     /// Save a bookmark for `quote` inside the explicit element `node_id`.

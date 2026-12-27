@@ -24,7 +24,7 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 
 ## Physical page text
 
-The [optional importer index](decisions/0017-page-text-index.md) exposes owned UTF-8, item ranges, glyph clusters, page geometry and verified label fragments. [Regression tests](../crates/import-typst/tests/text_index.rs) cover both physical page boundaries and incomplete scopes, compare the original drawing commands, and check ink at 1.25 and 2 px/pt. Text search, source projection and interactive selection require additional evidence and remain separate.
+The [optional importer index](decisions/0017-page-text-index.md) exposes owned UTF-8, item ranges, glyph clusters, page geometry and verified label fragments. [Regression tests](../crates/import-typst/tests/text_index.rs) cover both physical page boundaries and incomplete scopes, compare the original drawing commands, and check ink at 1.25 and 2 px/pt. [Reader queries](../crates/import-typst/src/text_query.rs) now support bounded page-by-page literal search, point and rectangle hits, endpoint selection and cluster-safe copy. [Range bookmarks](../crates/content/tests/text_locations.rs) recover a specific occurrence across edits and column changes. Physical projection requires complete labeled text evidence. General reading order, cross-page search terms, arbitrary source recovery and viewer controls remain outside this API.
 
 ## Viewer example
 

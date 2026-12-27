@@ -25,6 +25,24 @@ pub fn emit_typst(
     theme: &Theme,
     profile: &LayoutProfile,
 ) -> Result<TypstEdition, EditionError> {
+    emit(document, theme, profile, false)
+}
+
+/// Include native equation alternatives for range projection. No extra labels.
+pub fn emit_typst_indexed(
+    document: &Document,
+    theme: &Theme,
+    profile: &LayoutProfile,
+) -> Result<TypstEdition, EditionError> {
+    emit(document, theme, profile, true)
+}
+
+fn emit(
+    document: &Document,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    indexed: bool,
+) -> Result<TypstEdition, EditionError> {
     theme.validate()?;
     let (paper_width_pt, paper_height_pt, margin_pt, columns) = profile.validate_print()?;
     document.validate().map_err(EditionError::InvalidDocument)?;
@@ -74,12 +92,12 @@ pub fn emit_typst(
         for block in &section.blocks {
             match block {
                 Block::Paragraph(paragraph) => {
-                    let content = inline_content(&paragraph.content);
+                    let content = inline_content(&paragraph.content, indexed);
                     writeln!(source, "#block[{content}] <{}>\n", paragraph.id)
                         .expect("writing to a String cannot fail");
                 }
                 Block::Note(note) => {
-                    let content = inline_content(&note.content);
+                    let content = inline_content(&note.content, indexed);
                     writeln!(source, "#footnote[{content}] <{}>\n", note.id)
                         .expect("writing to a String cannot fail");
                 }
@@ -121,7 +139,7 @@ pub fn emit_typst(
     })
 }
 
-fn inline_content(inlines: &[Inline]) -> String {
+fn inline_content(inlines: &[Inline], indexed: bool) -> String {
     let mut content = String::new();
     for inline in inlines {
         match inline {
@@ -132,6 +150,15 @@ fn inline_content(inlines: &[Inline]) -> String {
             Inline::Reference { label, target, .. } => {
                 write!(content, "#link(<{target}>)[#text({})]", typst_string(label))
                     .expect("writing to a String cannot fail");
+            }
+            Inline::Math { expr, alt, .. } if indexed => {
+                write!(
+                    content,
+                    "#math.equation(alt: {}, ${}$)",
+                    typst_string(alt),
+                    typst_math(expr)
+                )
+                .expect("writing to a String cannot fail");
             }
             Inline::Math { expr, .. } => {
                 // No padding inside the dollars: Typst treats `$ x $` as a

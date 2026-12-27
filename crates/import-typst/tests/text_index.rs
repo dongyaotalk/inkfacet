@@ -454,3 +454,411 @@ internationalization internationalization
             .any(|r| r.possible_hyphen && r.next == Connection::Unknown)
     );
 }
+
+use inkfacet_import_typst::{
+    text_index::TextRect,
+    text_query::{PageFragment, Precision, QueryError, QueryLimits, SearchMatch},
+};
+
+fn center(c: &TextCluster) -> (f32, f32) {
+    let b = c.selection.unwrap().bounds();
+    ((b.min.0 + b.max.0) / 2., (b.min.1 + b.max.1) / 2.)
+}
+
+#[test]
+fn style_wrap_and_flow_boundaries_are_distinct() {
+    let p = book(COLUMNS).page_text(1).unwrap();
+    let l = QueryLimits::default();
+    let styled = p.search("桥测量弦", l).unwrap();
+    assert_eq!(styled.hits.len(), 1);
+    assert_eq!(styled.hits[0].selection.copy, "桥测量弦");
+    assert_eq!(styled.hits[0].selection.fragments.len(), 1);
+    for term in ["长半径", "长拱桥", "半径弦长", ""] {
+        assert!(p.search(term, l).unwrap().hits.is_empty());
+    }
+    let a = p.hit_test(center(find(&p, "拱"))).unwrap().unwrap();
+    let b = p.hit_test(center(find(&p, "长"))).unwrap().unwrap();
+    assert_eq!(p.select_between(&b, &a, l).unwrap().copy, "拱桥测量弦长");
+    let col = scope(&p, "right").start_run.unwrap();
+    let right = p
+        .hit_test(center(&p.clusters()[p.runs()[col].clusters.start]))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        p.select_between(&a, &right, l),
+        Err(QueryError::Unavailable)
+    ));
+    let p = book(
+        r#"
+#set page(width:100pt,height:420pt,margin:12pt)
+#set text(font:"InkFacet Chapter",size:12pt,lang:"zh")
+#block[圆心先求半弦长再求弦长] <first>
+
+#block[半径 \ 弦长] <second>
+"#,
+    )
+    .page_text(1)
+    .unwrap();
+    let unlabelled = book(
+        r#"
+#set page(width:100pt,height:420pt,margin:12pt)
+#set text(font:"InkFacet Chapter",size:12pt,lang:"zh")
+#block[圆心先求半弦长再求弦长]
+
+#block[半径 \ 弦长]
+"#,
+    )
+    .page_text(1)
+    .unwrap();
+    assert_eq!(
+        unlabelled
+            .search("圆心先求半弦长再求弦长", l)
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+    assert!(unlabelled.search("长半径", l).unwrap().hits.is_empty());
+    let hit = p.search("圆心先求半弦长再求弦长", l).unwrap();
+    assert_eq!(hit.hits.len(), 1, "{:?}", p.runs());
+    let sel = &hit.hits[0].selection;
+    assert_eq!(sel.copy, "圆心先求半弦长再求弦长");
+    assert_eq!(sel.fragments.len(), 2);
+    assert!(p.search("长半径", l).unwrap().hits.is_empty());
+    assert!(p.search("径弦", l).unwrap().hits.is_empty());
+    assert_eq!(
+        p.fragments(0..p.text().len(), l).unwrap().copy,
+        "圆心先求半弦长再求弦长\n半径\n弦长"
+    );
+}
+
+#[test]
+fn whole_clusters_preserve_spaces_and_reject_partial_graphemes() {
+    let p = book(
+        r#"#set text(font:"Libertinus Serif")
+office fi é #text("a")#text(fill:red,"\u{301}") $a$"#,
+    )
+    .page_text(1)
+    .unwrap();
+    let l = QueryLimits::default();
+    let result = p.search("fi", l).unwrap();
+    assert_eq!(result.hits.len(), 2);
+    assert_eq!(result.hits[0].matched, 2..4);
+    let s = &result.hits[0].selection;
+    assert_eq!(s.precision, Precision::ExpandedToCluster);
+    assert_eq!(s.copy, "ffi");
+    assert_eq!(s.fragments[0].page_bytes, 1..4);
+    assert_eq!(result.hits[1].selection.precision, Precision::Exact);
+    assert_eq!(p.search("𝑎", l).unwrap().hits[0].selection.copy, "𝑎");
+    assert!(p.search("OFFICE", l).unwrap().hits.is_empty());
+    assert!(p.search("é", l).unwrap().hits.is_empty());
+    assert!(p.search("\u{301}", l).unwrap().hits.is_empty());
+    for term in ["e\u{301}", "a\u{301}", " ", "ffi"] {
+        let c = find(&p, term);
+        let hit = p.hit_test(center(c)).unwrap().unwrap();
+        assert_eq!(p.select_between(&hit, &hit, l).unwrap().copy, term);
+        let r = c.selection.unwrap().bounds();
+        assert_eq!(p.select_rect(r, l).unwrap().copy, term);
+        assert_eq!(p.search(term, l).unwrap().hits[0].selection.copy, term);
+    }
+    let a = find(&p, "e\u{301}").page_bytes.start;
+    for (start, end) in [
+        (a, a + 1),
+        (a, a + 2),
+        (a + 1, a + 3),
+        (1, 0),
+        (0, 0),
+        (0, usize::MAX),
+    ] {
+        assert!(matches!(
+            p.fragments(start..end, l),
+            Err(QueryError::InvalidRange)
+        ));
+    }
+    let rect = p.search("office fi", l).unwrap().hits[0]
+        .selection
+        .fragments[0]
+        .quad
+        .bounds();
+    assert_eq!(p.select_rect(rect, l).unwrap().copy, "office fi");
+    assert_eq!(p.search(" ", l).unwrap().hits[0].selection.copy, " ");
+}
+
+#[test]
+fn hit_geometry_uses_local_axes_and_never_snaps() {
+    let p = book(
+        r#"
+#set page(width:280pt,height:220pt,margin:0pt)
+#set text(font:"Libertinus Serif",size:20pt)
+#place(top+left,dx:60pt,dy:60pt,rotate(45deg)[A])
+#place(top+left,dx:120pt,dy:60pt,box(clip:true)[B])
+#place(top+left,dx:200pt,dy:60pt)[C]
+#place(top+left,dx:200pt,dy:60pt)[C]
+#place(top+left,dx:60pt,dy:120pt)[DE]
+"#,
+    )
+    .page_text(1)
+    .unwrap();
+    let l = QueryLimits::default();
+    let a = find(&p, "A");
+    let r = a.selection.unwrap().bounds();
+    assert!(p.hit_test(r.min).unwrap().is_none());
+    assert!(p.hit_test(center(a)).unwrap().is_some());
+    assert!(
+        p.select_rect(
+            TextRect {
+                min: r.min,
+                max: (r.min.0 + 0.5, r.min.1 + 0.5)
+            },
+            l
+        )
+        .unwrap()
+        .copy
+        .is_empty()
+    );
+    assert_eq!(p.select_rect(r, l).unwrap().copy, "A");
+    assert!(matches!(
+        p.hit_test(center(find(&p, "C"))),
+        Err(QueryError::Ambiguous)
+    ));
+    assert!(matches!(
+        p.hit_test(center(find(&p, "B"))),
+        Err(QueryError::Unavailable)
+    ));
+    assert!(p.search("B", l).unwrap().coverage_gap);
+    let d = find(&p, "D").selection.unwrap();
+    let e = p.hit_test(d.top_right).unwrap().unwrap();
+    assert_eq!(p.select_between(&e, &e, l).unwrap().copy, "E");
+    assert_eq!(p.select_rect(d.bounds(), l).unwrap().copy, "D");
+    for pt in [(f32::NAN, 0.), (0., f32::INFINITY)] {
+        assert!(matches!(p.hit_test(pt), Err(QueryError::InvalidGeometry)));
+    }
+    for max in [
+        (f32::NAN, 1.),
+        (1., f32::INFINITY),
+        (0., 0.),
+        (1., 0.),
+        (-1., 2.),
+    ] {
+        assert!(matches!(
+            p.select_rect(TextRect { min: (0., 0.), max }, l),
+            Err(QueryError::InvalidGeometry)
+        ));
+    }
+    let rtl = book(
+        r#"#set text(dir:rtl)
+אבג"#,
+    )
+    .page_text(1)
+    .unwrap();
+    assert!(rtl.search("אבג", l).unwrap().hits.is_empty());
+    assert!(matches!(
+        rtl.fragments(0..rtl.text().len(), l),
+        Err(QueryError::Unavailable)
+    ));
+    let shy = book(r#"#text("abc\u{ad}def")"#).page_text(1).unwrap();
+    assert!(shy.search("abcdef", l).unwrap().hits.is_empty());
+}
+
+#[test]
+fn exact_budgets_and_snapshot_bound_navigation() {
+    let src = "aaaaa\n#pagebreak()\naaaa";
+    let doc = book(src);
+    let p = doc.page_text(1).unwrap();
+    let bytes = size_of::<SearchMatch>() + size_of::<PageFragment>() + 2;
+    let full = QueryLimits {
+        query_bytes: 2,
+        pages: 1,
+        scan_bytes: p.text().len(),
+        hits: 2,
+        fragments: 2,
+        result_bytes: 2 * bytes,
+    };
+    let exact = p.search("aa", full).unwrap();
+    assert_eq!(exact.hits.len(), 2);
+    assert!(exact.resume.is_none());
+    assert_eq!(exact.hits[1].matched, 2..4);
+    assert!(matches!(p.search("aaa", full), Err(QueryError::Limit)));
+    for short in [
+        QueryLimits { hits: 1, ..full },
+        QueryLimits {
+            fragments: 1,
+            ..full
+        },
+        QueryLimits {
+            result_bytes: 2 * bytes - 1,
+            ..full
+        },
+    ] {
+        let r = p.search("aa", short).unwrap();
+        assert_eq!(r.hits.len(), 1);
+        let cursor = r.resume.as_ref().unwrap();
+        let next = p.search_from("aa", short, Some(cursor)).unwrap();
+        assert_eq!(next.hits.len(), 1);
+        assert_eq!(next.hits[0].matched, 2..4);
+        assert!(next.resume.is_none());
+        assert!(matches!(
+            p.search_from("ab", full, Some(cursor)),
+            Err(QueryError::Stale)
+        ));
+    }
+    for short in [
+        QueryLimits { pages: 0, ..full },
+        QueryLimits {
+            scan_bytes: p.text().len() - 1,
+            ..full
+        },
+    ] {
+        let r = doc.search("aa", short, None, || false).unwrap();
+        assert!(r.hits.is_empty() && r.resume.is_some());
+        assert!(matches!(p.fragments(0..1, short), Err(QueryError::Limit)));
+    }
+    let first = doc.search("aa", full, None, || false).unwrap();
+    assert_eq!(first.hits.len(), 2);
+    let second = doc
+        .search("aa", full, first.resume.as_ref(), || false)
+        .unwrap();
+    assert!(second.resume.is_none());
+    assert_eq!(second.hits[0].selection.fragments[0].physical, 2);
+    assert!(matches!(
+        doc.search("aa", full, None, || true),
+        Err(QueryError::Cancelled)
+    ));
+    let mut calls = 0;
+    assert!(matches!(
+        doc.search("aa", Default::default(), None, || {
+            calls += 1;
+            calls == 5
+        }),
+        Err(QueryError::Cancelled)
+    ));
+    let other = book(src);
+    assert!(matches!(
+        other.search("aa", full, first.resume.as_ref(), || false),
+        Err(QueryError::Stale)
+    ));
+    let hit = p.hit_test(center(find(&p, "a"))).unwrap().unwrap();
+    let other = other.page_text(1).unwrap();
+    assert!(matches!(
+        other.select_between(&hit, &hit, full),
+        Err(QueryError::Stale)
+    ));
+    assert!(!first.hits[0].selection.fragments[0].belongs_to(&other));
+}
+
+use inkfacet_render_cpu::PreparedPage;
+use inkfacet_scene::Region;
+
+fn region(r: TextRect, scale: f32, page: Region) -> Region {
+    let x = (r.min.0 * scale).floor() as u32;
+    let y = (r.min.1 * scale).floor() as u32;
+    let right = page.width.min((r.max.0 * scale).ceil() as u32);
+    let bottom = page.height.min((r.max.1 * scale).ceil() as u32);
+    assert!(right > x && bottom > y);
+    Region {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    }
+}
+
+#[test]
+fn searched_chinese_regions_match_full_raster_and_isolate_only_the_expected_glyph() {
+    for (file, n, phrase) in [
+        ("chord.typ", 1, "圆与弦"),
+        ("chapter/chapter.typ", 4, "木工在样板上"),
+    ] {
+        let d = open(&example(file));
+        let p = d.page_text(n).unwrap();
+        let found = p.search(phrase, Default::default()).unwrap();
+        assert_eq!(found.hits.len(), 1, "{:?}", p.text());
+        let at = found.hits[0].matched.start;
+        let first = p.fragments(at..at + 3, Default::default()).unwrap();
+        let f = &first.fragments[0];
+        let c = &p.clusters()[f.clusters.start];
+        let neighbor = &p.clusters()[f.clusters.end];
+        assert_eq!(first.copy, phrase[..3]);
+        assert_eq!(
+            p.hit_test(center(c)).unwrap().unwrap().cluster(),
+            f.clusters.start
+        );
+        assert!(p.hit_test((1., 1.)).unwrap().is_none());
+        let g = &p.glyphs()[c.glyphs.start];
+        let mut scene = d.import(n, Default::default()).unwrap().scene;
+        let mut runs = Vec::new();
+        originals(&scene.items, Transform::identity(), &mut runs);
+        let (id, (x, y)) = runs[g.run][g.ordinal];
+        assert_eq!(g.id, id);
+        let band = f.quad.bounds();
+        assert!((x - band.min.0).abs() < 0.001 && y > band.min.1 && y < band.max.1);
+        let prepared = PreparedPage::new(&scene).unwrap();
+        scene.background = [0; 4];
+        isolate(&mut scene.items, &mut 0, g.run, g.ordinal);
+        let glyph = PreparedPage::new(&scene).unwrap();
+        for scale in [1.25, 2.] {
+            let req = Request {
+                scale,
+                ..Default::default()
+            };
+            let grid = req.target(scene.size).unwrap();
+            let full = prepared.render(req).unwrap();
+            let target = region(band, scale, grid);
+            let adjacent = region(neighbor.selection.unwrap().bounds(), scale, grid);
+            let blank = Region {
+                x: 0,
+                y: 0,
+                width: 5,
+                height: 5,
+            };
+            for area in [target, adjacent, blank] {
+                let local = Request {
+                    region: Some(area),
+                    ..req
+                };
+                let tile = prepared.render(local).unwrap();
+                for (j, row) in tile
+                    .pixels()
+                    .chunks_exact(area.width as usize * 4)
+                    .enumerate()
+                {
+                    let pos = 4 * ((j + area.y as usize) * grid.width as usize + area.x as usize);
+                    assert_eq!(row, &full.pixels()[pos..pos + row.len()]);
+                }
+                let mark = glyph.render(local).unwrap();
+                let alpha = mark
+                    .pixels()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|px| px[3] != 0)
+                    .count();
+                assert_eq!(alpha > 0, area == target, "{file} {scale} {area:?}");
+                if area == target {
+                    assert!(
+                        mark.pixels()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(tile.pixels().as_chunks::<4>().0.iter())
+                            .all(|(a, b)| a[3] < 8 || b[..3] != [255; 3])
+                    );
+                    let ink = pixel_bounds(&glyph.render(req).unwrap()).unwrap();
+                    assert!(
+                        ink[0] >= area.x as f32
+                            && ink[1] >= area.y as f32
+                            && ink[2] <= (area.x + area.width) as f32
+                            && ink[3] <= (area.y + area.height) as f32
+                    );
+                    println!(
+                        "{file} {n} {scale}x {} {area:?} isolated {alpha}",
+                        first.copy
+                    );
+                }
+                if area == blank {
+                    assert!(tile.pixels().iter().all(|&v| v == 255))
+                }
+            }
+        }
+    }
+}

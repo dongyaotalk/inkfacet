@@ -50,10 +50,10 @@ pub use formula::{
 };
 pub use html_emit::{EmbeddedPng, HtmlEdition, emit_html, emit_html_with_pngs};
 pub use locator::{
-    Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, NodeKind, PageLocation,
-    TextRange, resolve,
+    Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, LogicalPart, LogicalText,
+    NodeKind, PageLocation, PartKind, RangeError, TextRange, resolve,
 };
-pub use typst_emit::{TypstEdition, emit_typst};
+pub use typst_emit::{TypstEdition, emit_typst, emit_typst_indexed};
 
 use std::{
     collections::{HashMap, HashSet},
