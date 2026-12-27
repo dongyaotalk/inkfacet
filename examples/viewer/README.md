@@ -23,6 +23,12 @@ Use a graphical session with OpenGL support. The optional `desktop` feature sele
 - Use Prev and Next or the left and right arrow keys. Page numbers count physical pages from one. Try both zoom presets on page four. Reset returns to one logical unit per page point. Fit width tracks the window width within the 5% to 800% zoom range.
 - Drag the page or scroll to pan. Double-click to switch between 125% and 200% at the pointer. Pinch or use the platform zoom modifier with the wheel for finer control. At a pan limit a strip of paper stays accessible. Display density multiplies the logical zoom.
 - Diagnostics shows the current crop, device scale, tile bytes, upload count, timing and page coordinates. Hide details collapses it. While a request is pending, previous pixels and coordinates are unavailable.
+- Find searches the compiled document literally, case-sensitive. Back hit and Next hit cycle within returned hits; Enter moves to the next hit after input has lost focus. The status distinguishes scanning, zero results, budget truncation, partial geometry and errors. Clicking a hit centers its first fragment.
+- Pan moves the page. Text uses point and endpoint drag selection; Box drag selects clusters intersecting the rectangle. Scroll still moves the page. Copy writes the current verified selection to the system clipboard. Cmd/Ctrl+C outside a focused text editor is also an explicit copy request. Geometry displays available cluster quads and baselines; selection and geometry redraw overlays without uploading the page texture.
+- Page changes discard the current selection; switching documents clears queries and results. Search is confined to one physical page per match. Uncertain reading order, unverified soft wraps/clips, formula source and partial glyph/grapheme geometry are not inferred. Whole clusters may expand a selection. No editable text, OCR, or general cross-page text selection is provided.
+
+The optional desktop feature enables the pinned eframe clipboard feature. The default terminal example does not pull a GUI toolkit into its build. The worker retains at most five page indexes and 2 MiB accounted index bytes, with at most 1 MiB importer scratch and 128 KiB indexed text per page. The displayed index and a pending reply may hold shared snapshots outside those cache accounting totals. Each search is limited to 256 UTF-8 query bytes, 64 pages, 1 MiB scanned text, 128 hits, 2,048 pieces and 256 KiB accounted result bytes; the current page can remain shared while other pages are indexed. Cancellation is checked between pages; the ongoing index or page query can finish before the next job starts. Query data stay in memory and are not logged.
+
 
 ### Terminal
 
@@ -54,7 +60,7 @@ cargo test --manifest-path "$V" --locked replacement_before_and_after_registrati
 cargo deny --manifest-path "$V" --locked --all-features --config examples/viewer/deny.toml check
 ```
 
-Use cargo-deny 0.22.2 for parity with the pinned [viewer workflow](../../.github/workflows/viewer.yml). The example has its own lockfile and mirrors the root Typst compatibility patch. Root workspace checks do not run the example. The Linux workflow builds the desktop feature and checks both modes without opening a native window. The viewer policy mirrors the root file with [one version-specific exception](../../THIRD_PARTY.md).
+Use cargo-deny 0.22.2 for parity with the pinned [viewer workflow](../../.github/workflows/viewer.yml). The example has its own lockfile and mirrors the root Typst compatibility patch. Root workspace checks do not run the example. The Linux workflow builds the desktop feature and checks both modes without opening a native window. The viewer policy mirrors the root file with [three version-specific exceptions](../../THIRD_PARTY.md).
 
 The tests compare every byte in 48 off-grid windows against whole-page draws, check transparent and half-alpha samples, force late replies and test pixel limits, device scale, navigation and shutdown. Timings are diagnostics with no speed threshold.
 

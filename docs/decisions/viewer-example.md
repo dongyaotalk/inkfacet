@@ -83,3 +83,93 @@ The first pair's 100 warm observations follow in milliseconds. The median averag
 Across five process starts, first request median/P95 was 184.614/335.846 ms for the terminal and 229.225/403.947 ms for the window. Native launch through first submission was 1.331/1.815 s. With five observations the nearest-rank P95 is the maximum. Peak RSS across the runs was 19,271,680 and 82,255,872 bytes respectively. The largest raster was 1,048,576 bytes, with one same-sized color copy for presentation and up to 2,074,368 bytes retained in the CPU view. Timing depends on host load, cache state and event scheduling.
 
 A separate burst test paused before and after ticket registration. In each case six superseding requests produced five pending replacements, one cancellation, one discarded reply and one delivery. Active, pending and ready counts peaked at one each. The UI test consumes egui texture deltas to verify no upload for hover or diagnostics, and release of the old handle on page change. Premultiplied half-red, transparent black and low-alpha edge bytes are checked directly, including blending over black and white.
+
+## Text interaction
+
+Adding a second renderer or reconstructing glyph advances in the host would
+separate visual and text coordinates. Instead, the optional desktop host
+shares the existing worker and gives text its own latest/pending/completed
+slots. The compiled document owns a five-page LRU bounded to 2 MiB of
+accounted index storage. A request is accepted only after presentation of
+a matching physical page, keyed by worker, project identity, revisions,
+physical page and a monotonically increasing serial. A completed query is
+checked both at publication and consumption; replacing the same literal is
+still a new query. A barrier after text calculation reproduces late results.
+The active query checks cancellation between each page index and query; a
+single bounded importer call is not interruptible by the host.
+
+Selections and diagnostics use the public importer evidence only. Physical
+quads, not character widths, project through the same outward-rounded
+viewport mapping as the raster. The page texture is clipped before drawing
+the overlay; point hits apply the inverse mapping. At pan offset
+(-73.25, -114.75), naive page-unit coordinates showed 70.5 device pixels
+of error; corrected 125%/200% tests at simulated DPR 1/2 report 0 pixels.
+Interacting with text does not submit another CPU raster or page texture.
+Search results are bounded and disclose incomplete mapping and truncation.
+The host does not promise exact reconstruction of unsupported geometry,
+OCR, editable text, or logical positions across document revisions.
+
+Initial native-window observation on an Intel Mac (macOS 15.8.5, DPR 2):
+Pinyin composition of `banjing` showed underlined preedit; Space committed
+“半径” and found 13 verified matches on five pages with partial coverage.
+At 125%, the first match lay over the title; at 200%, backward wrap
+navigated to the fifth page's last match. Dragging that pair enabled
+the explicit Copy button. The first Copy attempt did not change the
+system clipboard: the previous eframe feature set omitted its clipboard
+backend, retaining text only inside the application. The maintainer
+expanded the claimed implementation task to enable the pinned eframe
+clipboard feature and audit the additional cross-platform dependencies.
+The BSL-1.0 approval is narrowly scoped to two exact Windows clipboard
+dependencies in the isolated viewer; the root dependency policy is
+unchanged. The CI guard verifies each approved exception exactly once
+and byte-compares the remainder against the root policy.
+
+The locked clipboard-enabled viewer's unoptimized test run (Intel Mac
+under substantial concurrent system load) passed all 23 tests. The
+chapter page-four phrase “木工在样板上” was found once; reverse endpoint,
+single-character, rectangle and empty-corner selections use the public API.
+A later query on “测量手记” hit all five pages. The controlled Unicode
+test preserves ligatures and spaces, rejects a partial combining grapheme,
+and reports truncation at the 128-hit budget. The texture-delta test
+selects a real cluster, enables geometry and performs additional repaints
+without increasing the page upload count.
+
+| Public fixture | First index + search | Repeat query | Retained index bytes | Cumulative index builds |
+|---|---:|---:|---:|---:|
+| chapter, 5 pages | 1694.343 ms | 0.228 ms | 1,948,225 | 5 |
+| chord, 1 page | 18.277 ms | 0.027 ms | 35,157 | 1 |
+
+These single-run observations include on-demand index creation, not
+compilation or scan-out time. They are resource/correctness diagnostics,
+not an optimized latency target. The cache remains bounded and reused
+for the repeat query; large documents can evict pages.
+
+After enabling and auditing the system clipboard backend, the rebuilt
+locked desktop window rendered page 1 at DPR 2 and 125% (1042 × 1259
+device pixels). The operator selected the public lesson title's “半径”
+and explicitly clicked Copy. The system pasteboard change count increased
+exactly once and the resulting string matched both characters exactly.
+No prior clipboard content was inspected or altered before the authorized
+copy. This copy check used the new unoptimized build; the earlier
+release window supplied the actual Pinyin and two-zoom observations.
+
+Closing that same window exited normally: its final status reported
+one page texture upload, two raster deliveries (including initial geometry
+discovery), released page handle and joined worker; there were no raster or
+text discards in this selection-only interaction. This confirms the real
+selection/copy did not upload another page texture in this run.
+
+The final clipboard-enabled optimized binary also launched through
+`cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop`
+(using an isolated native bundle runner for macOS). With the repaired
+light search toolbar, real Pinyin input again found the 13 “半径” hits,
+the 125% title highlight aligned, and at 200% backward wrap reached
+the final hit on page five. Clicking a single character enabled Copy;
+clicking blank paper reported “No text here” and disabled Copy.
+The authorized clipboard check was not repeated. The window normally
+closed, released its page handle and joined the worker; five deliveries
+and three texture uploads included zooming and page navigation. The
+bundled subset fonts do not cover arbitrary IME candidate glyphs:
+the page-four exact-phrase and cluster evidence are verified by the
+public-document tests; the native IME demonstration uses the verified
+short phrase above. No native Windows/Linux UI run is claimed.

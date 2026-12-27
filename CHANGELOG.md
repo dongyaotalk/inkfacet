@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Desktop text interaction](examples/viewer/README.md) demonstrates bounded document search, next/previous hits, verified cluster and box selection, independent overlays and explicit system copy.
+
 - [Reader queries](crates/import-typst/src/text_query.rs) support bounded literal search with cancellation and resume, point hits, rectangle and endpoint selections, and whole-cluster copy. [Range bookmarks](crates/content/tests/text_locations.rs) distinguish repeated quotes after edits. Verified paragraphs can project to several physical pages. The optional indexed print emitter preserves inline math alternatives as atomic names.
 
 - **`inkfacet-import-typst`** adds `Document::page_size_pt`, `page_text` and `page_text_with_limits`. The optional [page index](docs/decisions/0017-page-text-index.md) owns shaped UTF-8, glyph clusters, selection bands, outline bounds and label fragments. It reports incomplete evidence and rejects mixed layout snapshots. Existing drawing and anchor APIs remain unchanged.

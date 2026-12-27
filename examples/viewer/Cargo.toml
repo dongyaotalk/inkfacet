@@ -15,7 +15,7 @@ unsafe_code = "forbid"
 desktop = ["dep:eframe"]
 
 [dependencies]
-eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11"] }
+eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11", "clipboard"] }
 inkfacet-import-typst = { path = "../../crates/import-typst" }
 inkfacet-render-cpu = { path = "../../crates/render-cpu" }
 inkfacet-scene = { path = "../../crates/scene" }

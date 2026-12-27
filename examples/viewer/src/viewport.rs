@@ -136,6 +136,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn projected_overlay_and_hit_share_scrolled_device_coordinates() {
+        for dpr in [2., 1.] {
+            for zoom in [1.25, 2.] {
+                let camera = Camera {
+                    zoom,
+                    offset: [-73.25, -114.75],
+                };
+                let (view, origin) = camera.window([520., 415.], dpr).unwrap();
+                let page = [152., 171.];
+                let expected = [152. * zoom - 73.25, 171. * zoom - 114.75];
+                let projected = view.to_ui(page, origin);
+                let back = view.to_page(projected, origin);
+                for k in 0..2 {
+                    let error = (projected[k] - expected[k]).abs() * dpr;
+                    println!("zoom {zoom} DPR {dpr} axis {k} error {error} device px");
+                    assert!(error <= 1.);
+                    assert!((back[k] - page[k]).abs() * zoom * dpr <= 1.);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn drag_then_zoom_keeps_pointer_within_one_device_pixel() {
         for dpr in [1., 1.25, 2.] {
             let mut camera = Camera::default();

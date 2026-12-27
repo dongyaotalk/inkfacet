@@ -2,6 +2,8 @@
 mod app;
 mod host;
 #[cfg(feature = "desktop")]
+mod interaction;
+#[cfg(feature = "desktop")]
 mod texture;
 mod viewport;
 
