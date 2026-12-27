@@ -82,6 +82,21 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 
 新目录内包含 `index.html`、`page-0001.png` 至 `page-0004.png` 和最后发布的 `manifest.tsv`；改用 `--columns 1 --scale 1.25` 会写出五页 525 × 744 像素的页面。每次运行请换用新目录。
 
+#### 在真实浏览器中验证移动端版式
+
+HTML 版式中的长公式只在自身区域内横向滚动，不会撑宽整页；注释、引用和公式图既可用鼠标操作，也可用键盘访问。可选的 [check-mobile.py](scripts/check-mobile.py) 脚本使用不进入 Cargo 生产依赖的独立 Playwright 环境与本地临时文件（不上传讲义），在 Chromium 与 WebKit 中测量[弦课](examples/edition/README.md)和[桥课](examples/edition/bridge.md)在 320、375、390、430 CSS 像素以及 100%/150%/200% 网页字号下的表现，并附带桌面、无字体与长公式对照；它同时回归 T25 的 `--book-dir` 输出。只有运行这个可选脚本才需要下载浏览器，`scripts/check.sh` 不依赖它。
+
+```sh
+python3 -m venv target/mobile-venv
+target/mobile-venv/bin/python -m pip install playwright
+target/mobile-venv/bin/playwright install chromium
+target/mobile-venv/bin/playwright install webkit
+CARGO_BUILD_JOBS=1 cargo build --locked -p inkfacet-cli
+target/mobile-venv/bin/python scripts/check-mobile.py
+```
+
+[移动端浏览器验证报告](docs/mobile-validation.md)记录了环境、完整矩阵、实际字形与字体回退证据、DOM Range 结果，以及“WebKit 模拟不等于真实 iPhone 测试”的边界。`--help` 可查看 `--engine` 与 `--keep-artifacts` 等选项。
+
 ### 试用阅读示例
 
 [独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。
@@ -104,6 +119,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 | 逐字定位与复制 | [页面查询](crates/import-typst/src/text_query.rs)按完整字形簇返回选区和四角。调用 `PageText::search`、`hit_test`、`select_rect` 和 `select_between`。全文查询 `Document::search` 逐页匹配字面量，需检查续查游标和覆盖缺口。单次命中限同一物理页。 |
 | 保存范围书签 | 用 `Bookmark::from_range` 和 `resolve_strict` 按稳定 ID、资源和修订恢复书签。标记段落使用 `emit_typst_indexed`，先[核对整段文字](crates/content/tests/text_locations.rs)再绘制高亮。行内数学的可访问名称只能整体定位。 |
 | 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst 或语义 HTML，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版仍不属于该 crate。 |
+| 验证移动端版式 | 在可选 Playwright 环境中运行 [check-mobile.py](scripts/check-mobile.py)，用 Chromium 和 WebKit 测量 320～430 CSS 像素、100%/150%/200% 网页字号下的版式；见[移动端浏览器验证](docs/mobile-validation.md)。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 

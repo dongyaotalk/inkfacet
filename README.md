@@ -82,6 +82,21 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 
 The new directory holds `index.html`, `page-0001.png` through `page-0004.png` and the final `manifest.tsv`; with `--columns 1 --scale 1.25` the same command writes five 525 × 744 pages. Choose a new directory for each run.
 
+#### Validate mobile layouts in real browsers
+
+Long formulas in the HTML editions scroll locally without widening the page, and notes, references and formula figures work by keyboard as well as pointer. An optional [check-mobile.py](scripts/check-mobile.py) script uses an isolated Playwright environment outside Cargo and temporary local files (no uploads) to measure [chord-note](examples/edition/README.md) and [bridge](examples/edition/bridge.md) at 320, 375, 390 and 430 CSS pixels and 100/150/200% Web type in Chromium and WebKit, plus desktop, no-font and long-formula controls; it also checks the T25 `--book-dir` output. Downloading browsers is only needed for this optional script, not `scripts/check.sh`.
+
+```sh
+python3 -m venv target/mobile-venv
+target/mobile-venv/bin/python -m pip install playwright
+target/mobile-venv/bin/playwright install chromium
+target/mobile-venv/bin/playwright install webkit
+CARGO_BUILD_JOBS=1 cargo build --locked -p inkfacet-cli
+target/mobile-venv/bin/python scripts/check-mobile.py
+```
+
+The [mobile validation report](docs/mobile-validation.md) records the environment, full matrix, actual glyph/fallback evidence, DOM range results and the boundary that WebKit simulation is not a physical iPhone test. Use `--help` for options such as `--engine` and `--keep-artifacts`.
+
 ### Try the viewer
 
 The [standalone Rust example](examples/viewer/README.md) uses the same CPU renderer in two modes. The first command prints ten bounded views of the five-page chapter without opening a window. The second opens the chapter in a native egui window. Turn to page 4, try 125% and 200%, then drag and zoom around a point. Switch to 圆与弦 for the diagram. Glow presents the pixels. The CLI has no window dependencies. Search in the native Find field, step through bounded hits, then choose Text or Box to select verified clusters and explicitly Copy. Geometry is a diagnostic overlay; the example does not perform OCR.
@@ -104,6 +119,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 | Find and copy text | [Page queries](crates/import-typst/src/text_query.rs) return complete glyph clusters and page-space quads. Use `PageText::search`, `hit_test`, `select_rect` and `select_between`. For multiple pages check `Document::search` results for a resume cursor and coverage gaps. Literal matches stay on one page. |
 | Save a range | Use `Bookmark::from_range` and `resolve_strict` with a stable ID and resource/revision keys. For labeled paragraphs use `emit_typst_indexed` and [verify the complete text](crates/content/tests/text_locations.rs) before drawing highlights. Inline math names map only as a whole. |
 | Emit two editions with `inkfacet-content` | Parse a [restricted Chinese document](crates/content/src/lib.rs) whose elements carry explicit IDs; block and [inline](docs/decisions/0016-inline-math.md) formulas parse to bounded ASTs with visible precedence grouping. Emit print Typst or semantic HTML with target-specific escaping, optionally attach pure-data `PageLocation` anchors from the Typst importer through `LayoutMap`, then recover a [bookmark](crates/content/src/locator.rs) across column, font-size and insertion changes. Locators stay content-level; browser layout remains outside this crate. |
+| Validate mobile layouts | Run [check-mobile.py](scripts/check-mobile.py) in an optional Playwright environment to measure Chromium and WebKit at 320–430 CSS px and 100/150/200% Web type; see [mobile validation](docs/mobile-validation.md). |
 
 **Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
 

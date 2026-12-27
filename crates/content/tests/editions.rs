@@ -542,7 +542,7 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
     assert!(html.source.contains("max-width: 720px"));
     assert!(
         html.source
-            .contains("<a href=\"#sec-proof\">第二节的推导</a>")
+            .contains("<a href=\"#sec-proof\" tabindex=\"0\">第二节的推导</a>")
     );
     assert!(html.source.contains(
         "<details id=\"note-terms\" class=\"note\" data-content-id=\"note-terms\"><summary>注释</summary><p>"
@@ -551,7 +551,7 @@ fn emits_both_editions_with_stable_ids_and_target_specific_roles() {
         "<figure id=\"fig-chord\" data-content-id=\"fig-chord\"><img src=\"images/mark.png\" alt=\"弦与弦心距示意图\">"
     ));
     assert!(html.source.contains(
-        "<figure id=\"eq-pythagoras\" class=\"formula\" data-content-id=\"eq-pythagoras\"><math display=\"block\" aria-label=\"a squared plus b squared equals c squared\"><mrow><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup></mrow><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></mrow></math><span class=\"formula-alt\">a squared plus b squared equals c squared</span></figure>"
+        "<figure id=\"eq-pythagoras\" class=\"formula\" tabindex=\"0\" data-content-id=\"eq-pythagoras\"><math display=\"block\" aria-label=\"a squared plus b squared equals c squared\"><mrow><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup></mrow><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></mrow></math><span class=\"formula-alt\">a squared plus b squared equals c squared</span></figure>"
     ));
     assert!(html.source.contains(
         "<p id=\"p-close\" data-content-id=\"p-close\">同一句话在版面里出现两次，身份却由作者显式指定。"
@@ -655,7 +655,7 @@ $$ -x + (a - b) / {c + d} $$ {#eq-groups alt="分组"}
     assert!(!html.source.contains("<code class=\"formula-source\""));
     assert!(!html.source.contains("x^2_i"));
     assert!(html.source.contains(
-        "<figure id=\"eq-root\" class=\"formula\" data-content-id=\"eq-root\"><math display=\"block\" aria-label=\"根号 &amp; &lt;说明&gt;\"><mrow><msqrt><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>-</mo><msup><mi>d</mi><mn>2</mn></msup></mrow></msqrt></mrow></math><span class=\"formula-alt\">根号 &amp; &lt;说明&gt;</span></figure>"
+        "<figure id=\"eq-root\" class=\"formula\" tabindex=\"0\" data-content-id=\"eq-root\"><math display=\"block\" aria-label=\"根号 &amp; &lt;说明&gt;\"><mrow><msqrt><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>-</mo><msup><mi>d</mi><mn>2</mn></msup></mrow></msqrt></mrow></math><span class=\"formula-alt\">根号 &amp; &lt;说明&gt;</span></figure>"
     ));
     assert!(html.source.contains(
         "<mfrac><mrow><msub><mi>a</mi><mn>1</mn></msub><mo>+</mo><msub><mi>a</mi><mn>2</mn></msub></mrow><mn>2</mn></mfrac>"
@@ -1393,7 +1393,7 @@ fn escaping_separates_author_input_and_config_from_target_syntax() {
     assert!(!web.source.contains("<b>可读</b>"));
     assert!(
         web.source
-            .contains("<a href=\"#sec-safe\">&lt;b&gt;标签&lt;/b&gt;</a>")
+            .contains("<a href=\"#sec-safe\" tabindex=\"0\">&lt;b&gt;标签&lt;/b&gt;</a>")
     );
 
     let print = emit_typst(
@@ -1967,6 +1967,117 @@ fn public_inline_math_cannot_bypass_validation_and_alt_is_escaped() {
             .contains("aria-label=\"&quot; onmouseover=&quot;x &lt;script&gt; &amp;\"")
     );
     assert!(!html.source.contains("onmouseover=\"x <script>"));
+}
+
+#[test]
+fn web_html_guards_formula_overflow_without_clipping_or_shrinking_type() {
+    let document = parse(SOURCE).expect("sample parses");
+    let base_theme = Theme::default();
+    for (factor, body, heading, note) in [
+        (1.0, "12pt", "20pt", "10pt"),
+        (1.5, "18pt", "30pt", "15pt"),
+        (2.0, "24pt", "40pt", "20pt"),
+    ] {
+        let theme = base_theme.scaled(factor).expect("valid theme scale");
+        let html = emit_html(&document, &theme, &LayoutProfile::web(720)).expect("Web HTML");
+        assert!(html.source.contains(
+            ".formula { box-sizing: border-box; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain;"
+        ));
+        assert!(html.source.contains(
+            ".formula math { display: block; width: max-content; min-width: 100%; max-width: none;"
+        ));
+        assert!(
+            html.source
+                .contains("figure img { max-width: 100%; height: auto; }")
+        );
+        assert!(
+            html.source.contains(
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            )
+        );
+        assert!(html.source.contains(&format!("font-size: {body};")));
+        assert!(html.source.contains(&format!("font-size: {heading};")));
+        assert!(html.source.contains(&format!("font-size: {note};")));
+        for forbidden in [
+            "overflow: hidden",
+            "overflow-x: hidden",
+            "overflow: clip",
+            "text-overflow:",
+            "transform: scale",
+            "zoom:",
+        ] {
+            assert!(
+                !html.source.contains(forbidden),
+                "unexpected clipping or shrinking CSS {forbidden:?}"
+            );
+        }
+    }
+
+    let narrow = emit_html(&document, &base_theme, &LayoutProfile::web(320)).expect("narrow HTML");
+    assert!(narrow.source.contains("max-width: 320px"));
+}
+
+#[test]
+fn logical_text_offsets_handle_chinese_supplementary_combining_and_repeated_sentences() {
+    let source = "## 第一节 字符 {#sec-unicode}\n\n\
+         中文字符\u{1F600}e\u{301}先求半弦长，再求弦长。 {#p-open}\n\n\
+         先求半弦长，再求弦长。前插后的重复句仍在这里，补充平面\u{1F600}和组合e\u{301}都保留。 {#p-close}\n";
+    let document = parse(source).expect("unicode source parses");
+    let expected = "中文字符\u{1F600}e\u{301}先求半弦长，再求弦长。";
+    let expected_close =
+        "先求半弦长，再求弦长。前插后的重复句仍在这里，补充平面\u{1F600}和组合e\u{301}都保留。";
+    let logical = document.logical_text("p-open").expect("logical text");
+    assert_eq!(logical.text, expected);
+    assert_eq!(expected.chars().count(), 18);
+    assert_eq!(expected.encode_utf16().count(), 19);
+    assert_eq!(expected.len(), 52);
+    let quote = "先求半弦长，再求弦长。";
+    let start = expected.find(quote).expect("quote present");
+    let end = start + quote.len();
+    assert_eq!(start, 19);
+    assert_eq!(expected[..start].chars().count(), 7);
+    assert_eq!(expected[..start].encode_utf16().count(), 8);
+    assert_eq!(&expected[start..end], quote);
+
+    let open_bookmark = Bookmark::from_document(&document, "p-open", quote).expect("open bookmark");
+    assert_eq!(open_bookmark.range, TextRange::new(start, end));
+    assert_eq!(&logical.text[start..end], quote);
+
+    let bookmark = Bookmark::from_document(&document, "p-close", quote).expect("bookmark");
+    assert_eq!(bookmark.node_id.as_str(), "p-close");
+    assert_eq!(bookmark.range, TextRange::new(0, quote.len()));
+    assert!(bookmark.prefix.is_empty());
+    assert!(bookmark.suffix.starts_with("前插后的重复句"));
+
+    let base_theme = Theme::default();
+    let inserted_source = source.replace(
+        "## 第一节 字符 {#sec-unicode}\n\n",
+        "## 第一节 字符 {#sec-unicode}\n\n开头新增段落。 {#p-inserted}\n\n",
+    );
+    let inserted = parse(&inserted_source).expect("inserted unicode source parses");
+    for factor in [1.0, 1.5, 2.0] {
+        let theme = base_theme.scaled(factor).expect("theme scale");
+        let web = emit_html(&document, &theme, &LayoutProfile::web(720)).expect("unicode Web");
+        assert_eq!(web.layout.node("p-open").expect("p-open").text, expected);
+        assert_eq!(
+            web.layout.node("p-close").expect("p-close").text,
+            expected_close
+        );
+        let inserted_web =
+            emit_html(&inserted, &theme, &LayoutProfile::web(720)).expect("inserted unicode Web");
+        let located = bookmark
+            .resolve(&inserted_web.layout)
+            .expect("bookmark after insertion");
+        assert_eq!(located.node_id.as_str(), "p-close");
+        assert_eq!(located.range, TextRange::new(0, quote.len()));
+        assert_eq!(located.text_slice(&inserted_web.layout), Some(quote));
+        let open_located = open_bookmark
+            .resolve(&inserted_web.layout)
+            .expect("open bookmark after insertion");
+        assert_eq!(open_located.node_id.as_str(), "p-open");
+        assert_eq!(open_located.range, TextRange::new(start, end));
+        assert_eq!(open_located.text_slice(&inserted_web.layout), Some(quote));
+    }
 }
 
 trait LocatedSlice {

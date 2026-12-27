@@ -41,6 +41,12 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 - 目标目录必须尚不存在，重复写入会以退出码 5 失败且目录不变。`--max-pages` 默认 256（允许 1 到 9999），`--max-output-bytes` 默认 268435456 字节（256 MiB）。失败时只撤销本次运行拥有的文件，保留并报告目录中的外部文件。强制退出可能留下缺少清单的未完成目录，请检查后自行移走或删除，再向新目录重跑；多文件发布不保证崩溃原子性。详见[整篇导出设计](../../docs/decisions/0018-complete-edition.md)。
 - [`chord-note.md`](chord-note.md) 同样支持 `--book-dir`，因为只有一页，目录中生成 `index.html`、`page-0001.png` 与 `manifest.tsv`。
 
+## 移动端浏览器验证
+
+两个样例的 HTML 都可在窄屏和大字号下阅读：长独立公式在自身的 `figure.formula` 内横向滚动，不会把整页撑宽；公式图和节引用链接带有显式 `tabindex="0"`，在 WebKit/Safari 默认设置下也能用 Tab 到达并用 Enter 打开注释或跳转。HTML 不嵌入字体，正文回退到设备上的中文衬线字体，数学使用浏览器可用的 MathML 字体，因此在没有 `InkFacet Chapter` 的设备上仍会实际渲染，但字形细节会随字体环境变化。
+
+浏览器检查使用仓库外的独立 Playwright 环境和隔离临时目录，不加入 Cargo 生产依赖，也不上传讲义。完成环境准备后，从仓库根目录运行 `target/mobile-venv/bin/python scripts/check-mobile.py`（`--help` 可查看选项）；它会用真实 CLI 生成两份样例的三档字号，在 Chromium 与 WebKit 中顺序检查 320、375、390、430 CSS 像素宽度，并附桌面、无字体和长公式对照，同时回归 T25 的 `--book-dir` 输出。环境、完整命令、72 格结果、缺字排查和未验证的实机项见[移动端浏览器验证](../../docs/mobile-validation.md)。
+
 ## 来源与许可
 
 两篇讲义均为 InkFacet 原创，均可按 [MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE) 许可使用。弦课的[中点标记](mark.png)是项目[原图](../mark.png)的逐字节副本，图中是 12 × 12 像素的透明背景菱形；[像素测试](../../crates/import-typst/tests/import.rs)按到点 (5, 5) 的曼哈顿距离重建标记。弦课的 `chord-note.md`、`mark.png` 以及桥课的 `bridge.md`（SHA-256 `304ee1150fc5a6af69de61f9b940c96bf39a1657195f1e0e51594d8b49091309`）和原始 `chapter.typ`（`d816ea75c2679d8fead35c250ee0709d482fab03cf806bcb8c04fc038cbd76b5`）的 SHA-256 均记录在[夹具清单](../../scripts/check-project.py)中。桥课论述、测量数字与公式含义来自原始 `chapter.typ`；迁移时只把 Typst 数学改写为受限文法（点名序列、显式 `apply`/`sum`、显式乘号，并省去块公式末尾句点），不改写原文事实与自然段顺序。
