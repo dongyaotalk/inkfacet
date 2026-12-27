@@ -51,6 +51,15 @@ Keep figures such as `images/mark.png` under the source directory. The CLI check
 - The complete HTML is capped at 128 MiB. Each reference adds its full Base64 payload again.
 - Choose two new paths on filesystems that support hard links. The CLI syncs both temporary files and links HTML first. If the PNG link fails, it checks the HTML file’s identity before attempting removal. Check the reported paths if cleanup fails. Other writers, forced exit or power loss can leave partial results or temporary files. See [edition delivery](docs/decisions/0015-edition-delivery.md).
 
+#### Export every print page
+
+Add `--book-dir NEWDIR` to export every physical print page and the portable HTML from one compilation. It cannot be combined with `--html`, `--png` or an explicit `--page`; `--columns`, `--web-scale`, `--body-font`, `--font-dir`, `--scale` and the shared budgets keep their meaning. `NEWDIR` must be a new directory without `..` or a trailing path separator. The CLI parses and compiles the source once, then imports, renders and streams physical pages 1, 2, … in order, releasing each page before the next. It writes `index.html` (the same HTML as single-page mode), fixed-width `page-0001.png` … files and finally `manifest.tsv`.
+
+- `--max-pages N` bounds the physical page count. The default is 256 and the accepted range is 1 to 9999, matching four-digit fixed-width names that sort in page order. Exceeding the limit fails with exit status 3 before creating `NEWDIR`.
+- `--max-output-bytes N` bounds the cumulative bytes of `index.html`, all page PNGs and `manifest.tsv` in bytes. The default is 268435456 (256 MiB). The manifest reservation is counted before writing, streaming stops when a page would exceed the limit, and the run fails with exit status 4.
+- `manifest.tsv` is a UTF-8, tab-separated version 1 manifest with `format_version`, `page_count`, `index_file`, `index_bytes`, the column header `page`, `file`, `width_px`, `height_px`, `scale`, `bytes` and one row per physical page recording actual dimensions, scale and written bytes. It is published last without overwriting an existing file and is the completion marker: a directory without a valid manifest is incomplete.
+- Exit status 2 reports invalid or conflicting arguments, 3 input, content, asset, compile, page-limit or import failures, 4 render or output-byte budget failures and 5 output or filesystem failures, including an existing directory, file or symlink. On failure the CLI removes only files still matching this run's open handles, preserves and reports foreign entries, and removes the directory only when it is empty. A forced exit can leave a directory without `manifest.tsv`; treat it as incomplete, inspect it, move or delete it yourself and rerun into a new directory. Multi-file publication is not crash-atomic. See [complete edition delivery](docs/decisions/0018-complete-edition.md).
+
 Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).
 
 Write inline math inside a paragraph or note with single dollars, for example `把弦长记成 $L$，把弓高记成 $h$。`. Typst receives native inline math while HTML receives `<math display="inline">` with an escaped accessible name. References are recognized first, so `$` inside a link label stays text; `\$` writes a literal dollar, and ordinary amounts such as `$5 与 $10 元` stay text. Double-dollar math remains block-only. Simple expressions use normalized names such as `x_i` and `x_i^2`, while complex expressions use an AST-derived Chinese reading such as `r 减 h`. Inline math adds no global IDs; bookmark logical text includes the accessible names and stays stable across single/two-column print, 100%/150% Web type and inserted paragraphs. The grammar also supports same-operator relation chains (such as `0 < e < h`), explicit application `apply(y, x)`, bounded summation `sum(i, 1, n, ...)` and point sequences `points(O, M, B)`; multiplication must be explicit `*`, while mixed relations, arbitrary functions and LaTeX/Typst passthrough are rejected. Try the complete [six-section bridge lesson](examples/edition/bridge.md), which preserves the original 18 inline expressions and five display equations. See [inline math rules](docs/decisions/0016-inline-math.md).
@@ -64,6 +73,14 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 ```
 
 Open `target/chord-note.html` and follow the link to the second section to see why the chord measures 8 cm. Expand the measurement note in the first section. In `target/chord-note.png` the same note appears as a footnote beneath the two columns. Choose two new filenames to run the command again.
+
+Export every print page of the five-page bridge lesson in two columns into a new directory:
+
+```sh
+cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+The new directory holds `index.html`, `page-0001.png` through `page-0004.png` and the final `manifest.tsv`; with `--columns 1 --scale 1.25` the same command writes five 525 × 744 pages. Choose a new directory for each run.
 
 ### Try the viewer
 

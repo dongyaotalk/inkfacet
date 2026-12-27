@@ -1,4 +1,5 @@
 mod args;
+mod book;
 mod demo;
 mod edition;
 mod output;
@@ -62,6 +63,7 @@ fn run() -> Result<(), (u8, String)> {
     match task {
         Task::Render(job) => run_render(job),
         Task::Edition(job) => edition::run(&job),
+        Task::Book(job) => book::run(&job),
     }
 }
 
