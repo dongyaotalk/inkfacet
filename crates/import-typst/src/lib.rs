@@ -2,7 +2,9 @@
 mod geometry;
 mod image;
 mod import;
+pub mod text_index;
 pub use import::{Counts, ImportLimits, Imported, Problem};
+pub use text_index::{PageText, TextIndexError, TextLimits};
 use typst::introspection::Introspector;
 use typst_layout::{Page, PagedDocument};
 
@@ -16,6 +18,8 @@ pub struct LabelPosition {
 
 pub struct Document {
     inner: PagedDocument,
+    // Only indexed documents allocate a shared layout identity.
+    layout: std::sync::OnceLock<std::sync::Arc<()>>,
     pub warnings: Vec<String>,
 }
 
@@ -31,6 +35,10 @@ impl Document {
                 physical,
                 count: self.pages(),
             })
+    }
+    /// One-based physical page extent in points. No scene or text traversal.
+    pub fn page_size_pt(&self, physical: usize) -> Result<(f32, f32), Error> {
+        Ok(geometry::size(self.page(physical)?.frame.size()))
     }
     /// Physical page and top-left point for every labelled element, in document order.
     pub fn label_positions(&self) -> Vec<LabelPosition> {
@@ -124,7 +132,11 @@ pub fn compile(input: &Path, options: &Options) -> Result<Document, Error> {
     {
         return Err(Error::Font(warnings.join("\n")));
     }
-    Ok(Document { inner, warnings })
+    Ok(Document {
+        inner,
+        layout: Default::default(),
+        warnings,
+    })
 }
 
 impl fmt::Display for Error {

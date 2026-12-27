@@ -1040,10 +1040,12 @@ version = "0.1.0-dev"
 dependencies = [
  "inkfacet-render-cpu",
  "inkfacet-scene",
+ "skrifa 0.50.0",
  "tiny-skia",
  "typst",
  "typst-assets",
  "typst-layout",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -1063,9 +1063,11 @@ name = "inkfacet-import-typst"
 version = "0.1.0-dev"
 dependencies = [
  "inkfacet-scene",
+ "skrifa 0.50.0",
  "typst",
  "typst-assets",
  "typst-layout",
+ "unicode-segmentation",
 ]
 
 [[package]]
