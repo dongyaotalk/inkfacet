@@ -12,10 +12,11 @@ license = "MIT OR Apache-2.0"
 unsafe_code = "forbid"
 
 [features]
-desktop = ["dep:eframe"]
+desktop = ["dep:eframe", "dep:inkfacet-content"]
 
 [dependencies]
 eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11", "clipboard"] }
+inkfacet-content = { path = "../../crates/content", optional = true }
 inkfacet-import-typst = { path = "../../crates/import-typst" }
 inkfacet-render-cpu = { path = "../../crates/render-cpu" }
 inkfacet-scene = { path = "../../crates/scene" }

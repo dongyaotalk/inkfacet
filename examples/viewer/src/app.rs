@@ -1,19 +1,38 @@
 //! One native viewport. The UI owns no compiler, scene, session or retained raster.
 use crate::{
     Measurement, VIEW_PIXELS, chapter,
+    edition::{Columns, DEFAULT_QUOTE, EditionShowcase, ExportedHtml, WebScale},
     host::{Host, Key, Project},
     texture::{MAX_PIXELS, Texture},
     viewport::{Camera, Viewport},
 };
 use eframe::egui::{self, Button, Color32, Context, FontId, Rect, RichText, Ui, pos2, vec2};
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 const TEAL: Color32 = Color32::from_rgb(0, 102, 99);
 const INK: Color32 = Color32::from_rgb(23, 45, 56);
 const DESK: Color32 = Color32::from_rgb(225, 233, 233);
 const LESSON: &str = "从一段旧拱桥量出半径";
 const CHORD: &str = "圆与弦";
+const EDITION: &str = "Bridge editions";
 const MARGIN: f64 = 20.;
+
+enum EditionAction {
+    Columns(Columns),
+    WebScale(WebScale),
+    Relocate,
+    Export,
+    CopyPath,
+    OpenBrowser,
+}
+
+fn queue_copy_path(ctx: &Context, export: &ExportedHtml) -> Result<(), String> {
+    if !export.still_owned() {
+        return Err("export file is missing, moved or replaced; export again".into());
+    }
+    ctx.copy_text(export.copy_text());
+    Ok(())
+}
 
 fn configure(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::empty();
@@ -102,6 +121,9 @@ struct Reader {
     error: Option<String>,
     diagnostics: bool,
     detail: String,
+    edition: Option<EditionShowcase>,
+    export_path: String,
+    ui_message: String,
     launch: Instant,
     measure: Option<Measurement>,
 }
@@ -130,6 +152,9 @@ impl Reader {
             error: None,
             diagnostics: false,
             detail: String::new(),
+            edition: None,
+            export_path: "target/bridge-edition.html".to_string(),
+            ui_message: String::new(),
             launch,
             measure: timing.then(Measurement::default),
         }
@@ -150,6 +175,16 @@ impl Reader {
     }
 
     fn select(&mut self, name: &'static str) {
+        if self.title == EDITION
+            && name != EDITION
+            && let Some(edition) = self.edition.as_mut()
+        {
+            edition.deactivate();
+        }
+        if name == EDITION {
+            self.select_edition();
+            return;
+        }
         self.project = match name {
             LESSON => Project::new(chapter().join("chapter.typ"), Some(chapter())),
             CHORD => Project::new(chapter().join("../chord.typ"), None),
@@ -164,7 +199,198 @@ impl Reader {
         self.pages = 0;
         self.camera.zoom = 1.25;
         self.fit = false;
+        self.ui_message.clear();
         self.page(0);
+    }
+
+    fn select_edition(&mut self) {
+        if self.edition.is_none() {
+            match EditionShowcase::new() {
+                Ok(edition) => self.edition = Some(edition),
+                Err(error) => {
+                    self.ui_message = format!("Bridge edition failed: {error}");
+                    return;
+                }
+            }
+        }
+        let anchor = match self.edition.as_mut().unwrap().ensure_initial_layout() {
+            Ok(anchor) => anchor,
+            Err(error) => {
+                self.ui_message = format!("Bridge edition failed: {error}");
+                return;
+            }
+        };
+        let project = match self
+            .edition
+            .as_ref()
+            .and_then(|edition| edition.prepared())
+            .map(|prepared| prepared.project())
+        {
+            Some(project) => project,
+            None => return,
+        };
+        self.project = project;
+        self.text = Default::default();
+        self.title = EDITION;
+        self.pages = 0;
+        self.camera.zoom = 1.25;
+        self.fit = false;
+        self.ui_message = "Bridge edition: 1 column, Web 100%".to_string();
+        self.page(0);
+        if let Some(anchor) = anchor {
+            self.jump_to_anchor(anchor.page, anchor.point);
+        }
+    }
+
+    fn jump_to_anchor(&mut self, page: usize, point: (f32, f32)) {
+        if page == 0 {
+            return;
+        }
+        self.page(page as i64 - 1);
+        self.text.reveal = Some(point);
+    }
+
+    fn switch_edition_columns(&mut self, target: Columns) {
+        if self.title != EDITION {
+            return;
+        }
+        let outcome = match self.edition.as_mut() {
+            Some(edition) => edition.switch_columns(target),
+            None => return,
+        };
+        match outcome {
+            Ok(anchor) => {
+                let (project, message) = {
+                    let edition = self.edition.as_ref().unwrap();
+                    let project = edition.prepared().map(|prepared| prepared.project());
+                    let mut message = format!("Bridge edition: {}", edition.columns().label());
+                    if let Some(prepared) = edition.prepared() {
+                        message.push_str(&format!(", {} pages", prepared.pages));
+                    }
+                    if let Some(error) = edition.locate_error() {
+                        message.push_str(&format!("; bookmark: {error}; no jump"));
+                    }
+                    (project, message)
+                };
+                let Some(project) = project else { return };
+                // The old raster, text index, page number, coordinates and
+                // highlight are all dropped before any new page is requested.
+                self.host.invalidate();
+                self.text = Default::default();
+                self.pending = None;
+                self.requested = None;
+                self.texture.handle = None;
+                self.detail.clear();
+                self.error = None;
+                self.pages = 0;
+                self.size = None;
+                self.index = 0;
+                self.center = true;
+                self.camera.offset = [MARGIN; 2];
+                self.project = project;
+                self.ui_message = message;
+                if let Some(anchor) = anchor {
+                    self.jump_to_anchor(anchor.page, anchor.point);
+                } else {
+                    self.page(0);
+                }
+            }
+            Err(error) => {
+                self.ui_message = format!("Layout switch failed: {error}; previous layout kept");
+            }
+        }
+    }
+
+    fn set_edition_web_scale(&mut self, scale: WebScale) {
+        let Some(edition) = self.edition.as_mut() else {
+            return;
+        };
+        let changed = edition.set_web_scale(scale);
+        self.ui_message = if changed {
+            format!(
+                "Web {} ({} bytes); print layout and page unchanged",
+                scale.label(),
+                edition.web_bytes(scale)
+            )
+        } else {
+            format!("Web {} already selected", scale.label())
+        };
+    }
+
+    fn relocate_edition_quote(&mut self) {
+        let outcome = match self.edition.as_mut() {
+            Some(edition) => edition.resolve_current(),
+            None => return,
+        };
+        match outcome {
+            Ok(anchor) => {
+                self.ui_message = format!(
+                    "Verified {:?} at {}..{} on page {} ({} fragments)",
+                    anchor.quote,
+                    anchor.range.start,
+                    anchor.range.end,
+                    anchor.page,
+                    anchor.geometry.fragments.len()
+                );
+                self.jump_to_anchor(anchor.page, anchor.point);
+            }
+            Err(error) => {
+                self.ui_message = format!("Bookmark not mapped: {error}; no automatic jump");
+            }
+        }
+    }
+
+    fn export_bridge_html(&mut self, path: &Path) {
+        let Some(edition) = self.edition.as_mut() else {
+            return;
+        };
+        match edition.export_html(path) {
+            Ok(export) => {
+                self.export_path = export.copy_text();
+                self.ui_message = format!(
+                    "Exported {} bytes (Web {}) to {}",
+                    export.bytes(),
+                    export.web_scale().label(),
+                    export.path().display()
+                );
+            }
+            Err(error) => {
+                self.ui_message = format!("Export failed: {error}");
+            }
+        }
+    }
+
+    fn copy_edition_path(&mut self, ctx: &Context) {
+        let Some(export) = self.edition.as_ref().and_then(|edition| edition.export()) else {
+            self.ui_message = "No successful export to copy".to_string();
+            return;
+        };
+        match queue_copy_path(ctx, export) {
+            Ok(()) => {
+                self.ui_message = format!("Copy path requested: {}", export.copy_text());
+            }
+            Err(error) => {
+                self.ui_message = format!("Copy path refused: {error}");
+            }
+        }
+    }
+
+    fn open_edition_browser(&mut self) {
+        let Some(export) = self.edition.as_ref().and_then(|edition| edition.export()) else {
+            self.ui_message = "No successful export to open".to_string();
+            return;
+        };
+        match export.open_in_browser() {
+            Ok(()) => {
+                self.ui_message = format!(
+                    "Requested default browser handoff for {}",
+                    export.path().display()
+                );
+            }
+            Err(error) => {
+                self.ui_message = format!("Browser handoff failed: {error}");
+            }
+        }
     }
 
     fn controls(&mut self, ui: &mut Ui) {
@@ -181,7 +407,7 @@ impl Reader {
                             .strong(),
                     );
                     ui.add_space(12.);
-                    for name in [LESSON, CHORD, "Local"] {
+                    for name in [LESSON, CHORD, EDITION, "Local"] {
                         if name == "Local" && self.local.is_none() {
                             continue;
                         }
@@ -271,6 +497,7 @@ impl Reader {
                     });
                 });
             });
+        self.edition_toolbar(ui);
         let jump = egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(6)
@@ -287,6 +514,160 @@ impl Reader {
             ui.ctx().request_repaint();
         }
     }
+    fn edition_toolbar(&mut self, ui: &mut Ui) {
+        if self.title != EDITION {
+            return;
+        }
+        let Some(edition) = self.edition.as_ref() else {
+            return;
+        };
+        let columns = edition.columns();
+        let web_scale = edition.web_scale();
+        let verified = edition.verified().map(|anchor| {
+            format!(
+                "verified {} p{} ({:.1}, {:.1}) {} frags",
+                anchor.node_id,
+                anchor.page,
+                anchor.point.0,
+                anchor.point.1,
+                anchor.geometry.fragments.len()
+            )
+        });
+        let locate_error = edition.locate_error().map(|error| error.to_string());
+        let bookmark = edition.bookmark().map(|bookmark| {
+            format!(
+                "quote {:?} [{}..{}]",
+                bookmark.quote, bookmark.range.start, bookmark.range.end
+            )
+        });
+        let web_summary = format!(
+            "Web {}: {} B / {} B budget",
+            web_scale.label(),
+            edition.web_bytes(web_scale),
+            crate::edition::HTML_BUDGET_BYTES
+        );
+        let export = edition.export().map(|export| {
+            format!(
+                "export: {} B, Web {} (rev {}.{})",
+                export.bytes(),
+                export.web_scale().label(),
+                export.revision().0,
+                export.revision().1
+            )
+        });
+        let has_bookmark = edition.bookmark().is_some();
+        let has_export = edition.export().is_some();
+        let print_compiles = edition.print_compiles();
+        let generation = edition.layout_generation();
+        let parse_count = edition.parse_count();
+        let summary = edition.summary().clone();
+        let labels = edition
+            .prepared()
+            .map_or(0, |prepared| prepared.labels.len());
+        let export_path = &mut self.export_path;
+        let ui_message = self.ui_message.clone();
+        let mut action = None;
+        egui::Frame::new()
+            .fill(Color32::WHITE)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Print:").strong());
+                    for option in Columns::ALL {
+                        let active = columns == option;
+                        let button = Button::new(option.label()).fill(if active {
+                            TEAL
+                        } else {
+                            Color32::from_rgb(238, 243, 243)
+                        });
+                        if ui.add(button).clicked() && !active {
+                            action = Some(EditionAction::Columns(option));
+                        }
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Web:").strong());
+                    for option in WebScale::ALL {
+                        let active = web_scale == option;
+                        let button = Button::new(option.label()).fill(if active {
+                            TEAL
+                        } else {
+                            Color32::from_rgb(238, 243, 243)
+                        });
+                        if ui.add(button).clicked() && !active {
+                            action = Some(EditionAction::WebScale(option));
+                        }
+                    }
+                    ui.label(RichText::new(web_summary.clone()).size(13.));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Quote:").strong());
+                    ui.label(
+                        RichText::new(bookmark.unwrap_or_else(|| format!("default {DEFAULT_QUOTE:?}")))
+                            .size(13.),
+                    );
+                    if let Some(verified) = &verified {
+                        ui.label(RichText::new(verified).size(13.).color(TEAL));
+                    }
+                    if let Some(error) = &locate_error {
+                        ui.label(
+                            RichText::new(format!("not mapped: {error}; no automatic jump"))
+                                .size(13.)
+                                .color(Color32::from_rgb(143, 47, 22)),
+                        );
+                    }
+                    if ui
+                        .add_enabled(has_bookmark, Button::new("Re-locate quote"))
+                        .clicked()
+                    {
+                        action = Some(EditionAction::Relocate);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("HTML path:").strong());
+                    ui.add(egui::TextEdit::singleline(export_path).desired_width(280.));
+                    if ui.button("Export HTML").clicked() {
+                        action = Some(EditionAction::Export);
+                    }
+                    if ui
+                        .add_enabled(has_export, Button::new("Copy path"))
+                        .clicked()
+                    {
+                        action = Some(EditionAction::CopyPath);
+                    }
+                    if ui
+                        .add_enabled(has_export, Button::new("Open browser"))
+                        .clicked()
+                    {
+                        action = Some(EditionAction::OpenBrowser);
+                    }
+                    if let Some(export) = &export {
+                        ui.label(RichText::new(export).size(13.));
+                    }
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "parse {parse_count}, {} sections / {} IDs / {} inline / {} display, labels {labels}, print compiles {print_compiles}, layout generation {generation} | {ui_message}",
+                        summary.sections, summary.content_ids, summary.inline_math, summary.display_math
+                    ))
+                    .size(13.)
+                    .color(TEAL),
+                );
+            });
+        match action {
+            Some(EditionAction::Columns(columns)) => self.switch_edition_columns(columns),
+            Some(EditionAction::WebScale(scale)) => self.set_edition_web_scale(scale),
+            Some(EditionAction::Relocate) => self.relocate_edition_quote(),
+            Some(EditionAction::Export) => {
+                let path = self.export_path.trim().to_string();
+                self.export_bridge_html(Path::new(&path));
+            }
+            Some(EditionAction::CopyPath) => self.copy_edition_path(ui.ctx()),
+            Some(EditionAction::OpenBrowser) => self.open_edition_browser(),
+            None => {}
+        }
+    }
+
     fn position(&mut self, extent: [f64; 2]) {
         let Some((w, h)) = self.size else { return };
         let page = [f64::from(w), f64::from(h)];
@@ -448,6 +829,53 @@ impl Reader {
         Ok(())
     }
 
+    fn draw_edition_anchor(
+        &self,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        target: Rect,
+        view: Viewport,
+        origin: [f64; 2],
+    ) {
+        if self.title != EDITION || self.measure.is_some() {
+            return;
+        }
+        let Some(anchor) = self.edition.as_ref().and_then(|edition| edition.verified()) else {
+            return;
+        };
+        let physical = self.index as usize + 1;
+        let clipped = painter.with_clip_rect(target);
+        for fragment in &anchor.geometry.fragments {
+            if fragment.physical != physical {
+                continue;
+            }
+            let corners = [
+                fragment.quad.top_left,
+                fragment.quad.top_right,
+                fragment.quad.bottom_right,
+                fragment.quad.bottom_left,
+            ];
+            let points: Vec<egui::Pos2> = corners
+                .into_iter()
+                .map(|(x, y)| {
+                    let [ux, uy] = view.to_ui([x.into(), y.into()], origin);
+                    pos2(
+                        response.rect.min.x + ux as f32,
+                        response.rect.min.y + uy as f32,
+                    )
+                })
+                .collect();
+            let mut outline = points.clone();
+            outline.push(points[0]);
+            clipped.add(egui::Shape::convex_polygon(
+                points,
+                Color32::from_rgba_unmultiplied(0, 102, 99, 55),
+                egui::Stroke::new(1.5, TEAL),
+            ));
+            clipped.add(egui::Shape::line(outline, egui::Stroke::new(1.5, TEAL)));
+        }
+    }
+
     fn canvas(&mut self, ui: &mut Ui) {
         let dpr = f64::from(ui.pixels_per_point());
         let (response, painter) =
@@ -494,6 +922,7 @@ impl Reader {
                     self.text
                         .poll(ui, &mut self.host, &self.project, self.index);
                     self.text.overlay(&response, &painter, target, view, origin);
+                    self.draw_edition_anchor(&response, &painter, target, view, origin);
                 }
                 if let Some(p) = response.hover_pos().filter(|p| target.contains(*p)) {
                     ui.ctx().set_cursor_icon(if !self.text.left_pans() {
@@ -552,6 +981,21 @@ impl Reader {
                     if self.pending.is_none() && self.error.is_none() && self.requested.is_some() {
                         ui.label(&self.detail);
                         ui.label(&self.text.metrics);
+                        if let Some(edition) = &self.edition {
+                            ui.label(format!(
+                                "Bridge: {:?} pages={} compiles={} gen={} web={} html={} B source={}",
+                                edition.columns(),
+                                edition.prepared().map_or(0, |prepared| prepared.pages),
+                                edition.print_compiles(),
+                                edition.layout_generation(),
+                                edition.web_scale().label(),
+                                edition.web_bytes(edition.web_scale()),
+                                edition.prepared().map_or(0, |prepared| prepared.typst_source_bytes),
+                            ));
+                            if let Some(error) = edition.locate_error() {
+                                ui.label(format!("Bookmark error: {error}"));
+                            }
+                        }
                     }
                 });
         }
@@ -572,10 +1016,11 @@ impl eframe::App for Reader {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.texture.handle = None;
+        let stats = self.host.shutdown();
+        self.edition = None;
         println!(
-            "Close: {} uploads, page handle released, worker joined: {:?}",
+            "Close: {} uploads, page handle released, worker joined: {stats:?}",
             self.texture.uploads,
-            self.host.shutdown()
         );
     }
 }
@@ -656,12 +1101,245 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.fonts_mut(|fonts| {
                 let font = FontId::proportional(16.);
-                let controls = "Local InkFacet Diagnostics Hide details Prev Next Fit width Reset - + / 0123456789%";
-                for text in [LESSON, CHORD, controls] {
+                let controls = "Local InkFacet Diagnostics Hide details Prev Next Fit width Reset - + / 0123456789% Print: Web: 1 column 2 columns 100% 150% 200% Quote: Re-locate quote HTML path: Export HTML Copy path Open browser Bridge editions";
+                for text in [LESSON, CHORD, EDITION, DEFAULT_QUOTE, controls] {
                     assert!(fonts.has_glyphs(&font,text),"{text}");
                 }
             });
         });
         output.textures_delta.clear();
+    }
+
+    fn tick(ctx: &Context, reader: &mut Reader) -> Vec<egui::OutputCommand> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(920., 820.))),
+            events: vec![egui::Event::PointerMoved(pos2(20., 20.))],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            reader.controls(ui);
+            reader.canvas(ui);
+        });
+        output.textures_delta.set.clear();
+        output.textures_delta.free.clear();
+        std::mem::take(&mut output.platform_output.commands)
+    }
+
+    fn wait_uploads(ctx: &Context, reader: &mut Reader, count: usize) {
+        let start = Instant::now();
+        while reader.texture.uploads != count {
+            let _ = tick(ctx, reader);
+            assert!(reader.error.is_none(), "{:?}", reader.error);
+            assert!(start.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn wait_text_index(ctx: &Context, reader: &mut Reader) {
+        let start = Instant::now();
+        while !reader.text.indexed() {
+            let _ = tick(ctx, reader);
+            assert!(start.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn edition_test_dir() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "inkfacet-viewer-app-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn bridge_edition_switches_layouts_web_scales_exports_and_copies_isolated() {
+        use inkfacet_import_typst::text_query::Precision;
+        let ctx = Context::default();
+        configure(&ctx);
+        let project = Project::new(chapter().join("chapter.typ"), Some(chapter()));
+        let mut reader = Reader::new(&ctx, project, false, false, Instant::now());
+        wait_uploads(&ctx, &mut reader, 1);
+
+        reader.select(EDITION);
+        assert!(reader.texture.handle.is_none());
+        wait_uploads(&ctx, &mut reader, 2);
+        assert_eq!(reader.title, EDITION);
+        assert_eq!(reader.pages, 5);
+        wait_text_index(&ctx, &mut reader);
+        assert!(reader.text.indexed());
+        let (old_anchor, old_generation, old_temp, old_handle, old_uploads) = {
+            let edition = reader.edition.as_ref().unwrap();
+            (
+                edition.verified().unwrap().clone(),
+                edition.layout_generation(),
+                edition.prepared().unwrap().temp_path().to_path_buf(),
+                reader.texture.handle.as_ref().unwrap().id(),
+                reader.texture.uploads,
+            )
+        };
+        assert_eq!(old_anchor.columns, Columns::One);
+        assert_eq!(old_anchor.node_id, crate::edition::DEFAULT_NODE);
+        assert_eq!(old_anchor.quote, DEFAULT_QUOTE);
+        assert_eq!(old_anchor.geometry.precision, Precision::Exact);
+        assert!(!old_anchor.geometry.fragments.is_empty());
+        assert!(old_temp.is_file());
+
+        reader.switch_edition_columns(Columns::Two);
+        assert!(
+            reader.texture.handle.is_none(),
+            "old frame was not discarded"
+        );
+        assert!(!reader.text.indexed(), "old text index was not discarded");
+        assert_eq!(reader.pages, 0);
+        assert_eq!(reader.size, None);
+        assert_eq!(reader.pending, None);
+        assert_eq!(reader.requested, None);
+        assert_eq!(reader.texture.uploads, old_uploads);
+        let new_anchor = {
+            let edition = reader.edition.as_ref().unwrap();
+            let anchor = edition.verified().cloned().unwrap();
+            assert_eq!(anchor.columns, Columns::Two);
+            assert_eq!(anchor.node_id, crate::edition::DEFAULT_NODE);
+            assert_eq!(anchor.quote, DEFAULT_QUOTE);
+            assert_eq!(anchor.layout_generation, old_generation + 1);
+            assert_ne!(anchor.geometry.fragments, old_anchor.geometry.fragments);
+            assert_ne!(anchor.point, old_anchor.point);
+            assert_eq!(edition.locate_error(), None);
+            anchor
+        };
+        wait_uploads(&ctx, &mut reader, old_uploads + 1);
+        assert_eq!(reader.pages, 4);
+        assert_eq!(reader.index, new_anchor.page as i64 - 1);
+        assert!(!old_temp.exists(), "old generated source was not cleaned");
+        assert!(!old_temp.parent().unwrap().exists());
+        let new_temp = reader
+            .edition
+            .as_ref()
+            .unwrap()
+            .prepared()
+            .unwrap()
+            .temp_path()
+            .to_path_buf();
+        assert_ne!(new_temp, old_temp);
+        assert!(new_temp.is_file());
+        assert_ne!(
+            reader.texture.handle.as_ref().unwrap().id(),
+            old_handle,
+            "old page texture handle was reused"
+        );
+
+        let project_snapshot = reader.project.clone();
+        let uploads = reader.texture.uploads;
+        let pages = reader.pages;
+        let index = reader.index;
+        let (generation, compiles, verified) = {
+            let edition = reader.edition.as_ref().unwrap();
+            (
+                edition.layout_generation(),
+                edition.print_compiles(),
+                edition.verified().cloned(),
+            )
+        };
+        let handle_id = reader.texture.handle.as_ref().unwrap().id();
+        for scale in [
+            WebScale::Percent150,
+            WebScale::Percent200,
+            WebScale::Percent100,
+        ] {
+            reader.set_edition_web_scale(scale);
+            assert_eq!(reader.edition.as_ref().unwrap().web_scale(), scale);
+            assert_eq!(reader.project, project_snapshot);
+            assert_eq!(reader.texture.uploads, uploads);
+            for _ in 0..2 {
+                let _ = tick(&ctx, &mut reader);
+            }
+            assert_eq!(reader.texture.uploads, uploads);
+            assert_eq!(reader.pages, pages);
+            assert_eq!(reader.index, index);
+            assert_eq!(reader.texture.handle.as_ref().unwrap().id(), handle_id);
+            let edition = reader.edition.as_ref().unwrap();
+            assert_eq!(edition.layout_generation(), generation);
+            assert_eq!(edition.print_compiles(), compiles);
+            assert_eq!(edition.verified(), verified.as_ref());
+            assert_eq!(edition.prepared().unwrap().temp_path(), new_temp);
+            assert_eq!(
+                edition.web_bytes(scale),
+                edition.web_html(scale).source.len()
+            );
+        }
+
+        drop(project_snapshot);
+        let root = edition_test_dir();
+        let export_path = root.join("bridge edition.html");
+        reader.export_bridge_html(&export_path);
+        let export = reader.edition.as_ref().unwrap().export().unwrap().clone();
+        assert_eq!(export.path(), export_path.as_path());
+        assert!(export.still_owned());
+        assert_eq!(
+            export.bytes(),
+            reader
+                .edition
+                .as_ref()
+                .unwrap()
+                .current_web_html()
+                .source
+                .len()
+        );
+        assert_eq!(
+            std::fs::read(&export_path).unwrap(),
+            reader
+                .edition
+                .as_ref()
+                .unwrap()
+                .current_web_html()
+                .source
+                .as_bytes()
+        );
+        let sentinel = root.join("sentinel.html");
+        std::fs::write(&sentinel, b"keep").unwrap();
+        reader.export_bridge_html(&sentinel);
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+        assert!(
+            reader.ui_message.contains("Export failed"),
+            "{}",
+            reader.ui_message
+        );
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            reader.copy_edition_path(ui.ctx());
+        });
+        let commands = std::mem::take(&mut output.platform_output.commands);
+        assert!(commands.iter().any(|command| {
+            matches!(command, egui::OutputCommand::CopyText(text) if text == &export.copy_text())
+        }));
+        let handoff = export.browser_handoff().unwrap();
+        assert_eq!(handoff.program(), crate::edition::browser_program());
+        assert_eq!(handoff.argument(), export_path.as_path());
+        assert!(reader.ui_message.contains("Copy path requested"));
+
+        reader.select(LESSON);
+        assert!(reader.edition.as_ref().unwrap().prepared().is_none());
+        assert!(reader.texture.handle.is_none());
+        wait_uploads(&ctx, &mut reader, uploads + 1);
+        assert_eq!(reader.pages, 5);
+        assert!(
+            !new_temp.exists(),
+            "edition temp survived leaving the sample"
+        );
+        assert_eq!(reader.edition.as_ref().unwrap().parse_count(), 1);
+        let lessons_compiles = reader.edition.as_ref().unwrap().print_compiles();
+        reader.select(EDITION);
+        assert_eq!(reader.edition.as_ref().unwrap().parse_count(), 1);
+        wait_uploads(&ctx, &mut reader, uploads + 2);
+        assert_eq!(reader.pages, 5);
+        assert_eq!(
+            reader.edition.as_ref().unwrap().print_compiles(),
+            lessons_compiles + 1
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

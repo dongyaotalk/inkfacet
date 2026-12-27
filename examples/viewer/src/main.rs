@@ -1,5 +1,7 @@
 #[cfg(feature = "desktop")]
 mod app;
+#[cfg(feature = "desktop")]
+mod edition;
 mod host;
 #[cfg(feature = "desktop")]
 mod interaction;
