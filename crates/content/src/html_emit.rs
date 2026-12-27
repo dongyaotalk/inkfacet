@@ -168,13 +168,13 @@ fn emit(
     )?;
     writeln!(
         source,
-        ".formula {{ padding: 0.75rem 0.9rem; border-left: 0.2rem solid {}; background: {}; }}",
+        ".formula {{ box-sizing: border-box; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; padding: 0.75rem 0.9rem; border-left: 0.2rem solid {}; background: {}; }}",
         theme.accent_color.css_hex(),
         theme.background.css_hex()
     )?;
     writeln!(
         source,
-        ".formula math {{ display: block; color: {}; font-family: {}; font-size: {}pt; }}",
+        ".formula math {{ display: block; width: max-content; min-width: 100%; max-width: none; color: {}; font-family: {}; font-size: {}pt; }}",
         theme.text_color.css_hex(),
         css_font_family(&theme.formula_family, "math"),
         number(theme.body_size_pt)
@@ -252,7 +252,7 @@ fn emit(
                     let alt = escape_attr(&formula.alt);
                     writeln!(
                         source,
-                        "<figure id=\"{id}\" class=\"formula\" data-content-id=\"{id}\"><math display=\"block\" aria-label=\"{alt}\">{}</math><span class=\"formula-alt\">{}</span></figure>",
+                        "<figure id=\"{id}\" class=\"formula\" tabindex=\"0\" data-content-id=\"{id}\"><math display=\"block\" aria-label=\"{alt}\">{}</math><span class=\"formula-alt\">{}</span></figure>",
                         mathml(&formula.expr),
                         escape_html(&formula.alt)
                     )?;
@@ -280,7 +280,7 @@ fn inline_html(inlines: &[Inline]) -> impl fmt::Display {
                 Inline::Text { text, .. } => write!(f, "{}", escape_html(text))?,
                 Inline::Reference { label, target, .. } => write!(
                     f,
-                    "<a href=\"#{}\">{}</a>",
+                    "<a href=\"#{}\" tabindex=\"0\">{}</a>",
                     escape_attr(target.as_str()),
                     escape_html(label)
                 )?,

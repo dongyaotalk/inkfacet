@@ -775,6 +775,15 @@ fn exports_inline_math_in_both_editions_at_print_and_web_scales() {
     assert!(scaled.contains("font-size: 18pt"));
     assert!(scaled.contains("font-size: 30pt"));
     assert!(scaled.contains("font-size: 15pt"));
+    assert!(scaled.contains(
+        ".formula { box-sizing: border-box; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain;"
+    ));
+    assert!(scaled.contains(
+        ".formula math { display: block; width: max-content; min-width: 100%; max-width: none;"
+    ));
+    assert!(!scaled.contains("overflow: hidden"));
+    assert!(!scaled.contains("text-overflow:"));
+    assert!(!scaled.contains("transform: scale"));
     assert_eq!(
         scaled.matches("<math display=\"inline\"").count(),
         html.matches("<math display=\"inline\"").count()

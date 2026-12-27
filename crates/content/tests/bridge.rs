@@ -1335,6 +1335,69 @@ fn bridge_bookmarks_survive_layouts_scaling_measurements_and_insertion() {
     }
 }
 
+#[test]
+fn bridge_web_html_contains_local_formula_scrolling_without_clipping_or_shrinking() {
+    let document = parse(BRIDGE).expect("bridge parses");
+    let base_theme = Theme::default();
+    for (factor, sizes) in [
+        (1.0, ["12pt", "20pt", "10pt"]),
+        (1.5, ["18pt", "30pt", "15pt"]),
+        (2.0, ["24pt", "40pt", "20pt"]),
+    ] {
+        let theme = base_theme.scaled(factor).expect("valid theme scale");
+        let html = emit_html(&document, &theme, &LayoutProfile::web(720)).expect("bridge HTML");
+        assert_eq!(html.source.matches("<section ").count(), 6);
+        assert_eq!(html.source.matches("<math display=\"inline\"").count(), 18);
+        assert_eq!(html.source.matches("<math display=\"block\"").count(), 5);
+        assert_eq!(html.source.matches("<math ").count(), 23);
+        assert_eq!(html.source.matches("class=\"formula\"").count(), 5);
+        assert_eq!(
+            html.source.matches("<span class=\"formula-alt\">").count(),
+            5
+        );
+        assert!(!html.source.contains("<img"));
+        assert!(html.source.contains(
+            ".formula { box-sizing: border-box; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain;"
+        ));
+        assert!(html.source.contains(
+            ".formula math { display: block; width: max-content; min-width: 100%; max-width: none;"
+        ));
+        assert!(html.source.contains(&format!("font-size: {};", sizes[0])));
+        assert!(html.source.contains(&format!("font-size: {};", sizes[1])));
+        assert!(html.source.contains(&format!("font-size: {};", sizes[2])));
+        for forbidden in [
+            "overflow: hidden",
+            "overflow-x: hidden",
+            "overflow: clip",
+            "text-overflow:",
+            "transform: scale",
+            "zoom:",
+        ] {
+            assert!(
+                !html.source.contains(forbidden),
+                "unexpected clipping or shrinking CSS {forbidden:?}"
+            );
+        }
+        let ids: HashSet<_> = html
+            .source
+            .split(" id=\"")
+            .skip(1)
+            .map(|tail| tail.split('"').next().unwrap().to_string())
+            .collect();
+        assert_eq!(ids.len(), 41, "35 content IDs plus 6 heading IDs");
+        for (section_id, title) in SECTION_TITLES {
+            assert!(ids.contains(section_id));
+            assert!(html.source.contains(&format!(
+                "<section id=\"{section_id}\" data-content-id=\"{section_id}\" aria-labelledby=\"_if_heading_{section_id}\">"
+            )));
+            assert!(
+                html.source
+                    .contains(&format!("<h2 id=\"_if_heading_{section_id}\">{title}</h2>"))
+            );
+        }
+    }
+}
+
 trait LocatedSlice {
     fn text_slice<'a>(&self, map: &'a inkfacet_content::LayoutMap) -> Option<&'a str>;
 }
