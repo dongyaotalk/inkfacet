@@ -4,6 +4,7 @@
 
 ### Added
 
+- **`inkfacet-import-typst`** adds `Document::page_size_pt`, `page_text` and `page_text_with_limits`. The optional [page index](docs/decisions/0017-page-text-index.md) owns shaped UTF-8, glyph clusters, selection bands, outline bounds and label fragments. It reports incomplete evidence and rejects mixed layout snapshots. Existing drawing and anchor APIs remain unchanged.
 - [Optional desktop preview](examples/viewer/README.md) with page navigation, drag, pointer zoom, fit, reset and diagnostics. The isolated example presents CPU pixels in one egui texture through Glow. Its terminal mode still runs without the desktop feature.
 - [Headless viewer example](examples/viewer/README.md) with an isolated lockfile, a single rendering worker, replaceable requests, checked logical-to-device coordinates, stale-reply tests and a separate Linux workflow.
 - **`inkfacet-scene`** — an owned, backend-independent `PageScene`: straight sRGB colors, premultiplied RGBA8 images, affine groups, recursive clips, curve/circle/polyline geometry, fill and solid-stroke styles, positioned glyph runs and nearest/smooth image items. `Request::target` rounds each scaled dimension once, validates nonempty in-page regions and rejects invalid geometry or excess target pixels before any target allocation. `Error::Cancelled` reports cooperative cancellation as `"render cancelled"`.
