@@ -7,6 +7,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
 pub const CACHE_BYTES: u64 = 2 << 20;
@@ -47,7 +48,16 @@ pub struct Key {
     max_pixels: u64,
 }
 
+struct Job {
+    key: Key,
+    input: Instant,
+    started: Instant,
+}
+
 pub struct Display {
+    pub size: (f32, f32),
+    // Submission, dequeue, start of draw, committed pixels.
+    pub marks: [Instant; 4],
     pub pages: usize,
     pub region: Region,
     pub raster: Raster,
@@ -72,7 +82,7 @@ pub struct Stats {
 #[derive(Default)]
 struct Slots {
     latest: Option<Key>,
-    pending: Option<Key>,
+    pending: Option<(Key, Instant)>,
     busy: bool,
     ticket: Option<Ticket>,
     ready: Option<(Key, Result<Display, String>)>,
@@ -106,20 +116,25 @@ impl Slots {
 struct Mailbox {
     slots: Mutex<Slots>,
     changed: Condvar,
+    wake: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Mailbox {
-    fn next(&self) -> Option<Key> {
+    fn next(&self) -> Option<Job> {
         let mut s = self
             .changed
             .wait_while(self.slots.lock().unwrap(), |s| {
                 !s.closed && s.pending.is_none()
             })
             .unwrap();
-        let key = s.pending.take()?;
+        let (key, input) = s.pending.take()?;
         s.busy = true;
         s.sample();
-        Some(key)
+        Some(Job {
+            key,
+            input,
+            started: Instant::now(),
+        })
     }
 
     fn current(&self, key: &Key) -> bool {
@@ -137,7 +152,8 @@ impl Mailbox {
             }
             s.ready = Some((key.clone(), output));
             s.sample();
-            self.changed.notify_all();
+            drop(s);
+            self.notify();
         } else {
             // Errors have exactly the same freshness requirement as pixels.
             s.stats.discarded += 1;
@@ -148,7 +164,16 @@ impl Mailbox {
         let mut s = self.slots.lock().unwrap();
         s.closed = true;
         s.invalidate();
+        drop(s);
+        self.notify();
+    }
+
+    // A UI callback may take its own locks.
+    fn notify(&self) {
         self.changed.notify_all();
+        if let Some(wake) = &self.wake {
+            wake();
+        }
     }
 }
 
@@ -164,7 +189,22 @@ impl Host {
     }
 
     fn start(hook: impl FnMut(Stage) + Send + 'static) -> Self {
-        let shared = Arc::new(Mailbox::default());
+        Self::spawn(hook, None)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn with_wake(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::spawn(|_| {}, Some(Box::new(wake)))
+    }
+
+    fn spawn(
+        hook: impl FnMut(Stage) + Send + 'static,
+        wake: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        let shared = Arc::new(Mailbox {
+            wake,
+            ..Default::default()
+        });
         let queue = shared.clone();
         let worker = thread::spawn(move || {
             // Wake a waiting consumer even if the worker unwinds.
@@ -191,6 +231,7 @@ impl Host {
         view: Viewport,
         max_pixels: u64,
     ) -> Result<Key, String> {
+        let input = Instant::now();
         let key = Key {
             worker: self.worker.as_ref().ok_or("worker closed")?.thread().id(),
             project: project.clone(),
@@ -209,34 +250,48 @@ impl Host {
         self.serial = key.serial;
         s.invalidate();
         s.latest = Some(key.clone());
-        s.pending = Some(key.clone());
+        s.pending = Some((key.clone(), input));
         s.sample();
         self.shared.changed.notify_all();
         Ok(key)
     }
 
-    // Blocking is only for this terminal probe. Key validation and consumption
-    // are one operation, even when a previous result was already waiting.
+    // Terminal callers may wait. A window only polls on a repaint.
     pub fn receive(&self, key: &Key) -> Result<Display, String> {
-        let mut s = self
-            .shared
-            .changed
-            .wait_while(self.shared.slots.lock().unwrap(), |s| {
-                s.latest.as_ref() == Some(key) && s.ready.is_none()
-            })
-            .unwrap();
+        let mut slots = self.shared.slots.lock().unwrap();
+        loop {
+            if let Some(display) = Self::take(&mut slots, key)? {
+                return Ok(display);
+            }
+            slots = self.shared.changed.wait(slots).unwrap();
+        }
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub fn poll(&self, key: &Key) -> Result<Option<Display>, String> {
+        Self::take(&mut self.shared.slots.lock().unwrap(), key)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn invalidate(&self) {
+        self.shared.slots.lock().unwrap().invalidate();
+    }
+
+    fn take(s: &mut Slots, key: &Key) -> Result<Option<Display>, String> {
         if s.closed {
             return Err("worker closed".into());
         }
-        if s.latest.as_ref() != Some(key) || !matches!(&s.ready, Some((k,_)) if k == key) {
+        if s.latest.as_ref() != Some(key) || s.ready.as_ref().is_some_and(|(k, _)| k != key) {
             return Err("superseded request".into());
         }
+        let Some((_, result)) = s.ready.take() else {
+            return Ok(None);
+        };
         s.latest = None;
-        let (_, result) = s.ready.take().unwrap();
         if result.is_ok() {
             s.stats.delivered += 1;
         }
-        result
+        result.map(Some)
     }
 
     pub fn shutdown(&mut self) -> Stats {
@@ -264,9 +319,9 @@ enum Stage {
 }
 
 fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
-    let Some(mut key) = queue.next() else { return };
+    let Some(mut job) = queue.next() else { return };
     'document: loop {
-        let project = key.project.clone();
+        let project = job.key.project.clone();
         let (path, fonts) = project.source.as_ref();
         let options = Options {
             font_dir: fonts.clone(),
@@ -278,9 +333,9 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
             .map(|doc| doc.warnings.clone().into())
             .unwrap_or_default();
         'page: loop {
-            let physical = key.physical;
+            let physical = job.key.physical;
             let prepared = document.as_ref().map_err(Clone::clone).and_then(|doc| {
-                if !queue.current(&key) {
+                if !queue.current(&job.key) {
                     return Err("superseded during compilation".into());
                 }
                 let scene = doc
@@ -300,18 +355,18 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
             loop {
                 let output = match &mut session {
                     Ok((session, size, pages)) => {
-                        draw(queue, &key, session, *size, *pages, &warnings, &mut hook)
+                        draw(queue, &job, session, *size, *pages, &warnings, &mut hook)
                     }
                     Err(error) => Err((*error).clone()),
                 };
                 hook(Stage::BeforeDelivery);
-                queue.finish(&key, output);
+                queue.finish(&job.key, output);
                 let Some(next) = queue.next() else { return };
-                key = next;
-                if key.project != project {
+                job = next;
+                if job.key.project != project {
                     continue 'document;
                 }
-                if key.physical != physical || prepared.is_err() {
+                if job.key.physical != physical || prepared.is_err() {
                     continue 'page;
                 }
             }
@@ -321,13 +376,15 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
 
 fn draw(
     queue: &Mailbox,
-    key: &Key,
+    job: &Job,
     session: &mut Session<'_>,
     size: (f32, f32),
     pages: usize,
     warnings: &Arc<[String]>,
     hook: &mut impl FnMut(Stage),
 ) -> Result<Display, String> {
+    let key = &job.key;
+    let drawing = Instant::now();
     let request = key
         .view
         .request(size, key.max_pixels)
@@ -351,6 +408,8 @@ fn draw(
     let frame = session.commit(&ticket, frame).map_err(|e| e.to_string())?;
     hook(Stage::Committed);
     Ok(Display {
+        size,
+        marks: [job.input, job.started, drawing, Instant::now()],
         warnings: warnings.clone(),
         pages,
         region: request.region.expect("viewport is clipped"),
@@ -379,6 +438,22 @@ mod tests {
     }
 
     const PIXELS: u64 = 256 * 256;
+
+    #[test]
+    fn polling_never_delivers_an_old_page_or_scale() {
+        let mut host = Host::new();
+        let p = lesson();
+        let old = submit(&mut host, &p, 0);
+        wait_until_ready(&host);
+        let current = submit(&mut host, &p, 1);
+        assert!(host.poll(&old).is_err());
+        let mut wrong = current.clone();
+        wrong.view = Viewport::new(2., 1., [200., 200., 456., 456.]).unwrap();
+        assert!(host.poll(&wrong).is_err());
+        wait_until_ready(&host);
+        assert_eq!(host.poll(&current).unwrap().unwrap().generation, 1);
+        assert!(host.poll(&current).is_err());
+    }
 
     fn submit(host: &mut Host, project: &Project, index: i64) -> Key {
         host.submit(project, index, view(), PIXELS).unwrap()

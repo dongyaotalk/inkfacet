@@ -65,12 +65,13 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 
 Open `target/chord-note.html` and follow the link to the second section to see why the chord measures 8 cm. Expand the measurement note in the first section. In `target/chord-note.png` the same note appears as a footnote beneath the two columns. Choose two new filenames to run the command again.
 
-### Run the headless viewer example
+### Try the viewer
 
-Follow the [standalone Rust example](examples/viewer/README.md) to render a 512 × 512 viewport on each page of the five-page chapter at two scales. The terminal reports the first frame, clipped dimensions, retained bytes and request counters. The example has its own lockfile and opens no window.
+The [standalone Rust example](examples/viewer/README.md) uses the same CPU renderer in two modes. The first command prints ten bounded views of the five-page chapter without opening a window. The second opens the chapter in a native egui window. Turn to page 4, try 125% and 200%, then drag and zoom around a point. Switch to 圆与弦 for the diagram. Glow presents the pixels. The CLI has no window dependencies.
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml -- --headless
+CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
 ```
 
 ## Choose an entry point

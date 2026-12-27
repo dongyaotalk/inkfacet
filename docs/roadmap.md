@@ -22,9 +22,9 @@ PDF and LaTeX input, EPUB, other raster backends and reader integration are sepa
 
 [B2](../crates/render-cpu/tests/geometry.rs) covers transformed clips, curves, fill rules, solid stroke styles and transparent image composition.
 
-## Headless viewer example
+## Viewer example
 
-The [isolated host](../examples/viewer/README.md) exercises the public Rust API with the five-page chapter and chord diagram. [Acceptance evidence](decisions/viewer-example.md) includes two-scale crop comparisons, cancellation during request replacement, late replies after a session change, shutdown and direct versus queued timings. Its [Linux checks](../.github/workflows/viewer.yml) cover the example and its dependency policy. Desktop interaction and on-screen latency remain unverified.
+The [isolated host](../examples/viewer/README.md) exercises the public Rust API with the five-page chapter and chord diagram. [Acceptance evidence](decisions/viewer-example.md) includes two-scale crop comparisons, cancellation during request replacement, late replies after a session change, shutdown and direct versus queued timings. The optional [desktop preview](../examples/viewer/src/app.rs) adds native navigation, pan, zoom and diagnostics. Its [Linux checks](../.github/workflows/viewer.yml) build the desktop option, exercise window-free tests and audit all features. Native interaction requires a separate desktop run. The measured endpoint is texture submission. Display latency remains unverified.
 
 ## Initial contributions
 
