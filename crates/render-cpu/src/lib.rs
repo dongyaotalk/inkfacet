@@ -359,6 +359,20 @@ fn draw(
                 }
                 canvas.fill_path(shape, &paint(*color), *rule, t, mask);
             }
+            Command::GradientFill(command) => {
+                let b = bounds(&command.shape, ts)?;
+                if b.right() < -1.
+                    || b.bottom() < -1.
+                    || b.left() > canvas.width() as f32 + 1.
+                    || b.top() > canvas.height() as f32 + 1.
+                {
+                    continue;
+                }
+                // tiny-skia transforms the path AND analytic shader by ts.
+                // The prepared shader already includes its local map; no
+                // extra container Pixmap or per-tile gradient reset.
+                canvas.fill_path(&command.shape, &command.paint, command.rule, ts, mask);
+            }
             Command::Glyph(glyph) => {
                 let t = ts.pre_concat(glyph.placement);
                 let b = bounds(&glyph.shape, t)?;

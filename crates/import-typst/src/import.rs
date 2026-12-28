@@ -1,10 +1,10 @@
 //! Copy one complete physical page. All upstream handles stay in this module.
-use crate::{Document, Error};
+use crate::{Document, Error, geometry::Container};
 use inkfacet_scene::{self as scene, Affine, Item, PageScene, Rule};
 use std::collections::HashMap;
 use typst::{
     foundations::Bytes,
-    layout::{Frame, FrameItem, Point},
+    layout::{Frame, FrameItem, FrameKind, Point, Transform},
     text::{Font, TextItem},
 };
 
@@ -100,6 +100,7 @@ pub(super) struct Builder {
     pub scene: PageScene,
     fonts: HashMap<Font, usize>,
     pub images: HashMap<Bytes, usize>,
+    pub gradient_stops: usize,
 }
 
 impl Document {
@@ -111,6 +112,9 @@ impl Document {
             path: "page".into(),
         };
         let background = match page.fill_or_white() {
+            Some(typst::visualize::Paint::Gradient(_)) => {
+                return Err(root.unsupported("page background gradient"));
+            }
             Some(p) => crate::geometry::solid(&p, &root)?,
             None => [0; 4],
         };
@@ -126,8 +130,9 @@ impl Document {
             counts: Counts::default(),
             fonts: HashMap::new(),
             images: HashMap::new(),
+            gradient_stops: 0,
         };
-        b.scene.items = b.walk(&page.frame, &root, 0, 0)?;
+        b.scene.items = b.walk(&page.frame, &root, 0, 0, Container::new(page.frame.size()))?;
         b.scene
             .validate()
             .map_err(|e| root.error(Problem::Invalid(e.to_string())))?;
@@ -145,6 +150,7 @@ impl Builder {
         parent: &Location,
         depth: usize,
         clips: usize,
+        container: Container,
     ) -> Result<Vec<Item>, Error> {
         let mut out = Vec::new();
         for (i, (pos, item)) in frame.items().enumerate() {
@@ -173,6 +179,12 @@ impl Builder {
                         (pos.x + t.tx).to_pt() as f32,
                         (pos.y + t.ty).to_pt() as f32,
                     ]);
+                    let child_container = match g.frame.kind() {
+                        FrameKind::Hard => Container::new(g.frame.size()),
+                        FrameKind::Soft => {
+                            container.child(Transform::translate(pos.x, pos.y).pre_concat(t))
+                        }
+                    };
                     let items = if let Some(clip) = &g.clip {
                         if clips >= 8 {
                             return Err(at.error(Problem::Limit {
@@ -185,15 +197,15 @@ impl Builder {
                         let path = self.curve(clip, Point::zero(), Rule::NonZero, &at)?;
                         vec![Item::Clip(
                             path,
-                            self.walk(&g.frame, &at, depth + 1, clips + 1)?,
+                            self.walk(&g.frame, &at, depth + 1, clips + 1, child_container)?,
                         )]
                     } else {
-                        self.walk(&g.frame, &at, depth + 1, clips)?
+                        self.walk(&g.frame, &at, depth + 1, clips, child_container)?
                     };
                     out.push(Item::Group { transform, items });
                 }
                 FrameItem::Text(t) => out.push(self.text(t, *pos, &at)?),
-                FrameItem::Shape(s, _) => self.shape(s, *pos, &at, &mut out)?,
+                FrameItem::Shape(s, _) => self.shape(s, *pos, container, &at, &mut out)?,
                 FrameItem::Image(img, dimensions, _) => {
                     out.push(self.image(img, *pos, *dimensions, &at)?)
                 }
@@ -214,6 +226,9 @@ impl Builder {
         )?;
         if t.stroke.is_some() {
             return Err(at.unsupported("text stroke"));
+        }
+        if matches!(t.fill, typst::visualize::Paint::Gradient(_)) {
+            return Err(at.unsupported("text gradient"));
         }
         let color = crate::geometry::solid(&t.fill, at)?;
         let face = t.font.ttf();
@@ -275,5 +290,76 @@ impl Builder {
             color,
             glyphs,
         })
+    }
+}
+
+#[cfg(test)]
+mod gradient_negative_rect {
+    use super::*;
+    use typst::{
+        foundations::Smart,
+        layout::{Abs, Angle, Ratio, Size},
+        visualize::{
+            Color, ColorSpace, Geometry, Gradient, LinearGradient, Paint, ProcessColorSpace,
+            RelativeTo,
+        },
+    };
+    #[test]
+    fn resolved_negative_rect_mirrors_self_gradient_from_original_corner() {
+        let mut b = Builder {
+            counts: Counts::default(),
+            limits: ImportLimits::default(),
+            scene: PageScene {
+                size: (120., 80.),
+                background: [255; 4],
+                items: vec![],
+                fonts: vec![],
+                images: vec![],
+            },
+            fonts: HashMap::new(),
+            images: HashMap::new(),
+            gradient_stops: 0,
+        };
+        let g = Gradient::Linear(std::sync::Arc::new(LinearGradient {
+            stops: vec![(Color::BLACK, Ratio::zero()), (Color::WHITE, Ratio::one())],
+            angle: Angle::zero(),
+            space: ColorSpace::Process(ProcessColorSpace::Srgb),
+            relative: Smart::Custom(RelativeTo::Self_),
+            anti_alias: true,
+        }));
+        let shape =
+            Geometry::Rect(Size::new(Abs::pt(-80.), Abs::pt(40.))).filled(Paint::Gradient(g));
+        let mut items = vec![];
+        b.shape(
+            &shape,
+            Point::new(Abs::pt(100.), Abs::pt(20.)),
+            Container::new(Size::new(Abs::pt(120.), Abs::pt(80.))),
+            &Location {
+                page: 1,
+                path: "raw rect".into(),
+            },
+            &mut items,
+        )
+        .unwrap();
+        let Item::GradientFill(_, mapped) = &items[0] else {
+            panic!("gradient lost");
+        };
+        assert_eq!(mapped.transform.0, [-80., 0., 0., 40., 100., 20.]);
+        b.scene.items = items;
+        let page = inkfacet_render_cpu::PreparedPage::new(&b.scene).unwrap();
+        for scale in [1.25, 2.] {
+            let r = page
+                .render(scene::Request {
+                    scale,
+                    ..Default::default()
+                })
+                .unwrap();
+            let at = |x: f32| {
+                r.pixels().as_chunks::<4>().0
+                    [(40. * scale) as usize * r.size().0 as usize + (x * scale) as usize][0]
+            };
+            assert!(at(80.).abs_diff(64) <= 3);
+            assert!(at(40.).abs_diff(191) <= 3);
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Resolve sources once. Compiled commands contain no borrows into a caller's scene.
 use super::glyph::Cache;
 use super::*;
-use inkfacet_scene::{Affine, Cap, Dash, Join, StrokeStyle};
+use inkfacet_scene::{Affine, Cap, Dash, Gradient, GradientKind, Join, StrokeStyle};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use tiny_skia::Path as Shape;
 
@@ -16,11 +16,98 @@ pub(super) struct GlyphCommand {
 pub(super) enum Command {
     Group(Transform, Vec<Command>),
     Fill(Arc<Shape>, Color, Transform, FillRule),
+    GradientFill(Box<GradientCommand>),
     Glyph(GlyphCommand),
     Stroke(Shape, Color, Stroke),
     DashedStroke(Box<DashedCommand>),
     Clip(Shape, FillRule, Vec<Command>),
     Image(Arc<Pixmap>, Transform, Sampling),
+}
+
+pub(super) struct GradientCommand {
+    pub(super) shape: Shape,
+    pub(super) rule: FillRule,
+    pub(super) paint: Paint<'static>,
+    pub(super) transform: Transform,
+}
+
+/// Keep both the shader and the inverse from entering non-finite or
+/// extreme f32 ranges. Request-scale checks repeat this for the full map.
+pub(super) fn checked_gradient_transform(ts: Transform) -> Result<Transform, Error> {
+    let ok = |t: Transform| {
+        [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty]
+            .into_iter()
+            .all(|v| v.is_finite() && v.abs() <= Gradient::MAX_COORD)
+    };
+    let inverse = ts.invert().filter(|t| ok(*t)).ok_or(Error::Gradient(
+        "noninvertible or excessive shader transform",
+    ))?;
+    if !ts.is_valid() || !ok(ts) || !inverse.is_valid() {
+        return Err(Error::Gradient(
+            "noninvertible or excessive shader transform",
+        ));
+    }
+    Ok(inverse)
+}
+
+impl GradientCommand {
+    fn new(shape: &Path, gradient: &Gradient) -> Result<Self, Error> {
+        let [a, b, c, d, e, f] = gradient.transform.0;
+        let transform = Transform::from_row(a, b, c, d, e, f);
+        checked_gradient_transform(transform)?;
+        let stops = gradient
+            .stops
+            .iter()
+            .map(|s| {
+                let [r, g, b, a] = s.rgba;
+                let color = tiny_skia::Color::from_rgba(r, g, b, a)
+                    .ok_or(Error::Gradient("invalid gradient stop color"))?;
+                Ok(tiny_skia::GradientStop::new(s.offset, color))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let pt = |(x, y): Point| tiny_skia::Point::from_xy(x, y);
+        let spread = tiny_skia::SpreadMode::Pad;
+        let shader = match gradient.kind {
+            GradientKind::Linear { start, end } => {
+                tiny_skia::LinearGradient::new(pt(start), pt(end), stops, spread, transform)
+            }
+            GradientKind::Radial {
+                focus,
+                focal_radius,
+                center,
+                radius,
+            } => tiny_skia::RadialGradient::new(
+                pt(focus),
+                focal_radius,
+                pt(center),
+                radius,
+                stops,
+                spread,
+                transform,
+            ),
+        }
+        .ok_or(Error::Gradient("backend rejected analytic shader"))?;
+        if !matches!(
+            shader,
+            tiny_skia::Shader::LinearGradient(_) | tiny_skia::Shader::RadialGradient(_)
+        ) {
+            return Err(Error::Gradient(
+                "backend degenerated to a non-gradient shader",
+            ));
+        }
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            force_hq_pipeline: true,
+            ..Default::default()
+        };
+        Ok(Self {
+            shape: path(shape)?,
+            rule: rule(shape),
+            paint,
+            transform,
+        })
+    }
 }
 
 // Box the additional geometry so existing glyph/solid command storage is unchanged.
@@ -147,6 +234,9 @@ impl Builder {
                     })));
                     self.dash_count += 1;
                 }
+                Item::GradientFill(shape, gradient) => out.push(Command::GradientFill(Box::new(
+                    GradientCommand::new(shape, gradient)?,
+                ))),
                 Item::Fill(shape, color) => out.push(Command::Fill(
                     Arc::new(path(shape)?),
                     *color,

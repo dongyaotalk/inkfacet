@@ -807,3 +807,129 @@ fn dashed_diagonal_curves_and_closed_paths_reassemble_at_two_scales() {
         assert_eq!(at(219., 164.25), blank);
     }
 }
+
+#[test]
+fn analytic_gradients_reassemble_exactly_under_nested_clips_and_rotation() {
+    let rect = |x, y, w, h| Path::Polyline {
+        points: vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+        closed: true,
+    };
+    let gradient = |kind, transform| Gradient {
+        kind,
+        transform: Affine(transform),
+        stops: vec![
+            GradientStop {
+                offset: 0.,
+                rgba: [0.9, 0.1, 0.2, 0.3],
+            },
+            GradientStop {
+                offset: 0.3,
+                rgba: [0.1, 0.3, 0.8, 0.7],
+            },
+            GradientStop {
+                offset: 1.,
+                rgba: [0.7, 0.9, 0.3, 1.],
+            },
+        ],
+    };
+    let mut items = (0..32)
+        .map(|i| Item::Fill(rect(i as f32, 315., 1., 1.), [255; 4]))
+        .collect::<Vec<_>>();
+    items.extend([
+        Item::GradientFill(
+            rect(0., 0., 420., 320.),
+            gradient(
+                GradientKind::Linear {
+                    start: (0., 0.),
+                    end: (1., 1.),
+                },
+                [420., 0., 0., 320., 0., 0.],
+            ),
+        ),
+        Item::Clip(
+            rect(90., 30., 320., 270.),
+            vec![Item::Group {
+                transform: Affine([0.8, 0.6, -0.6, 0.8, 145., 0.]),
+                items: vec![Item::Clip(
+                    rect(0., 30., 400., 240.),
+                    vec![
+                        Item::GradientFill(
+                            Path::Circle {
+                                center: (170., 130.),
+                                radius: 130.,
+                            },
+                            gradient(
+                                GradientKind::Radial {
+                                    focus: (0.3, 0.4),
+                                    focal_radius: 0.,
+                                    center: (0.5, 0.5),
+                                    radius: 0.5,
+                                },
+                                [260., 0., 0., 260., 40., 0.],
+                            ),
+                        ),
+                        Item::GradientFill(
+                            rect(180., 140., 100., 100.),
+                            gradient(
+                                GradientKind::Linear {
+                                    start: (0., 1.),
+                                    end: (1., 0.),
+                                },
+                                [100., 0., 0., 100., 180., 140.],
+                            ),
+                        ),
+                    ],
+                )],
+            }],
+        ),
+    ]);
+    let page = PageScene {
+        size: (420., 320.),
+        background: [255; 4],
+        items,
+        fonts: vec![],
+        images: vec![],
+    };
+    for scale in [1.25, 2.] {
+        let req = Request {
+            scale,
+            ..Default::default()
+        };
+        let full = render(&page, req).unwrap();
+        let (w, h) = full.size();
+        let (sx, sy) = (w / 2 + 9, h / 2 - 7);
+        for (x, width) in [(0, sx), (sx, w - sx)] {
+            for (y, height) in [(0, sy), (sy, h - sy)] {
+                let viewport = render(
+                    &page,
+                    Request {
+                        region: Some(Region {
+                            x,
+                            y,
+                            width,
+                            height,
+                        }),
+                        ..req
+                    },
+                )
+                .unwrap();
+                for (offset, row) in viewport
+                    .pixels()
+                    .chunks_exact(width as usize * 4)
+                    .enumerate()
+                {
+                    let start = ((y as usize + offset) * w as usize + x as usize) * 4;
+                    assert_eq!(
+                        row,
+                        &full.pixels()[start..start + row.len()],
+                        "scale {scale}, cell {x},{y}"
+                    );
+                }
+            }
+        }
+        assert_ne!(
+            &full.pixels()[0..4],
+            &full.pixels()[full.pixels().len() - 4..]
+        );
+    }
+}

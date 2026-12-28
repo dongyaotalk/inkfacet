@@ -183,3 +183,216 @@ pub fn run(out: &Path) {
     }
     fs::write(out.join("m0c-compare.tsv"), report).unwrap();
 }
+
+#[test]
+fn analytic_shape_gradient_fixture_matches_independent_typst_sampling() {
+    // Original source, no committed reference regenerated. The upstream
+    // renderer uses container pixmaps; only small fixtures use it.
+    const SOURCE: &str = r##"
+#set page(width:420pt,height:435pt,margin:0pt,fill:none)
+#let linear(a)=gradient.linear(black,white,space:color.rgb,angle:a)
+#place(top+left,dx:10pt,dy:10pt,rect(width:120pt,height:60pt,fill:linear(0deg)))
+#place(top+left,dx:150pt,dy:10pt,rect(width:120pt,height:60pt,fill:linear(45deg)))
+#place(top+left,dx:290pt,dy:10pt,rect(width:120pt,height:60pt,fill:linear(90deg)))
+#place(top+left,dx:10pt,dy:100pt,rect(width:120pt,height:60pt,fill:gradient.radial(black,white,space:color.rgb)))
+#place(top+left,dx:150pt,dy:100pt,rect(width:120pt,height:60pt,fill:gradient.radial(black,white,space:color.rgb,focal-center:(25%,50%))))
+#place(top+left,dx:290pt,dy:100pt,rect(width:120pt,height:60pt,fill:gradient.radial(black,white,space:color.rgb,focal-radius:10%)))
+#place(top+left,dx:10pt,dy:190pt,rect(width:120pt,height:60pt,fill:gradient.linear(rgb("#ff0000"),rgb("#0000ff"),space:color.oklab)))
+#place(top+left,dx:150pt,dy:190pt,rect(width:120pt,height:60pt,fill:gradient.linear(rgb("#ff000000"),rgb("#0000ff"),space:color.rgb)))
+#place(top+left,dx:290pt,dy:190pt,rect(width:120pt,height:60pt,fill:gradient.linear(rgb("#ff000040"),rgb("#0000ffcc"),space:color.oklab)))
+#let parent=gradient.linear(black,white,space:color.rgb,relative:"parent")
+#place(top+left,dx:10pt,dy:280pt,rect(width:90pt,height:40pt,fill:parent))
+#place(top+left,dx:310pt,dy:280pt,rect(width:90pt,height:40pt,fill:parent))
+#place(top+left,dx:210pt,dy:275pt,rotate(90deg,origin:top+left,rect(width:50pt,height:30pt,fill:parent)))
+#place(top+left,dx:20pt,dy:345pt,box(width:160pt,height:80pt,clip:true)[
+  #place(top+left,dx:10pt,dy:10pt,rect(width:40pt,height:40pt,fill:parent))
+  #place(top+left,dx:110pt,dy:10pt,rect(width:70pt,height:40pt,fill:parent))
+])
+"##;
+    let dir = std::env::temp_dir().join(format!(
+        "inkfacet-gradient-reference-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("fixture.typ");
+    fs::write(&input, SOURCE).unwrap();
+    let doc = inkfacet_import_typst::compile(&input, &Default::default()).unwrap();
+    fs::remove_file(input).unwrap();
+    fs::remove_dir(dir).unwrap();
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let scene = doc.import(1, Default::default()).unwrap();
+    let page = PreparedPage::new(&scene.scene).unwrap();
+    for scale in [1.25_f32, 2.] {
+        let req = Request {
+            scale,
+            ..Default::default()
+        };
+        let actual = page.render(req).unwrap();
+        let reference = official(doc.page(1).unwrap(), scale.into());
+        assert_eq!(actual.size(), (reference.width(), reference.height()));
+        assert_eq!(quarters(&page, req, &actual), 0);
+        let (w, h) = actual.size();
+        let a = actual.pixels().as_chunks::<4>().0;
+        let b = reference.data().as_chunks::<4>().0;
+        let changed = a.iter().zip(b).filter(|(x, y)| x != y).count();
+        let (max_index, max_all) = a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .map(|(i, (x, y))| {
+                (
+                    i,
+                    x.iter().zip(y).map(|(c, d)| c.abs_diff(*d)).max().unwrap(),
+                )
+            })
+            .max_by_key(|&(_, error)| error)
+            .unwrap();
+        eprintln!(
+            "max whole difference at ({},{}): candidate {:?}, reference {:?}",
+            max_index % w as usize,
+            max_index / w as usize,
+            a[max_index],
+            b[max_index]
+        );
+        let mut max_inner = 0_u8;
+        let mut total = 0_u64;
+        let mut count = 0_u64;
+        // Stay away from path edges where the official rectangle disables
+        // AA and samples integer texels; compare true interior colors.
+        let mut areas = vec![];
+        for row in [10., 100., 190.] {
+            for col in [10., 150., 290.] {
+                areas.push((col + 8., row + 8., col + 112., row + 52.));
+            }
+        }
+        areas.extend([
+            (20., 290., 90., 310.),
+            (320., 290., 390., 310.),
+            (186., 286., 204., 318.),
+            (36., 362., 64., 388.),
+            (137., 362., 176., 388.),
+        ]);
+        for (x0, y0, x1, y1) in areas {
+            for y in (y0 * scale) as u32..(y1 * scale) as u32 {
+                for x in (x0 * scale) as u32..(x1 * scale) as u32 {
+                    let i = (y * w + x) as usize;
+                    for k in 0..4 {
+                        let error = a[i][k].abs_diff(b[i][k]);
+                        max_inner = max_inner.max(error);
+                        total += u64::from(error);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "gradient reference {scale}x {w}x{h}: changed {changed}, max all {max_all}, interior max {max_inner}, mean {:.4}, seam 0",
+            total as f64 / count as f64
+        );
+        assert!(
+            max_inner <= 8,
+            "interior gradient color error exceeds tolerance {max_inner}"
+        );
+        assert!(total < 3 * count, "excessive average gradient color error");
+    }
+}
+
+#[cfg(feature = "peak_alloc")]
+#[test]
+fn large_gradient_viewport_heap_and_surfaces() {
+    use inkfacet_render_cpu::{Limits, Surface};
+    use inkfacet_scene::{Affine, Gradient, GradientKind, GradientStop, Item, PageScene, Path};
+    let rect = |x, y, w, h| Path::Polyline {
+        points: vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+        closed: true,
+    };
+    let scene = PageScene {
+        size: (4096., 4096.),
+        background: [255; 4],
+        fonts: vec![],
+        images: vec![],
+        items: vec![Item::Clip(
+            rect(0., 0., 4096., 4096.),
+            vec![Item::Clip(
+                rect(1000., 1000., 2000., 2000.),
+                vec![Item::GradientFill(
+                    rect(0., 0., 4096., 4096.),
+                    Gradient {
+                        kind: GradientKind::Linear {
+                            start: (0., 0.),
+                            end: (1., 0.),
+                        },
+                        transform: Affine([4096., 0., 0., 4096., 0., 0.]),
+                        stops: vec![
+                            GradientStop {
+                                offset: 0.,
+                                rgba: [0., 0., 0., 1.],
+                            },
+                            GradientStop {
+                                offset: 1.,
+                                rgba: [1., 1., 1., 1.],
+                            },
+                        ],
+                    },
+                )],
+            )],
+        )],
+    };
+    let heap = peak_alloc::PeakAlloc;
+    let base = heap.current_usage();
+    heap.reset_peak_usage();
+    let page = PreparedPage::new(&scene).unwrap();
+    let after_prepare = heap.current_usage();
+    let req = Request {
+        scale: 4.,
+        region: Some(Region {
+            x: 8192,
+            y: 8192,
+            width: 512,
+            height: 512,
+        }),
+        max_pixels: 512 * 512,
+    };
+    let explicit = 512 * 512 * 4 + 304 * 304 * 4 + 2 * 304 * 304;
+    let mut events = [0; 3];
+    let r = page
+        .render_with(
+            req,
+            Limits {
+                max_surface_bytes: 512 * 512 * 4,
+                max_work_bytes: explicit,
+            },
+            |kind, w, h| match kind {
+                Surface::Target => {
+                    assert_eq!((w, h), (512, 512));
+                    events[0] += 1;
+                }
+                Surface::Tile => {
+                    assert_eq!((w, h), (304, 304));
+                    events[1] += 1;
+                }
+                Surface::Mask => {
+                    assert_eq!((w, h), (304, 304));
+                    events[2] += 1;
+                }
+            },
+        )
+        .unwrap();
+    let peak = heap.peak_usage().saturating_sub(base);
+    assert_eq!(events, [1, 4, 8]);
+    assert_eq!(r.pixels().len(), 512 * 512 * 4);
+    assert_eq!(r.pixels().as_chunks::<4>().0[256 * 512][0], 128);
+    eprintln!(
+        "large analytic gradient: 4096pt 4x 512px viewport, stops={} B, prepare live delta={} B, surfaces {events:?}, explicit peak={explicit} B, additional Rust heap peak={peak} B",
+        2 * std::mem::size_of::<GradientStop>(),
+        after_prepare.saturating_sub(base)
+    );
+    assert!(
+        peak < 4 * 1024 * 1024,
+        "unexpected container-sized allocation {peak}"
+    );
+}
