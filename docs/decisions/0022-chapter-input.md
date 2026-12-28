@@ -1,12 +1,12 @@
 # 0022 · Chapter HTML input profile and original fixtures (proposal)
 
-**Status** · Proposed (fixtures and acceptance truth frozen; no parser or CLI support is implemented or advertised in this task)
+**Status** · Proposed (T32 fixtures and acceptance truth frozen; T33 implements the bounded `inkfacet-edition-input` reader for strict JSON envelopes, opt-in Content-only raw newlines and raw HTML fragments with an exact source map; no HTML structure parser, shared model or CLI flag is implemented or advertised)
 
 ## Problem and constraints
 
 `inkfacet edition` currently reads one restricted Markdown document with explicit IDs. An offline chapter source can arrive as an HTML fragment, as a JSON envelope carrying the same fragment, or as a JSON envelope whose content string contains physical newlines. Those three carriers need one immutable, independently authored reference before a parser, shared content model or CLI path is chosen. Without it, a parser could silently depend on a browser HTML tree, normalize sparse keys, discard the second half of a table figure or let the legacy Markdown grammar define the new truth by accident.
 
-This proposal preserves the existing Markdown grammar, CLI defaults, budgets, outputs and the published v0.1.0 tag. It adds no Cargo dependency, no parser, no CLI flag and no public support claim. The fixtures in [examples/edition/chapter-html](../../examples/edition/chapter-html/README.md) are inputs and hand-checked expectations only; the legacy CLI still rejects them with exit 3.
+This proposal preserves the existing Markdown grammar, CLI defaults, budgets, outputs and the published v0.1.0 tag. It adds no third-party Cargo dependency, no HTML structure parser, no CLI flag and no public support claim; T33 registers the dependency-free `inkfacet-edition-input` workspace library described in its implementation note below. The fixtures in [examples/edition/chapter-html](../../examples/edition/chapter-html/README.md) are inputs and hand-checked expectations only; the legacy CLI still rejects them with exit 3.
 
 The essential constraints are:
 
@@ -114,7 +114,30 @@ A figure group contains, in order, one non-empty caption `<h4 role="figure" clas
 
 ### Consequences and limits
 
-This task freezes only inputs, fixtures, digests, tests and proposal text. The legacy Markdown path, CLI flags, exit codes, Cargo manifests, lockfiles and published release remain unchanged. The fixture tests verify the hand-computed truth with Python's standard library and never invoke a future parser or assert legacy CLI failure. Risks to revisit in T33–T43 are measured memory/RSS of the span map, whether the 128-byte key cap fits real authors, whether 64 shown diagnostics hide actionable failures (the total stays visible), and whether a browser implementation of the output HTML/EPUB can preserve the token-level `h4` conclusion. Any budget adjustment requires boundary evidence and an updated decision record before tests freeze it.
+The T32 task froze only inputs, fixtures, digests, tests and proposal text. T33 adds only the new workspace library, its tests and documentation. The legacy Markdown path, CLI flags, exit codes and published release remain unchanged; registering the sixth workspace member changes only root `Cargo.toml`/`Cargo.lock` metadata. The fixture tests verify the hand-computed truth with Python's standard library and never invoke a future parser or assert legacy CLI failure. Risks to revisit in T33–T43 are measured memory/RSS of the span map, whether the 128-byte key cap fits real authors, whether 64 shown diagnostics hide actionable failures (the total stays visible), and whether a browser implementation of the output HTML/EPUB can preserve the token-level `h4` conclusion. Any budget adjustment requires boundary evidence and an updated decision record before tests freeze it.
+
+### T33 implementation note (2026-12-29)
+
+T33 adds the dependency-free workspace library [inkfacet-edition-input](../../crates/edition-input/src/lib.rs). It accepts only bounded bytes plus an explicit `InputFormat` and performs no filesystem, network, layout or HTML structure work:
+
+- `InputFormat::JsonStrict` reads one UTF-8 JSON object with unique decoded keys at every object path (`"Code"` and `"Cod\u0065"` collide; the same key name in different objects is allowed). `Code` must be integer `200`, `Error` `null`, `IsMult` boolean `false`, `Data.Data.Content` a non-empty string and `Data.Data.CataParaCount` integer `0` as metadata only. The content path is exact; `Data.Data.Content` in unknown metadata is skipped and never consulted. Unknown metadata is syntax-checked and skipped at every object level within the depth and source budgets; duplicate keys anywhere, including skipped metadata, are rejected.
+- `InputFormat::JsonContentNewlines` additionally accepts raw LF or CRLF only inside the `Data.Data.Content` string value. Each raw LF or CRLF becomes one LF in decoded content, raw source offsets remain in the span map, and `NewlineWarning` reports `count` plus the first raw source interval. Bare CR, raw CRLF outside `Content`, raw newlines inside any other string or key, and every other raw control character are rejected. JSON escapes such as `\n`, `\r` and `\"` are decoded once in any mixture and are never normalized or double-decoded.
+- `InputFormat::HtmlFragment` reads a raw UTF-8 fragment verbatim with an identity map and no envelope metadata or newline warning; format is explicit and never guessed from a suffix or content.
+- `SourceMap` stores ordered 32-byte `MapSegment` records (`SegmentKind::Literal`, `Escape`, `NormalizedCrlf`) with exact decoded and raw spans. Consecutive literal bytes remain one segment, each escape is one segment and each normalized CRLF is one transition segment. `source_span` maps any literal subrange, rejects partial escape or transition ranges with `SplitsSegment`, and rejects empty or out-of-bounds queries. `Limits` defaults are 64 MiB source, 16 MiB decoded content, 32 MiB span map (1,048,576 segments) and JSON depth 32 (root object is level 1); every budget is checked before growth. `DecodeError` carries a typed `ErrorKind` and raw byte offset and never copies input bodies into its display text.
+- Locked `serde_json 1.0.157` (MIT OR Apache-2.0) was inspected, but its value model collapses duplicate keys, it exposes no exact per-escape raw-byte map and it cannot enforce the pre-growth bounded segment budget; adding it directly would enlarge the dependency graph without removing the need for a span scanner. T33 therefore uses a small standard-library iterative scanner with no dependencies. `cargo tree --locked -p inkfacet-edition-input` lists only the library itself; no new third-party package, license or UI dependency enters the workspace.
+- No `inspect` command, `--input-format` or `--allow-content-newlines` flag, HTML structure parser or shared model is added. Both READMEs document only the library API and state that no CLI exposes it yet; `inkfacet edition` remains Markdown-only.
+
+Local verification on 2026-12-29 with pinned `rustc 1.100.1` / `cargo 1.100.1` (rustup proxy first on `PATH`, not Homebrew `rustc 1.101.0`):
+
+```sh
+cargo test --locked -p inkfacet-edition-input --test envelope
+cargo tree --locked -p inkfacet-edition-input
+cargo metadata --locked --no-deps --format-version 1
+bash scripts/check.sh
+CARGO_TARGET_DIR="$PWD/target/reference" cargo test --locked --manifest-path tools/reference/Cargo.toml
+```
+
+The [envelope test suite](../../crates/edition-input/tests/envelope.rs) passes 17 tests covering the frozen `chapter.json`, `multiline.txt` and `chapter.html` fixtures (exact HTML bytes, content ranges `67..5628` and `67..5606`, warnings `22` at `177..178`), escapes, supplementary characters and surrogate pairs, literal backslash-`n` distinction, duplicate/ambiguous paths, response-state validation, trailing data, depth 32/33, exact default 64 MiB source, 16 MiB content and 32 MiB map boundaries with one-over rejection, small budgets, arithmetic overflow extremes and no body echo in errors. `cargo metadata` reports six workspace packages; the default `cargo run --locked -- --version` still selects the unique `inkfacet-cli` binary.
 
 Reproduce locally from the repository root:
 
