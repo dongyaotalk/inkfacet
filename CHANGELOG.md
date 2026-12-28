@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Analytic linear and radial shape fills.** A validated owned scene gradient carries bounded straight sRGB stops, geometry and an invertible local transform. The importer supports continuous self/parent-relative Typst fills in sRGB or bounded Oklab conversion, linear angles, concentric or point-focus radial gradients, non-square containers, signed rectangle dimensions and transparent colors. CPU shaders use Pad within fixed-grid tiles without a gradient-container pixmap. Unsupported paints remain explicit errors. See [decision 0021](docs/decisions/0021-shape-gradients.md).
+
 - **Bounded shape dashes and dots.** Owned, validated scene dash patterns preserve existing solid `StrokeStyle` calls. Typst shapes support normalized odd/even intervals, signed phase, zero-length dot segments, cap and join styles; CPU preparation checks per-page geometry complexity and explicitly expands paths in the full-page transform before target allocation. Fixed-grid viewports share the phase and retain independent surface limits. Unsupported patterns fail instead of falling back to solid or silently disappearing. See [decision 0020](docs/decisions/0020-dashed-strokes.md).
 
 - Static unprofiled 8-bit baseline/progressive grayscale and three-component JPEG input in Typst and edition assets, with original JPEG bytes and media type in HTML/EPUB. Existing PNG APIs and transparency remain unchanged; there is no JPEG output encoder.

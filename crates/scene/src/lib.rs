@@ -108,6 +108,46 @@ impl Dash {
     }
 }
 
+/// A straight (not premultiplied) sRGB color stop in [0, 1].
+#[derive(Clone, Copy, Debug)]
+pub struct GradientStop {
+    pub offset: f32,
+    pub rgba: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum GradientKind {
+    Linear {
+        start: Point,
+        end: Point,
+    },
+    /// Nested circles in gradient space. A zero focal radius specifies a
+    /// focus point. The shader transform can turn the circles into ellipses.
+    Radial {
+        focus: Point,
+        focal_radius: f32,
+        center: Point,
+        radius: f32,
+    },
+}
+
+/// Owned analytic fill. The transform maps gradient-space coordinates to
+/// the same local coordinate system as the filled shape.
+#[derive(Clone, Debug)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    pub transform: Affine,
+    pub stops: Vec<GradientStop>,
+}
+
+impl Gradient {
+    pub const MAX_STOPS: usize = 512;
+    pub const MAX_PAGE_STOPS: usize = 65_536;
+    pub const MIN_INTERVAL: f32 = 1. / 65_536.;
+    pub const MIN_GEOMETRY: f32 = 1. / 1024.;
+    pub const MAX_COORD: f32 = 16_777_216.;
+}
+
 #[derive(Clone, Debug)]
 pub enum Path {
     Curve { segments: Vec<Segment>, rule: Rule },
@@ -130,6 +170,7 @@ pub enum Item {
     StyledStroke(Path, Color, StrokeStyle),
     DashedStroke(Path, Color, StrokeStyle, Dash),
     Fill(Path, Color),
+    GradientFill(Path, Gradient),
     Stroke(Path, Color, f32),
     Clip(Path, Vec<Item>),
     Glyphs {
@@ -206,6 +247,7 @@ impl Default for Request {
 pub enum Error {
     Geometry,
     Dash(&'static str),
+    Gradient(&'static str),
     InvalidRegion,
     PixelBudget { requested: u64, limit: u64 },
     SurfaceBudget { requested: u64, limit: u64 },
@@ -225,6 +267,7 @@ impl fmt::Display for Error {
         match self {
             Self::Geometry => write!(f, "invalid geometry, page dimensions or scale"),
             Self::Dash(reason) => write!(f, "dashed stroke: {reason}"),
+            Self::Gradient(reason) => write!(f, "shape gradient: {reason}"),
             Self::InvalidRegion => write!(f, "empty or out-of-bounds region"),
             Self::PixelBudget { requested, limit } => {
                 write!(f, "target needs {requested} pixels, limit is {limit}")
@@ -369,5 +412,152 @@ mod dash_tests {
         for phase in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(Dash::new(&[2., 3.], phase).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod gradient_tests {
+    use super::*;
+    fn gradient() -> Gradient {
+        Gradient {
+            kind: GradientKind::Linear {
+                start: (0., 0.),
+                end: (1., 0.),
+            },
+            transform: Affine([100., 0., 0., 80., 10., 20.]),
+            stops: vec![
+                GradientStop {
+                    offset: 0.,
+                    rgba: [1., 0., 0., 0.],
+                },
+                GradientStop {
+                    offset: 1.,
+                    rgba: [0., 0., 1., 1.],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn validates_gradient_data_without_a_backend() {
+        let g = gradient();
+        assert_eq!(g.validate(), Ok(()));
+        for transform in [
+            [0., 0., 0., 1., 0., 0.],
+            [1., 1., 1., 1., 0., 0.],
+            [f32::NAN, 0., 0., 1., 0., 0.],
+            [1e-10, 0., 0., 1., 0., 0.],
+            [1., 0., 0., 1., f32::MAX, 0.],
+        ] {
+            let mut g = g.clone();
+            g.transform = Affine(transform);
+            assert!(matches!(g.validate(), Err(Error::Gradient(_))));
+        }
+        for kind in [
+            GradientKind::Linear {
+                start: (0., 0.),
+                end: (0., 0.),
+            },
+            GradientKind::Linear {
+                start: (0., 0.),
+                end: (f32::INFINITY, 0.),
+            },
+            GradientKind::Radial {
+                focus: (0., 0.),
+                focal_radius: -0.2,
+                center: (0., 0.),
+                radius: 1.,
+            },
+            GradientKind::Radial {
+                focus: (1., 0.),
+                focal_radius: 0.,
+                center: (0., 0.),
+                radius: 1.,
+            },
+            GradientKind::Radial {
+                focus: (0., 0.),
+                focal_radius: 1.,
+                center: (0., 0.),
+                radius: 1.,
+            },
+        ] {
+            let mut g = g.clone();
+            g.kind = kind;
+            assert!(matches!(g.validate(), Err(Error::Gradient(_))));
+        }
+        let mut radial = g.clone();
+        radial.kind = GradientKind::Radial {
+            focus: (0.2, 0.5),
+            focal_radius: 0.,
+            center: (0.5, 0.5),
+            radius: 0.5,
+        };
+        assert_eq!(radial.validate(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_invalid_or_excessive_gradient_stops() {
+        let g = gradient();
+        for stops in [
+            vec![],
+            vec![g.stops[0]],
+            vec![g.stops[0]; 513],
+            vec![g.stops[1], g.stops[0]],
+            vec![g.stops[0], g.stops[0]],
+            vec![
+                GradientStop {
+                    offset: -0.1,
+                    ..g.stops[0]
+                },
+                g.stops[1],
+            ],
+            vec![
+                GradientStop {
+                    offset: f32::NAN,
+                    ..g.stops[0]
+                },
+                g.stops[1],
+            ],
+            vec![
+                GradientStop {
+                    offset: 0.,
+                    rgba: [1.1, 0., 0., 1.],
+                },
+                g.stops[1],
+            ],
+            vec![
+                GradientStop {
+                    offset: 0.,
+                    rgba: [0., 0., 0., f32::NAN],
+                },
+                g.stops[1],
+            ],
+            vec![
+                g.stops[0],
+                GradientStop {
+                    offset: 1e-8,
+                    ..g.stops[1]
+                },
+            ],
+        ] {
+            let mut g = g.clone();
+            g.stops = stops;
+            assert!(matches!(g.validate(), Err(Error::Gradient(_))));
+        }
+        let mut padded = g.clone();
+        padded.stops[0].offset = 0.25;
+        padded.stops[1].offset = 0.75;
+        assert_eq!(padded.stop_count(), 4);
+        assert_eq!(padded.validate(), Ok(()));
+        let mut max = g;
+        max.stops = (0..512)
+            .map(|i| GradientStop {
+                offset: i as f32 / 511.,
+                rgba: [0., 0., 0., 1.],
+            })
+            .collect();
+        assert_eq!(max.validate(), Ok(()));
+        max.stops.last_mut().unwrap().offset = 0.999;
+        assert!(max.validate().is_err());
     }
 }

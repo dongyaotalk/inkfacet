@@ -142,8 +142,8 @@ fn preserves_diagnostics_and_rejects_incomplete_pages() {
             "unknown font family",
         ),
         (
-            "A\n#rect(fill: gradient.linear(red, blue))",
-            "unsupported gradient",
+            "A\n#rect(fill: gradient.conic(red, blue))",
+            "unsupported conic gradient",
         ),
     ] {
         p.source(source);
@@ -183,4 +183,24 @@ fn protects_input_existing_output_and_invalid_parent() {
     assert_eq!(fs::read(p.0.join("book.typ")).unwrap(), b"A");
     assert_eq!(fs::read(p.0.join("existing.png")).unwrap(), b"kept");
     assert_eq!(fs::read_dir(&p.0).unwrap().count(), 2);
+}
+
+#[test]
+fn renders_actual_linear_and_radial_gradient_page_and_keeps_failures() {
+    let p = Project::new();
+    p.source(r#"#set page(width: 120pt, height: 100pt, margin: 0pt)
+#place(top+left,dx:10pt,dy:10pt,rect(width:100pt,height:30pt,fill:gradient.linear(black,white,space:color.rgb)))
+#place(top+left,dx:10pt,dy:50pt,rect(width:100pt,height:40pt,fill:gradient.radial(black,white,space:color.rgb)))"#);
+    let r = p.image(Path::new("book.typ"), &["--scale", "2"]);
+    assert_eq!((r.width(), r.height()), (240, 200));
+    assert!(r.pixel(70, 40).unwrap().red().abs_diff(64) <= 2);
+    assert!(r.pixel(170, 40).unwrap().red().abs_diff(191) <= 2);
+    assert!(r.pixel(120, 140).unwrap().red() <= 5);
+    assert!(r.pixel(170, 140).unwrap().red().abs_diff(128) <= 5);
+    let bad = Project::new();
+    bad.source("#rect(fill: gradient.linear(red,blue).sharp(4))");
+    bad.fail(&[], 3, "unsupported sharp gradient");
+    let resource = Project::new();
+    resource.source("#rect(fill: gradient.linear(black,white,space:color.rgb))");
+    resource.fail(&["--max-resource-bytes", "39"], 3, "resource bytes");
 }

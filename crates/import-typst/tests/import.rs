@@ -390,7 +390,7 @@ fn limits_charge_before_copying() {
 #[test]
 fn unsupported_visible_objects_abort_the_selected_page() {
     for (code, feature) in [
-        ("#rect(fill: gradient.linear(red, blue))", "gradient"),
+        ("#rect(fill: gradient.conic(red, blue))", "conic gradient"),
         ("#text(stroke: 1pt)[X]", "text stroke"),
         (
             r#"#image(bytes("<svg xmlns='http://www.w3.org/2000/svg' width='5' height='5'/>"),format:"svg")"#,

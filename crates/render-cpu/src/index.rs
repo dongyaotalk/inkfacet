@@ -62,6 +62,36 @@ impl Index {
                     rounding += slack(t);
                     bounds(shape, t)?
                 }
+                Command::GradientFill(command) => {
+                    // The full-page shader map will receive only an integer
+                    // tile-origin translation at draw time.
+                    let inverse =
+                        prepare::checked_gradient_transform(ts.pre_concat(command.transform))?;
+                    let rect = bounds(&command.shape, ts)?;
+                    // Ensure both the forward and inverse mappings of the
+                    // potentially sampled shape remain representable.
+                    // A visible cell's origin is at most one grid tile plus
+                    // gutters from the shape. Include a conservative margin
+                    // so the inverse translation is safe after origin removal.
+                    let cell_bounds = tiny_skia::Rect::from_ltrb(
+                        rect.left() - 512.,
+                        rect.top() - 512.,
+                        rect.right() + 512.,
+                        rect.bottom() + 512.,
+                    )
+                    .ok_or(Error::Gradient("invalid shader sample bounds"))?;
+                    let mapped = cell_bounds
+                        .transform(inverse)
+                        .ok_or(Error::Gradient("invalid shader sample bounds"))?;
+                    if [mapped.left(), mapped.right(), mapped.top(), mapped.bottom()]
+                        .into_iter()
+                        .any(|v| !v.is_finite() || v.abs() > inkfacet_scene::Gradient::MAX_COORD)
+                    {
+                        return Err(Error::Gradient("excessive shader sample bounds"));
+                    }
+                    rounding += slack(ts);
+                    rect
+                }
                 Command::Glyph(glyph) => {
                     let t = ts.pre_concat(glyph.placement);
                     rounding += slack(t);

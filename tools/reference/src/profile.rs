@@ -304,7 +304,7 @@ fn walk(
                     children: walk(children, ctx, cache, current, scale, counts, glyphs),
                 });
             }
-            Item::Fill(shape, _) => {
+            Item::Fill(shape, _) | Item::GradientFill(shape, _) => {
                 counts.commands += 1;
                 out.push(IndexCmd::Leaf {
                     bbox: path_bounds(shape),

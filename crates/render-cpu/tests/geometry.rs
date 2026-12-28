@@ -616,3 +616,329 @@ fn thin_dots_keep_caps_at_fractional_zoom() {
         assert!(!nearby_ink(38.), "unexpected ink in gap at {scale}");
     }
 }
+
+fn gradient(kind: GradientKind, transform: Affine, colors: [[f32; 4]; 2]) -> Gradient {
+    Gradient {
+        kind,
+        transform,
+        stops: vec![
+            GradientStop {
+                offset: 0.,
+                rgba: colors[0],
+            },
+            GradientStop {
+                offset: 1.,
+                rgba: colors[1],
+            },
+        ],
+    }
+}
+
+fn close_color(actual: Color, expected: Color, tolerance: u8) {
+    assert!(
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(a, b)| a.abs_diff(b) <= tolerance),
+        "{actual:?} != {expected:?} tol {tolerance}"
+    );
+}
+
+#[test]
+fn analytic_gradient_linear_radial_pad_and_straight_alpha() {
+    let black = [0., 0., 0., 1.];
+    let white = [1., 1., 1., 1.];
+    let lin = GradientKind::Linear {
+        start: (0., 0.),
+        end: (1., 0.),
+    };
+    let line = gradient(lin, Affine([100., 0., 0., 40., 10., 10.]), [black, white]);
+    let mut padded = gradient(lin, Affine([100., 0., 0., 40., 10., 60.]), [black, white]);
+    padded.stops[0].offset = 0.25;
+    padded.stops[1].offset = 0.75;
+    let ellipse = gradient(
+        GradientKind::Radial {
+            focus: (0.5, 0.5),
+            focal_radius: 0.1,
+            center: (0.5, 0.5),
+            radius: 0.5,
+        },
+        Affine([100., 0., 0., 60., 10., 110.]),
+        [black, white],
+    );
+    let eccentric = gradient(
+        GradientKind::Radial {
+            focus: (0.25, 0.5),
+            focal_radius: 0.,
+            center: (0.5, 0.5),
+            radius: 0.5,
+        },
+        Affine([100., 0., 0., 60., 140., 110.]),
+        [black, white],
+    );
+    let alpha = gradient(
+        lin,
+        Affine([100., 0., 0., 50., 140., 10.]),
+        [[1., 0., 0., 0.], [0., 0., 1., 1.]],
+    );
+    let page = PageScene {
+        background: [0; 4],
+        ..scene(vec![
+            Item::GradientFill(rect(10., 10., 100., 40.), line),
+            Item::GradientFill(rect(10., 60., 100., 40.), padded),
+            Item::GradientFill(rect(10., 110., 100., 60.), ellipse),
+            Item::GradientFill(rect(140., 110., 100., 60.), eccentric),
+            Item::GradientFill(rect(140., 10., 100., 50.), alpha),
+        ])
+    };
+    for scale in [1.25, 2.] {
+        let r = render(
+            &page,
+            Request {
+                scale,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let at = |x: f32, y: f32| pixel(&r, (x * scale) as u32, (y * scale) as u32);
+        close_color(at(35., 30.), [64, 64, 64, 255], 3);
+        close_color(at(85., 30.), [191, 191, 191, 255], 3);
+        close_color(at(20., 80.), [0, 0, 0, 255], 1);
+        close_color(at(60., 80.), [128, 128, 128, 255], 3);
+        close_color(at(100., 80.), [255; 4], 1);
+        close_color(at(60., 140.), [0, 0, 0, 255], 1);
+        close_color(at(90., 140.), [128, 128, 128, 255], 4);
+        close_color(at(60., 158.), [128, 128, 128, 255], 6); // ellipse, 60 pt height
+        close_color(at(165., 140.), [0, 0, 0, 255], 4);
+        close_color(at(202.5, 140.), [128, 128, 128, 255], 4);
+        close_color(at(237., 112.), [255; 4], 1);
+        // straight RGBA interpolation, then one premultiplication
+        close_color(at(190., 35.), [64, 0, 64, 128], 3);
+    }
+}
+
+#[test]
+fn gradient_invalid_mapping_and_aggregate_stops_precede_target() {
+    let base = gradient(
+        GradientKind::Linear {
+            start: (0., 0.),
+            end: (1., 0.),
+        },
+        Affine([1., 0., 0., 1., 0., 0.]),
+        [[0., 0., 0., 1.], [1., 1., 1., 1.]],
+    );
+    let mut bad = base.clone();
+    bad.transform = Affine([1., 1., 1., 1., 0., 0.]);
+    assert!(matches!(
+        render_observed(
+            &scene(vec![Item::GradientFill(rect(0., 0., 20., 20.), bad)]),
+            Request::default(),
+            |_, _, _| panic!("invalid gradient allocated")
+        ),
+        Err(Error::Gradient(_))
+    ));
+    let mut too_small = base.clone();
+    too_small.transform = Affine([0.000001, 0., 0., 0.000001, 0., 0.]);
+    assert!(matches!(
+        render_observed(
+            &scene(vec![Item::GradientFill(rect(0., 0., 20., 20.), too_small)]),
+            Request {
+                scale: 0.01,
+                ..Default::default()
+            },
+            |_, _, _| panic!("invalid device map allocated")
+        ),
+        Err(Error::Gradient(_))
+    ));
+    let many = Gradient {
+        stops: (0..512)
+            .map(|n| GradientStop {
+                offset: n as f32 / 511.,
+                rgba: [0., 0., 0., 1.],
+            })
+            .collect(),
+        ..base
+    };
+    let items = (0..129)
+        .map(|_| Item::GradientFill(rect(0., 0., 20., 20.), many.clone()))
+        .collect();
+    assert!(matches!(
+        render_observed(&scene(items), Request::default(), |_, _, _| panic!(
+            "stop budget allocated"
+        )),
+        Err(Error::Gradient("page stop budget exceeded"))
+    ));
+}
+
+#[test]
+fn large_gradient_viewport_keeps_explicit_surfaces_bounded() {
+    use inkfacet_render_cpu::{Limits, PreparedPage, Surface};
+    let black = [0., 0., 0., 1.];
+    let white = [1., 1., 1., 1.];
+    let fill = gradient(
+        GradientKind::Linear {
+            start: (0., 0.),
+            end: (1., 0.),
+        },
+        Affine([4096., 0., 0., 4096., 0., 0.]),
+        [black, white],
+    );
+    let page = PageScene {
+        size: (4096., 4096.),
+        background: WHITE,
+        items: vec![Item::Clip(
+            rect(0., 0., 4096., 4096.),
+            vec![Item::Clip(
+                rect(1000., 1000., 2000., 2000.),
+                vec![Item::GradientFill(rect(0., 0., 4096., 4096.), fill)],
+            )],
+        )],
+        fonts: vec![],
+        images: vec![],
+    };
+    let prepared = PreparedPage::new(&page).unwrap();
+    let req = Request {
+        scale: 4.,
+        region: Some(Region {
+            x: 8192,
+            y: 8192,
+            width: 512,
+            height: 512,
+        }),
+        max_pixels: 512 * 512,
+    };
+    let peak = 512 * 512 * 4 + 304 * 304 * 4 + 2 * 304 * 304;
+    let limits = Limits {
+        max_surface_bytes: 512 * 512 * 4,
+        max_work_bytes: peak,
+    };
+    let mut events = vec![];
+    let raster = prepared
+        .render_with(req, limits, |k, w, h| events.push((k, w, h)))
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(k, _, _)| *k == Surface::Target)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(k, _, _)| *k == Surface::Tile)
+            .count(),
+        4
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(k, _, _)| *k == Surface::Mask)
+            .count(),
+        8
+    );
+    assert!(events.iter().all(|&(k, w, h)| if k == Surface::Target {
+        w == 512 && h == 512
+    } else {
+        w == 304 && h == 304
+    }));
+    close_color(pixel(&raster, 0, 256), [128, 128, 128, 255], 1);
+    close_color(pixel(&raster, 511, 256), [135, 135, 135, 255], 1);
+    assert!(matches!(
+        prepared.render_with(
+            req,
+            Limits {
+                max_work_bytes: peak - 1,
+                ..limits
+            },
+            |_, _, _| panic!("underbudget allocated")
+        ),
+        Err(Error::WorkBudget { .. })
+    ));
+    assert!(matches!(
+        prepared.render_with(
+            Request {
+                region: None,
+                ..req
+            },
+            limits,
+            |_, _, _| panic!("whole oversized allocated")
+        ),
+        Err(Error::PixelBudget { .. })
+    ));
+}
+
+#[test]
+fn native_nested_circle_gradient_matches_two_circle_equation() {
+    // Native scene radial data represents true interpolating circles. This
+    // is not the offset-disk ray formula used by upstream Typst.
+    let shape = rect(10., 10., 160., 160.);
+    let g = gradient(
+        GradientKind::Radial {
+            focus: (0.25, 0.5),
+            focal_radius: 0.08,
+            center: (0.5, 0.5),
+            radius: 0.5,
+        },
+        Affine([160., 0., 0., 160., 10., 10.]),
+        [[0., 0., 0., 1.], [1., 1., 1., 1.]],
+    );
+    let page = scene(vec![Item::GradientFill(shape, g)]);
+    for scale in [1.25, 2.] {
+        let r = render(
+            &page,
+            Request {
+                scale,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let at = |x: f32, y: f32| {
+            pixel(
+                &r,
+                ((10. + 160. * x) * scale) as u32,
+                ((10. + 160. * y) * scale) as u32,
+            )
+        };
+        // At t=1/2, center=(.375,.5) and radius=.29.
+        near_color_gradient_sample(at(0.665, 0.5), 128);
+        near_color_gradient_sample(at(0.375, 0.79), 128);
+        near_color_gradient_sample(at(0.25, 0.5), 0);
+    }
+}
+fn near_color_gradient_sample(color: Color, v: u8) {
+    close_color(color, [v, v, v, 255], 4);
+}
+
+#[test]
+fn analytic_fill_respects_even_odd_holes_and_nonzero_winding() {
+    let g = gradient(
+        GradientKind::Linear {
+            start: (0., 0.),
+            end: (1., 0.),
+        },
+        Affine([80., 0., 0., 80., 10., 10.]),
+        [[0., 0., 0., 1.], [1., 1., 1., 1.]],
+    );
+    let page = scene(vec![
+        Item::GradientFill(ring(Rule::EvenOdd), g.clone()),
+        group(
+            [1., 0., 0., 1., 100., 0.],
+            vec![Item::GradientFill(ring(Rule::NonZero), g)],
+        ),
+    ]);
+    for scale in [1.25, 2.] {
+        let r = render(
+            &page,
+            Request {
+                scale,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let at = |x: f32, y: f32| pixel(&r, (x * scale) as u32, (y * scale) as u32);
+        assert_eq!(at(50., 50.), WHITE);
+        close_color(at(150., 50.), [128, 128, 128, 255], 3);
+        close_color(at(50., 20.), [128, 128, 128, 255], 3);
+    }
+}
