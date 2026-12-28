@@ -8,7 +8,7 @@ An open-source document rendering engine written in Rust.
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-> **Developer preview:** InkFacet is at version `0.1.0-dev` and has not been officially released. The Rust interfaces, CLI and output are experimental, and the limitations below still apply.
+> **Developer preview:** InkFacet `0.1.0` is the first source-only developer preview. The Rust interfaces, CLI and output remain experimental; APIs are not stable and the limitations below still apply. No prebuilt binaries or registry packages are published.
 
 ## Real desktop viewer
 
@@ -49,6 +49,8 @@ The portable Web edition is also generated from the same source. `Web 100%`, `We
 ## Quick start
 
 Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads and compiles Typst and other dependencies. Sample fonts are bundled. The CLI needs no window toolkit. The optional desktop viewer is built from source and needs a graphical session with OpenGL support; no prebuilt `.app` or DMG is distributed or implied.
+
+To build from the v0.1.0 source release, download `inkfacet-0.1.0-20261228-src.tar.gz` and `SHA256SUMS.txt` from the [GitHub Release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0), verify the archive with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c SHA256SUMS.txt` on macOS), extract its single `inkfacet-0.1.0/` directory and run the commands below from that directory. This is a source-only Developer Preview; no prebuilt application, installer or registry package is published.
 
 ### Build and render from the CLI
 
@@ -184,7 +186,7 @@ Only measurements with a recorded baseline, platform and method are quoted here.
 
 [Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
 
-The [release checklist](docs/release.md) records the v0.1 developer-candidate clean-tree rehearsal, its Linux/macOS/Reference evidence and the publication gates that remain. [Mobile browser validation](docs/mobile-validation.md) records real Chromium and WebKit measurements and their emulation boundary; [showcase provenance](docs/showcase.md) records how the README captures were produced.
+The [release checklist](docs/release.md) records the v0.1 developer-candidate clean-tree rehearsal, the R01 acceptance evidence, its Linux/macOS/Reference results and the v0.1.0 source-only release record. [Mobile browser validation](docs/mobile-validation.md) records real Chromium and WebKit measurements and their emulation boundary; [showcase provenance](docs/showcase.md) records how the README captures were produced.
 
 ## Current capabilities and limitations
 
@@ -196,7 +198,13 @@ The [release checklist](docs/release.md) records the v0.1 developer-candidate cl
 
 ## Roadmap, contributing, license and security
 
-See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and remaining publication gates. Version `0.1.0-dev` remains a developer preview; cutting a tag, publishing a Release or distributing binaries requires separate maintainer authorization.
+See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and release records. Version `0.1.0` is an initial source-only Developer Preview; no binaries or registry packages are distributed.
+
+### Versioning policy
+
+- Stable releases and tags follow SemVer: Cargo version `0.1.0` pairs with Git tag `v0.1.0`. During 0.x, incompatible changes use minor versions and compatible fixes use patch releases; complete API stability before 1.0 is not promised.
+- Development snapshots use a valid SemVer prerelease such as `0.2.0-dev.YYYYMMDD.N`, where `YYYYMMDD` is the Asia/Shanghai build or snapshot date and `N` is a positive serial starting at 1 for that base version and day, without leading zeros. Snapshot tags, if separately authorized, may use `v0.2.0-dev.YYYYMMDD.N`. Published versions are never overwritten or reused; ordinary commits stay identified by Git SHA and do not automatically change versions or create date tags.
+- Release titles use the formal SemVer and actual Beijing release date, for example `InkFacet v0.1.0 · 2026-12-28`. The v0.1.0 release is a source-only Developer Preview built from source with the pinned Rust toolchain and native linker; it is not an API-stability promise.
 
 ### Contribute with or without AI
 

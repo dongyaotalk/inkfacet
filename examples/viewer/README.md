@@ -2,6 +2,8 @@
 
 Preview the [five-page chapter](../chapter/README.md) or the [chord diagram](../chord.typ). Both modes use the public import, scene and CPU crates. Neither writes a page file. The default build has no window toolkit.
 
+**Developer Preview:** Version `0.1.0` is the first source-only release for the optional viewer and its public crates. Build it from source with the pinned Rust toolchain and native linker; the desktop feature also needs a graphical session with OpenGL support. No prebuilt `.app`, installer or binary is distributed. Stable releases follow SemVer (`0.1.0` with tag `v0.1.0`); future development snapshots, if separately authorized, use a valid prerelease such as `0.2.0-dev.YYYYMMDD.N`, where `YYYYMMDD` is the Asia/Shanghai date and `N` is a positive daily serial starting at 1 without leading zeros. APIs remain experimental, and the viewer keeps its trusted-local-input and fixed-Bridge-fixture boundaries below; it is not a general Markdown editor or an untrusted-document service.
+
 ## Showcase
 
 ![The real release-profile viewer on the bundled five-page Chinese bridge lesson at page 1 of 5 and 125% zoom, with 半径 in the Find field, 0 / 13 hits on 5 scanned pages with partial mapping, and real glyph highlights on the page.](../../docs/images/inkfacet-playground.png)

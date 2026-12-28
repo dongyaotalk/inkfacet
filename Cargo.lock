@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-cli"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "inkfacet-content",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-content"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "inkfacet-import-typst",
  "inkfacet-render-cpu",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-import-typst"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "inkfacet-render-cpu",
  "inkfacet-scene",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-render-cpu"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "inkfacet-scene",
  "skrifa 0.50.0",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-scene"
-version = "0.1.0-dev"
+version = "0.1.0"
 
 [[package]]
 name = "itoa"
