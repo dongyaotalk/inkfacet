@@ -296,7 +296,7 @@ fn inline_html(inlines: &[Inline]) -> impl fmt::Display {
     })
 }
 
-fn mathml(expr: &FormulaExpr) -> String {
+pub(crate) fn mathml(expr: &FormulaExpr) -> String {
     format!("<mrow>{}</mrow>", mathml_sequence(expr))
 }
 
@@ -427,7 +427,7 @@ fn mathml_sequence(expr: &FormulaExpr) -> String {
     }
 }
 
-fn number(value: f32) -> String {
+pub(crate) fn number(value: f32) -> String {
     let mut text = format!("{value:.4}");
     if text.contains('.') {
         while text.ends_with('0') {
@@ -485,6 +485,6 @@ fn css_string(value: &str) -> String {
     escaped
 }
 
-fn css_font_family(family: &str, generic: &str) -> String {
+pub(crate) fn css_font_family(family: &str, generic: &str) -> String {
     format!("{}, {generic}", css_string(family))
 }

@@ -99,6 +99,19 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 - `manifest.tsv` 是 UTF-8、制表符分隔的版本 1 清单，依次包含 `format_version`、`page_count`、`index_file`、`index_bytes`、列头 `page`、`file`、`width_px`、`height_px`、`scale`、`bytes`，以及每个物理页一行，记录实际尺寸、倍率与写入字节数。它以不覆盖已有文件的方式最后发布，是整篇完成的标记：缺少合法清单的目录视为未完成。
 - 退出码 2 表示参数无效或冲突，3 表示输入、内容、资产、编译、页数限制或导入失败，4 表示渲染或输出字节预算失败，5 表示输出或文件系统失败（包括目标目录、文件或软链接已存在）。失败时只撤销仍匹配本次运行句柄的文件，遇到外部文件会保留并报告，目录仅在为空时删除。强制退出可能留下缺少 `manifest.tsv` 的目录，请视为未完成，检查后自行移走或删除，再向新目录重跑。多文件发布不保证崩溃原子性。详见[整篇导出设计](docs/decisions/0018-complete-edition.md)。
 
+#### 从 Rust 生成可重排的 EPUB 3.3 版式
+
+内容 crate 还可以通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及经过校验的静态 PNG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。SVG、JPEG、远程图片、APNG 和 ICC 配置会被拒绝。示例只写入新路径；CLI 尚未提供 EPUB 输出，也不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
+
+```sh
+cargo run --locked -p inkfacet-content --example epub -- \
+  examples/edition/chord-note.md target/chord-note.epub \
+  --identifier urn:inkfacet:example:chord-note \
+  --title "弦课：弦的中点与弦长" \
+  --language zh-CN \
+  --modified 2026-12-28T00:00:00Z
+```
+
 #### 公式、行内数学与 ID
 
 独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。

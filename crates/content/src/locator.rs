@@ -1,4 +1,4 @@
-//! Content-level bookmarks and layout maps shared by both editions.
+//! Content-level bookmarks and layout maps shared by the editions.
 //!
 //! A bookmark keeps the explicit content ID, the byte range inside the element's
 //! plain text, the quoted text and its local context. It never stores a page
@@ -15,6 +15,7 @@ use std::fmt;
 pub enum EditionKind {
     PrintTypst,
     SemanticHtml,
+    Epub3,
 }
 
 /// Semantic role of a locator node.
@@ -89,11 +90,17 @@ impl LayoutMap {
         theme: &Theme,
         profile: LayoutProfile,
     ) -> Self {
+        let mut nodes = content_nodes(document);
+        if edition == EditionKind::Epub3 {
+            for node in &mut nodes {
+                node.anchor = format!("EPUB/content.xhtml#{}", node.id);
+            }
+        }
         Self {
             edition,
             theme: theme.clone(),
             profile,
-            nodes: content_nodes(document),
+            nodes,
         }
     }
 }

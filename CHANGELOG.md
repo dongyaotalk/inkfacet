@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **`inkfacet-content` — deterministic reflowable EPUB 3.3 editions.** `emit_epub` combines the existing explicit-ID content tree with caller-supplied `EpubMetadata` (non-empty identifier, title, BCP 47 language and validated UTC `dcterms:modified`; no clock is read) and controlled static `EpubResource` PNGs to produce a deterministic OCF package. A standard-library-only stored ZIP writer in `epub_zip.rs` fixes DOS timestamps, field order and byte order, validates CRC-32 with checked ZIP32 lengths, offsets, entry counts and total size, and rejects duplicate, unsafe or conflicting paths; `mimetype` is always the first uncompressed entry with no extra field and exact `application/epub+zip` content. The safe XHTML5/XML serializer emits `META-INF/container.xml`, `EPUB/package.opf` (version 3.0 with `dc:identifier`, `dc:title`, `dc:language`, `dcterms:modified`, nav/spine items and the `mathml` manifest property whenever inline or display math is present), `EPUB/nav.xhtml` with a toc navigation document and `EPUB/content.xhtml` preserving author IDs, internal links, `<details>` notes, figure alternatives and structured MathML for all formulas. PNG resources are validated as complete static PNGs (signature, IHDR, chunk CRCs, IEND and rejected APNG/iCCP) with only `image/png` accepted; missing, extra, duplicate, case-conflicting, malformed or path-escaping resources fail. `EditionKind::Epub3`, `LayoutProfile::Epub` and `EPUB/content.xhtml#<id>` anchors extend `LayoutMap` and bookmark recovery to print, HTML and EPUB editions. The minimal public example `crates/content/examples/epub.rs` and standard-library independent checker `scripts/check-epub.py` accompany tests for deterministic output, all 18 inline and five display bridge formulas, escaping, malformed resources and bookmarks. EPUBCheck v5.4.0 externally validates the chord and bridge samples with zero errors and warnings; CLI EPUB export, JPEG resources and EPUB reading/import remain outside this change. See [decision 0019](docs/decisions/0019-epub3-edition.md).
+
 ## 0.1.0 - 2026-12-28
 
 ### Added
