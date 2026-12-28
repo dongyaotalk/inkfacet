@@ -553,13 +553,64 @@ mod tests {
     }
 
     #[test]
+    fn standard_padded_encoding_matches_known_vectors() {
+        // RFC 4648 section 10 and an independently encoded binary vector.
+        for (input, expected) in [
+            (&b""[..], ""),
+            (&b"f"[..], "Zg=="),
+            (&b"fo"[..], "Zm8="),
+            (&b"foo"[..], "Zm9v"),
+            (&b"foob"[..], "Zm9vYg=="),
+            (&b"fooba"[..], "Zm9vYmE="),
+            (&b"foobar"[..], "Zm9vYmFy"),
+            (&[0, 255, 128, 0, 1, 254, 127, 16][..], "AP+AAAH+fxA="),
+        ] {
+            assert_eq!(STANDARD.encode(input), expected);
+            assert_eq!(base64::encoded_len(input.len(), true), Some(expected.len()));
+            assert_eq!(STANDARD.decode(expected).unwrap(), input);
+        }
+        for length in 0_usize..=1027 {
+            let bytes: Vec<u8> = (0..length).map(|i| (i % 256) as u8).collect();
+            let expected = length.div_ceil(3) * 4;
+            assert_eq!(base64::encoded_len(length, true), Some(expected));
+            assert_eq!(STANDARD.encode(bytes).len(), expected);
+        }
+        // STANDARD must not accept missing/excess padding or noncanonical trailing bits.
+        for invalid in ["Zg", "Zg=", "Zg===", "Zh==", "Zm-9"] {
+            assert!(STANDARD.decode(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn encoding_charges_padding_before_allocation() {
         let bytes = include_bytes!("../../../examples/mark.png");
-        let mut remaining = STANDARD.encode(bytes).len();
+        assert_eq!(bytes.len(), 133);
+        let encoded = 180; // 4 * ceil(133 / 3), independent of the library.
+        let mut remaining = encoded * 2;
+        charge_payload(bytes.len(), &mut remaining).unwrap();
+        assert_eq!(remaining, encoded);
         charge_payload(bytes.len(), &mut remaining).unwrap();
         assert_eq!(remaining, 0);
         assert!(charge_payload(1, &mut remaining).is_err());
-        assert!(charge_payload(usize::MAX, &mut remaining).is_err());
+        assert_eq!(remaining, 0);
+
+        let mut short = encoded - 1;
+        assert!(charge_payload(bytes.len(), &mut short).is_err());
+        assert_eq!(short, encoded - 1);
+
+        // Exercise the checked length calculation without allocating either buffer.
+        let max_input = (usize::MAX / 4) * 3;
+        let max_encoded = (usize::MAX / 4) * 4;
+        assert_eq!(base64::encoded_len(max_input, true), Some(max_encoded));
+        assert_eq!(base64::encoded_len(max_input + 1, true), None);
+        let mut remaining = usize::MAX;
+        charge_payload(max_input, &mut remaining).unwrap();
+        assert_eq!(remaining, usize::MAX - max_encoded);
+        for length in [max_input + 1, usize::MAX] {
+            let before = remaining;
+            assert!(charge_payload(length, &mut remaining).is_err());
+            assert_eq!(remaining, before);
+        }
     }
 }
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- CLI Base64 maintenance: use the already locked 0.23.1 release with an explicit `std` request and disabled direct default features. Retain padded scalar image encoding and checked length budgets, preserve PNG/JPEG edition bytes and keep the resolved dependency features unchanged. The existing transitive plist dependency still enables `simd-unsafe`; both Base64 versions remain necessary. See [third-party dependencies](THIRD_PARTY.md). No security fix or performance claim.
+
 ### Added
 
 - **Analytic linear and radial shape fills.** A validated owned scene gradient carries bounded straight sRGB stops, geometry and an invertible local transform. The importer supports continuous self/parent-relative Typst fills in sRGB or bounded Oklab conversion, linear angles, concentric or point-focus radial gradients, non-square containers, signed rectangle dimensions and transparent colors. CPU shaders use Pad within fixed-grid tiles without a gradient-container pixmap. Unsupported paints remain explicit errors. See [decision 0021](docs/decisions/0021-shape-gradients.md).

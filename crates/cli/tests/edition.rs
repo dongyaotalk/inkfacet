@@ -157,6 +157,11 @@ fn assert_embedded_marks(html: &str, count: usize) {
         let (src, tail) = tag.split_once("\" alt=\"").unwrap();
         assert!(tail.starts_with("弦长与半径\">"));
         let encoded = src.strip_prefix("src=\"data:image/png;base64,").unwrap();
+        // Independent Python standard-library encoding of examples/mark.png.
+        assert_eq!(
+            encoded,
+            "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAATElEQVR4nJWRyQ0AIAzDEiZjtI7GZvChokI9wO+4Z4PDFAwEMAtT0FPBq8xL4tMYciRWYUUlvoSt9N8Bm68dMim8kieVf7CSFw6FjAU4tyBNPK5jwgAAAABJRU5ErkJggg=="
+        );
         let bytes = STANDARD.decode(encoded).unwrap();
         assert_eq!(bytes, original);
         let image = Pixmap::decode_png(&bytes).unwrap();
@@ -1561,7 +1566,8 @@ fn epub_delivery_reuses_input_and_resource_budgets() {
 #[test]
 fn mixed_media_and_nonselected_jpeg_are_checked_before_publication() {
     let p = Project::new();
-    let original=STANDARD.decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wgARCAAMABgDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABgf/xAAWAQEBAQAAAAAAAAAAAAAAAAAICQf/2gAMAwEAAhADEAAAAZTlbeMpQ9mUoe6ZNehBlKHsylD3/8QAFhABAQEAAAAAAAAAAAAAAAAABhAA/9oACAEBAAEFAsiqKf/EABkRAAIDAQAAAAAAAAAAAAAAAAcQRYPDAP/aAAgBAwEBPwHjvHW5M7x1uS//xAAZEQACAwEAAAAAAAAAAAAAAAAIEEWDwwD/2gAIAQIBAT8B4eZOnVjzJ06r/8QAGBAAAwEBAAAAAAAAAAAAAAAAAxCCwQD/2gAIAQEABj8C4NYw1i//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAE/IVEf/9oADAMBAAIAAwAAABAAAD//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EFVf/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAgEBPxBGf//EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEAAT8QQj//2Q==").unwrap();
+    let jpeg_base64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wgARCAAMABgDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABgf/xAAWAQEBAQAAAAAAAAAAAAAAAAAICQf/2gAMAwEAAhADEAAAAZTlbeMpQ9mUoe6ZNehBlKHsylD3/8QAFhABAQEAAAAAAAAAAAAAAAAABhAA/9oACAEBAAEFAsiqKf/EABkRAAIDAQAAAAAAAAAAAAAAAAcQRYPDAP/aAAgBAwEBPwHjvHW5M7x1uS//xAAZEQACAwEAAAAAAAAAAAAAAAAIEEWDwwD/2gAIAQIBAT8B4eZOnVjzJ06r/8QAGBAAAwEBAAAAAAAAAAAAAAAAAxCCwQD/2gAIAQEABj8C4NYw1i//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAE/IVEf/9oADAMBAAIAAwAAABAAAD//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EFVf/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAgEBPxBGf//EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEAAT8QQj//2Q==";
+    let original = STANDARD.decode(jpeg_base64).unwrap();
     let src = "## 第一节 弦长 {#photos}\n\n![弦长与半径](images/Card.JPEG) {#photo}\n\n![弦长与半径](images/mark.png) {#marker}\n";
     let font = chapter_font_dir();
     let img = p.0.join("images/Card.JPEG");
@@ -1589,10 +1595,9 @@ fn mixed_media_and_nonselected_jpeg_are_checked_before_publication() {
     );
     let html = fs::read_to_string(p.0.join("mixed.html")).unwrap();
     assert!(
-        html.contains(&format!(
-            "data:image/jpeg;base64,{}",
-            STANDARD.encode(&original)
-        )) && html.contains("data:image/png;base64,")
+        // The fixed card's original Base64 literal is independent of the output encoder.
+        html.contains(&format!("data:image/jpeg;base64,{jpeg_base64}"))
+            && html.contains("data:image/png;base64,")
     );
     let epub = fs::read(p.0.join("mixed.epub")).unwrap();
     assert!(epub.windows(original.len()).any(|w| w == original));
