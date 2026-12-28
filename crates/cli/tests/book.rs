@@ -1269,3 +1269,54 @@ fn book_epub_counts_toward_cumulative_output_bytes() {
     );
     p.assert_clean();
 }
+
+// Original cjpeg grayscale rendition of the 24×12 split-field card used by the importer.
+#[test]
+fn book_keeps_one_original_jpeg_for_repeated_figures() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let bytes=STANDARD.decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAMABgBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAABwj/xAAYEAEAAwEAAAAAAAAAAAAAAAAACEWEw//aAAgBAQAAPwCUxnIqn0chmpgZyKp9HIZv/9k=").unwrap();
+    let p = Project::new();
+    fs::write(p.0.join("images/gray.jpg"), &bytes).unwrap();
+    p.source(
+        "## 第一节 弦长 {#gray}\n\n![弦长与半径](images/gray.jpg) {#one}\n\n![弦长与半径](images/gray.jpg) {#two}\n",
+    );
+    let font = chapter_font_dir();
+    let out = export_book(
+        &p,
+        Path::new("book.md"),
+        "book",
+        &[
+            "--font-dir",
+            font.to_str().unwrap(),
+            "--body-font",
+            "InkFacet Chapter",
+            "--epub",
+            "publication.epub",
+            "--epub-id",
+            "urn:inkfacet:test:gray",
+            "--epub-language",
+            "en",
+            "--epub-modified",
+            "2026-01-01T00:00:00Z",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let book = p.0.join("book");
+    let epub = fs::read(book.join("publication.epub")).unwrap();
+    assert_eq!(epub.windows(bytes.len()).filter(|w| *w == bytes).count(), 1);
+    let html = fs::read_to_string(book.join("index.html")).unwrap();
+    assert_eq!(
+        html.matches(&format!(
+            "data:image/jpeg;base64,{}",
+            STANDARD.encode(bytes)
+        ))
+        .count(),
+        2
+    );
+    assert!(book.join("manifest.tsv").is_file());
+    assert!(book.join("page-0001.png").is_file());
+}

@@ -51,7 +51,10 @@ pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
     MAX_POINT_LABELS, MathFunction, UnaryOp,
 };
-pub use html_emit::{EmbeddedPng, HtmlEdition, emit_html, emit_html_with_pngs};
+pub use html_emit::{
+    EmbeddedImage, EmbeddedJpeg, EmbeddedPng, HtmlEdition, emit_html, emit_html_with_images,
+    emit_html_with_pngs,
+};
 pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, LogicalPart, LogicalText,
     NodeKind, PageLocation, PartKind, RangeError, TextRange, resolve,

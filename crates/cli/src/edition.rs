@@ -4,8 +4,8 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inkfacet_content::{
-    Block, Document, EmbeddedPng, EpubResource, ImagePath, LayoutProfile, Theme, emit_epub,
-    emit_html_with_pngs, emit_typst, parse,
+    Block, Document, EmbeddedImage, EmbeddedPng, EpubResource, ImagePath, LayoutProfile, Theme,
+    emit_epub, emit_html_with_images, emit_typst, parse,
 };
 use inkfacet_render_cpu::{Limits, PreparedPage, Raster};
 use inkfacet_scene::{PageScene, Request};
@@ -152,10 +152,52 @@ fn validate_png(bytes: &[u8], remaining: &mut usize) -> Result<(), String> {
     reader.finish().map_err(invalid)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Media {
+    Png,
+    Jpeg,
+}
+impl Media {
+    fn from_path(path: &str) -> Result<Self, String> {
+        let suffix = path.rsplit('.').next().unwrap_or_default();
+        if suffix.eq_ignore_ascii_case("png") {
+            Ok(Self::Png)
+        } else if suffix.eq_ignore_ascii_case("jpg") || suffix.eq_ignore_ascii_case("jpeg") {
+            Ok(Self::Jpeg)
+        } else {
+            Err(format!(
+                "figure image {path:?}: expected a .png, .jpg or .jpeg file"
+            ))
+        }
+    }
+}
+fn validate_jpeg(bytes: &[u8], remaining: &mut usize) -> Result<(), String> {
+    let (w, h) = inkfacet_import_typst::jpeg_dimensions(bytes)?;
+    let charge = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("JPEG resource bytes overflow")?;
+    *remaining = remaining
+        .checked_sub(charge)
+        .ok_or("JPEG resource bytes exceed --max-resource-bytes")?;
+    // Decode even an asset not on the chosen physical page. No pixels from
+    // this validation pass are cached; Typst owns orientation and paper pixels.
+    let options = zune_core::options::DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(w as usize)
+        .set_max_height(h as usize);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
+        zune_core::bytestream::ZCursor::new(bytes),
+        options,
+    );
+    decoder.decode().map_err(|e| format!("invalid JPEG: {e}"))?;
+    Ok(())
+}
+
 fn charge_payload(length: usize, remaining: &mut usize) -> Result<(), String> {
     *remaining = base64::encoded_len(length, true)
         .and_then(|size| remaining.checked_sub(size))
-        .ok_or_else(|| format!("embedded PNGs exceed HTML limit of {MAX_HTML_BYTES} bytes"))?;
+        .ok_or_else(|| format!("embedded images exceed HTML limit of {MAX_HTML_BYTES} bytes"))?;
     Ok(())
 }
 
@@ -186,9 +228,7 @@ fn collect_assets(
                     "figure image {relative:?} conflicts with the temporary build entry"
                 ));
             }
-            if !lower.ends_with(".png") {
-                return Err(format!("figure image {relative:?}: expected a .png file"));
-            }
+            let media = Media::from_path(relative)?;
             let mut prefix = canonical_root.clone();
             let last = components.len() - 1;
             for (index, part) in components.into_iter().enumerate() {
@@ -214,8 +254,11 @@ fn collect_assets(
             }
             let bytes = read_limited(&canonical, &format!("figure image {relative:?}"), remaining)?;
             charge_payload(bytes.len(), &mut html_bytes)?;
-            validate_png(&bytes, &mut resource_bytes)
-                .map_err(|e| format!("figure image {relative:?}: {e}"))?;
+            match media {
+                Media::Png => validate_png(&bytes, &mut resource_bytes),
+                Media::Jpeg => validate_jpeg(&bytes, &mut resource_bytes),
+            }
+            .map_err(|e| format!("figure image {relative:?}: {e}"))?;
             assets.insert(figure.path.clone(), bytes);
         }
     }
@@ -224,10 +267,15 @@ fn collect_assets(
 
 fn encode_assets(
     assets: &HashMap<ImagePath, Vec<u8>>,
-) -> Result<HashMap<ImagePath, EmbeddedPng>, String> {
+) -> Result<HashMap<ImagePath, EmbeddedImage>, String> {
     let mut images = HashMap::new();
     for (path, bytes) in assets {
-        let image = EmbeddedPng::from_base64(STANDARD.encode(bytes)).map_err(|e| e.to_string())?;
+        let payload = STANDARD.encode(bytes);
+        let image = match Media::from_path(path.as_str())? {
+            Media::Png => EmbeddedPng::from_base64(payload).map(EmbeddedImage::Png),
+            Media::Jpeg => EmbeddedImage::jpeg_from_base64(payload),
+        }
+        .map_err(|e| e.to_string())?;
         images.insert(path.clone(), image);
     }
     Ok(images)
@@ -256,7 +304,7 @@ fn build_html(
     let web_theme = base_theme(settings)
         .scaled(settings.web_scale)
         .map_err(|e| format!("web theme: {e}"))?;
-    emit_html_with_pngs(
+    emit_html_with_images(
         document,
         &web_theme,
         &LayoutProfile::web(WEB_VIEWPORT_PX),
@@ -360,8 +408,13 @@ pub(crate) fn prepare(
             let mut resources = Vec::with_capacity(entries.len());
             for (path, bytes) in entries {
                 resources.push(
-                    EpubResource::png(path, bytes)
-                        .map_err(|error| format!("EPUB edition resource validation: {error}"))?,
+                    match Media::from_path(path.as_str())? {
+                        Media::Png => EpubResource::png(path, bytes),
+                        Media::Jpeg => {
+                            EpubResource::jpeg(path, bytes, inkfacet_import_typst::jpeg_dimensions)
+                        }
+                    }
+                    .map_err(|error| format!("EPUB edition resource validation: {error}"))?,
                 );
             }
             let edition = emit_epub(
@@ -507,5 +560,31 @@ mod tests {
         assert_eq!(remaining, 0);
         assert!(charge_payload(1, &mut remaining).is_err());
         assert!(charge_payload(usize::MAX, &mut remaining).is_err());
+    }
+}
+
+#[cfg(test)]
+mod jpeg_budget_tests {
+    use super::*;
+    #[test]
+    fn snapshot_is_charged_before_entropy_decode() {
+        // Original cjpeg grayscale card as in the import integration suite.
+        let src=STANDARD.decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAMABgBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAABwj/xAAYEAEAAwEAAAAAAAAAAAAAAAAACEWEw//aAAgBAQAAPwCUxnIqn0chmpgZyKp9HIZv/9k=").unwrap();
+        let mut remaining = 1152;
+        validate_jpeg(&src, &mut remaining).unwrap();
+        assert_eq!(remaining, 0);
+        let mut short = 1151;
+        assert!(
+            validate_jpeg(&src, &mut short)
+                .unwrap_err()
+                .contains("--max-resource-bytes")
+        );
+        assert_eq!(short, 1151);
+        // A structurally sound envelope is not proof of decodability.
+        let mut corrupt = src;
+        let h = corrupt.windows(2).position(|p| p == [255, 196]).unwrap();
+        corrupt[h + 5] = 255;
+        assert!(inkfacet_import_typst::jpeg_dimensions(&corrupt).is_ok());
+        assert!(validate_jpeg(&corrupt, &mut 1152).is_err());
     }
 }

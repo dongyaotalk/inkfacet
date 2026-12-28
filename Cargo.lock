@@ -1023,6 +1023,8 @@ dependencies = [
  "same-file",
  "skrifa 0.50.0",
  "tiny-skia",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

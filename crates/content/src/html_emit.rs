@@ -46,6 +46,69 @@ impl EmbeddedPng {
     }
 }
 
+/// Portable image with a fixed, non-user-controlled data URL prefix. As with
+/// EmbeddedPng, the host validates the compressed stream before Base64 encoding.
+pub enum EmbeddedImage {
+    Png(EmbeddedPng),
+    Jpeg(EmbeddedJpeg),
+}
+pub struct EmbeddedJpeg(String);
+
+impl EmbeddedImage {
+    pub fn jpeg_from_base64(payload: String) -> Result<Self, EditionError> {
+        let data = payload.trim_end_matches('=');
+        if !payload.starts_with("/9j/")
+            || !payload.len().is_multiple_of(4)
+            || payload.len() - data.len() > 2
+            || !data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        {
+            return Err(EditionError::InvalidConfig {
+                field: "embedded JPEG",
+                message: "expected a Base64 JPEG payload",
+            });
+        }
+        Ok(Self::Jpeg(EmbeddedJpeg(payload)))
+    }
+}
+
+enum Images<'a> {
+    Png(&'a HashMap<ImagePath, EmbeddedPng>),
+    Mixed(&'a HashMap<ImagePath, EmbeddedImage>),
+}
+impl<'a> Images<'a> {
+    fn get(&self, path: &ImagePath) -> Result<(&'static str, &'a str), EditionError> {
+        match self {
+            Self::Png(m) => m
+                .get(path)
+                .map(|p| ("data:image/png;base64,", p.0.as_str()))
+                .ok_or_else(|| EditionError::MissingPng(path.clone())),
+            Self::Mixed(m) => {
+                let image = m
+                    .get(path)
+                    .ok_or_else(|| EditionError::MissingResource(path.clone()))?;
+                let suffix = path.as_str().rsplit('.').next().unwrap_or_default();
+                match image {
+                    EmbeddedImage::Png(p) if suffix.eq_ignore_ascii_case("png") => {
+                        Ok(("data:image/png;base64,", &p.0))
+                    }
+                    EmbeddedImage::Jpeg(p)
+                        if suffix.eq_ignore_ascii_case("jpg")
+                            || suffix.eq_ignore_ascii_case("jpeg") =>
+                    {
+                        Ok(("data:image/jpeg;base64,", &p.0))
+                    }
+                    _ => Err(EditionError::InvalidResource {
+                        path: path.clone(),
+                        message: "asset extension and validated media disagree",
+                    }),
+                }
+            }
+        }
+    }
+}
+
 struct HtmlBuffer {
     text: String,
     limit: usize,
@@ -85,14 +148,37 @@ pub fn emit_html_with_pngs(
     images: &HashMap<ImagePath, EmbeddedPng>,
     max_bytes: usize,
 ) -> Result<HtmlEdition, EditionError> {
-    emit(document, theme, profile, Some(images), max_bytes)
+    emit(
+        document,
+        theme,
+        profile,
+        Some(Images::Png(images)),
+        max_bytes,
+    )
+}
+
+/// Embed already-validated PNG and JPEG resources, preserving the original bytes.
+pub fn emit_html_with_images(
+    document: &Document,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    images: &HashMap<ImagePath, EmbeddedImage>,
+    max_bytes: usize,
+) -> Result<HtmlEdition, EditionError> {
+    emit(
+        document,
+        theme,
+        profile,
+        Some(Images::Mixed(images)),
+        max_bytes,
+    )
 }
 
 fn emit(
     document: &Document,
     theme: &Theme,
     profile: &LayoutProfile,
-    images: Option<&HashMap<ImagePath, EmbeddedPng>>,
+    images: Option<Images<'_>>,
     max_bytes: usize,
 ) -> Result<HtmlEdition, EditionError> {
     theme.validate()?;
@@ -233,17 +319,14 @@ fn emit(
                     let id = escape_attr(figure.id.as_str());
                     let alt = escape_attr(&figure.alt);
                     let relative = escape_attr(figure.path.as_str());
-                    let (prefix, path): (&str, &dyn fmt::Display) = if let Some(images) = images {
-                        let png = images
-                            .get(&figure.path)
-                            .ok_or_else(|| EditionError::MissingPng(figure.path.clone()))?;
-                        ("data:image/png;base64,", &png.0)
-                    } else {
-                        ("", &relative)
-                    };
+                    let embedded = images.as_ref().map(|m| m.get(&figure.path)).transpose()?;
+                    let url = fmt::from_fn(|f| match embedded {
+                        Some((prefix, path)) => write!(f, "{prefix}{path}"),
+                        None => write!(f, "{relative}"),
+                    });
                     writeln!(
                         source,
-                        "<figure id=\"{id}\" data-content-id=\"{id}\"><img src=\"{prefix}{path}\" alt=\"{alt}\"><figcaption>{}</figcaption></figure>",
+                        "<figure id=\"{id}\" data-content-id=\"{id}\"><img src=\"{url}\" alt=\"{alt}\"><figcaption>{}</figcaption></figure>",
                         escape_html(&figure.alt)
                     )?;
                 }

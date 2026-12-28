@@ -1,6 +1,7 @@
 //! Controlled project compilation for trusted local Typst documents.
 mod geometry;
 mod image;
+pub use image::jpeg_dimensions;
 mod import;
 pub mod text_index;
 pub mod text_query;
