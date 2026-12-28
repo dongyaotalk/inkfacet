@@ -41,6 +41,24 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 - 目标目录必须尚不存在，重复写入会以退出码 5 失败且目录不变。`--max-pages` 默认 256（允许 1 到 9999），`--max-output-bytes` 默认 268435456 字节（256 MiB）。失败时只撤销本次运行拥有的文件，保留并报告目录中的外部文件。强制退出可能留下缺少清单的未完成目录，请检查后自行移走或删除，再向新目录重跑；多文件发布不保证崩溃原子性。详见[整篇导出设计](../../docs/decisions/0018-complete-edition.md)。
 - [`chord-note.md`](chord-note.md) 同样支持 `--book-dir`，因为只有一页，目录中生成 `index.html`、`page-0001.png` 与 `manifest.tsv`。
 
+### 可选 EPUB 与三种交付物
+
+在单页命令中追加 `--epub target/chord-note.epub` 以及必填的 `--epub-id`、`--epub-language` 和 UTC `--epub-modified`（`--epub-title` 可选，默认取首个经校验的节标题），即可从同一次解析与同一组已验证图片写出纸面 PNG、语义 HTML 和 EPUB 3.3：
+
+```sh
+cargo run --locked -- edition examples/edition/chord-note.md --html target/triple.html --png target/triple.png --epub target/triple.epub --epub-id urn:inkfacet:example:chord-note --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+- 三个目标都必须是互不相同且不同于输入的新路径；EPUB 目标需以 `.epub` 结尾，父目录必须存在。CLI 在编译前校验标识符、语言、UTC 时间与目标；随后先同步三个临时文件，再按 HTML、PNG、EPUB 顺序硬链接。后续链接失败时仅撤销仍匹配原始句柄的先前输出，被替换或清理失败的文件会保留并在错误中报告；不保证多文件崩溃原子性。
+- 同一输入在启用或不启用 `--epub` 时，HTML 与 PNG 均逐字节一致，1.25× 与 2× 纸面输出也保持一致。未指定 `--epub` 时旧命令、退出码与输出不变；单独给出 EPUB 元数据会被拒绝。
+- 在 `--book-dir` 模式中，`--epub` 只接受单一相对文件名 `publication.epub`；目录按 `index.html`、页面 PNG、`publication.epub`、`manifest.tsv` 顺序发布。清单在 `index_bytes` 后增加 `epub_file	publication.epub` 与 `epub_bytes	<实际字节数>` 两行，EPUB 大小计入 `--max-output-bytes` 和清单预留，只有 EPUB 写入核实后才发布最终清单：
+
+```sh
+cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book-epub --epub publication.epub --epub-id urn:inkfacet:example:bridge --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+`python3 scripts/check-epub.py target/triple.epub` 可用 Python 标准库独立检查 ZIP 结构、XML、OPF、导航、资源闭包与 MathML，`scripts/check.sh` 已对一源三出样例运行同一校验；外部 EPUBCheck 仅作为可选验证，不是默认离线检查的前提。详细边界见[决策 0019](../../docs/decisions/0019-epub3-edition.md)。
+
 ## 移动端浏览器验证
 
 两个样例的 HTML 都可在窄屏和大字号下阅读：长独立公式在自身的 `figure.formula` 内横向滚动，不会把整页撑宽；公式图和节引用链接带有显式 `tabindex="0"`，在 WebKit/Safari 默认设置下也能用 Tab 到达并用 Enter 打开注释或跳转。HTML 不嵌入字体，正文回退到设备上的中文衬线字体，数学使用浏览器可用的 MathML 字体，因此在没有 `InkFacet Chapter` 的设备上仍会实际渲染，但字形细节会随字体环境变化。

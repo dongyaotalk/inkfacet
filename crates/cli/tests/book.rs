@@ -134,15 +134,22 @@ struct Row {
     bytes: u64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct EpubRow {
+    file: String,
+    bytes: u64,
+}
+
 struct BookManifest {
     index_bytes: u64,
+    epub: Option<EpubRow>,
     rows: Vec<Row>,
 }
 
 fn validate_manifest_text(raw: &str) -> Result<(), String> {
     let body = raw.strip_suffix('\n').ok_or("missing final newline")?;
     let lines: Vec<&str> = body.split('\n').collect();
-    if lines.len() < 6 {
+    if lines.len() < 5 {
         return Err("too short".into());
     }
     if lines[0] != "format_version\t1" {
@@ -167,13 +174,32 @@ fn validate_manifest_text(raw: &str) -> Result<(), String> {
     if index_bytes == 0 {
         return Err("index_bytes".into());
     }
-    if lines[4] != "page\tfile\twidth_px\theight_px\tscale\tbytes" {
+    let mut cursor = 4;
+    if lines
+        .get(cursor)
+        .is_some_and(|line| line.starts_with("epub_file\t"))
+    {
+        if lines[cursor] != "epub_file\tpublication.epub" {
+            return Err("epub_file".into());
+        }
+        let bytes: u64 = lines
+            .get(cursor + 1)
+            .and_then(|line| line.strip_prefix("epub_bytes\t"))
+            .ok_or("epub_bytes")?
+            .parse()
+            .map_err(|_| "epub_bytes")?;
+        if bytes == 0 {
+            return Err("epub_bytes".into());
+        }
+        cursor += 2;
+    }
+    if lines.get(cursor).copied() != Some("page\tfile\twidth_px\theight_px\tscale\tbytes") {
         return Err("columns".into());
     }
-    if lines.len() != 5 + count {
+    if lines.len() != cursor + 1 + count {
         return Err("row count".into());
     }
-    for (index, line) in lines[5..].iter().enumerate() {
+    for (index, line) in lines[cursor + 1..].iter().enumerate() {
         let columns: Vec<&str> = line.split('\t').collect();
         if columns.len() != 6 {
             return Err("row columns".into());
@@ -209,7 +235,26 @@ fn read_manifest(dir: &Path) -> BookManifest {
         .unwrap()
         .parse()
         .unwrap();
-    let rows = lines[5..]
+    let mut cursor = 4;
+    let epub = if lines
+        .get(cursor)
+        .is_some_and(|line| line.starts_with("epub_file\t"))
+    {
+        let file = lines[cursor]
+            .strip_prefix("epub_file\t")
+            .unwrap()
+            .to_string();
+        let bytes: u64 = lines[cursor + 1]
+            .strip_prefix("epub_bytes\t")
+            .unwrap()
+            .parse()
+            .unwrap();
+        cursor += 2;
+        Some(EpubRow { file, bytes })
+    } else {
+        None
+    };
+    let rows = lines[cursor + 1..]
         .iter()
         .enumerate()
         .map(|(index, line)| {
@@ -229,7 +274,17 @@ fn read_manifest(dir: &Path) -> BookManifest {
         fs::metadata(dir.join("index.html")).unwrap().len(),
         index_bytes
     );
-    BookManifest { index_bytes, rows }
+    if let Some(epub) = &epub {
+        assert_eq!(
+            fs::metadata(dir.join(&epub.file)).unwrap().len(),
+            epub.bytes
+        );
+    }
+    BookManifest {
+        index_bytes,
+        epub,
+        rows,
+    }
 }
 
 fn check_book_directory(dir: &Path, expected_pages: usize) -> BookManifest {
@@ -242,6 +297,13 @@ fn check_book_directory(dir: &Path, expected_pages: usize) -> BookManifest {
     entries.sort();
     let mut expected = vec!["index.html".to_string(), "manifest.tsv".to_string()];
     expected.extend(manifest.rows.iter().map(|row| row.file.clone()));
+    if let Some(epub) = &manifest.epub {
+        expected.push(epub.file.clone());
+        assert_eq!(
+            fs::metadata(dir.join(&epub.file)).unwrap().len(),
+            epub.bytes
+        );
+    }
     expected.sort();
     assert_eq!(entries, expected);
     for row in &manifest.rows {
@@ -549,6 +611,113 @@ fn rejects_conflicting_and_invalid_book_arguments() {
             "--scale",
         ),
         (&["edition", "book.md", "--book-dir"], "expected a value"),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub-id",
+                "urn:inkfacet:test:orphan",
+            ],
+            "require --epub",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "publication.epub",
+            ],
+            "missing --epub-id",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "publication.epub",
+                "--epub-id",
+                "urn:inkfacet:test:book-date",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-02-29T00:00:00Z",
+            ],
+            "--epub-modified",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "other.epub",
+                "--epub-id",
+                "urn:inkfacet:test:book-name",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--book-dir requires --epub publication.epub",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "nested/publication.epub",
+                "--epub-id",
+                "urn:inkfacet:test:book-path",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--book-dir requires --epub publication.epub",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "./publication.epub",
+                "--epub-id",
+                "urn:inkfacet:test:book-dot",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--book-dir requires --epub publication.epub",
+        ),
+        (
+            &[
+                "edition",
+                "book.md",
+                "--book-dir",
+                "book",
+                "--epub",
+                "/tmp/publication.epub",
+                "--epub-id",
+                "urn:inkfacet:test:book-absolute",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--book-dir requires --epub publication.epub",
+        ),
     ];
     for (args, needle) in cases {
         let out = p.run(args);
@@ -558,7 +727,15 @@ fn rejects_conflicting_and_invalid_book_arguments() {
             stderr.contains("arguments") && stderr.contains(needle),
             "{args:?}: {stderr}"
         );
-        for name in ["book", "two", "b", "a", "out.html", "out.png"] {
+        for name in [
+            "book",
+            "two",
+            "b",
+            "a",
+            "out.html",
+            "out.png",
+            "publication.epub",
+        ] {
             assert!(!p.0.join(name).exists(), "{name} was created for {args:?}");
         }
         p.assert_clean();
@@ -571,8 +748,12 @@ fn rejects_conflicting_and_invalid_book_arguments() {
     assert!(help.status.success());
     let text = String::from_utf8_lossy(&help.stdout);
     for needle in [
-        "inkfacet edition INPUT.md --book-dir NEWDIR",
+        "inkfacet edition INPUT.md --book-dir NEWDIR [--epub publication.epub] [OPTIONS]",
         "--max-pages N",
+        "--epub-id ID",
+        "--epub-language LANG",
+        "--epub-modified UTC",
+        "--epub-title TITLE",
         "default 256",
         "1 to 9999",
         "--max-output-bytes N",
@@ -860,5 +1041,231 @@ fn completion_manifest_is_published_last_and_invalid_manifests_are_rejected() {
     ] {
         assert!(validate_manifest_text(&bad).is_err(), "accepted {bad:?}");
     }
+    p.assert_clean();
+}
+
+#[test]
+fn book_mode_publishes_epub_before_manifest_and_records_exact_size() {
+    let p = Project::new();
+    let chord = chord_note();
+    let font = chapter_font_dir();
+    let base = [
+        "--font-dir",
+        font.to_str().unwrap(),
+        "--body-font",
+        "InkFacet Chapter",
+        "--columns",
+        "2",
+        "--scale",
+        "1.25",
+    ];
+    let book_epub = [
+        "--epub",
+        "publication.epub",
+        "--epub-id",
+        "urn:inkfacet:test:book-chord",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    let out = export_book(&p, &chord, "book", &[&base[..], &book_epub[..]].concat());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let book_dir = p.0.join("book");
+    let manifest = check_book_directory(&book_dir, 1);
+    let epub = manifest
+        .epub
+        .clone()
+        .expect("manifest records publication.epub");
+    assert_eq!(epub.file, "publication.epub");
+    let epub_path = book_dir.join(&epub.file);
+    let epub_bytes = fs::read(&epub_path).unwrap();
+    assert_eq!(epub.bytes, epub_bytes.len() as u64);
+    assert_eq!(fs::metadata(&epub_path).unwrap().len(), epub.bytes);
+    assert_eq!(&epub_bytes[0..4], b"PK\x03\x04");
+    assert_eq!(&epub_bytes[30..38], b"mimetype");
+    assert_eq!(&epub_bytes[38..58], b"application/epub+zip");
+    let epub_time = fs::metadata(&epub_path).unwrap().modified().unwrap();
+    let manifest_time = fs::metadata(book_dir.join("manifest.tsv"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert!(
+        manifest_time >= epub_time,
+        "manifest must not predate publication.epub"
+    );
+    for row in &manifest.rows {
+        let page_time = fs::metadata(book_dir.join(&row.file))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert!(
+            manifest_time >= page_time,
+            "manifest must not predate {}",
+            row.file
+        );
+    }
+    let raw = fs::read_to_string(book_dir.join("manifest.tsv")).unwrap();
+    assert!(raw.contains("epub_file\tpublication.epub\n"));
+    assert!(raw.contains(&format!("epub_bytes\t{}\n", epub.bytes)));
+
+    let single_epub = [
+        "--epub",
+        "single.epub",
+        "--epub-id",
+        "urn:inkfacet:test:book-chord",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    let single = export_single(
+        &p,
+        &chord,
+        "single.html",
+        "single.png",
+        &[&base[..], &single_epub[..]].concat(),
+    );
+    assert!(
+        single.status.success(),
+        "{}",
+        String::from_utf8_lossy(&single.stderr)
+    );
+    assert_eq!(
+        fs::read(book_dir.join("index.html")).unwrap(),
+        fs::read(p.0.join("single.html")).unwrap()
+    );
+    assert_eq!(
+        fs::read(book_dir.join(&manifest.rows[0].file)).unwrap(),
+        fs::read(p.0.join("single.png")).unwrap()
+    );
+    assert_eq!(epub_bytes, fs::read(p.0.join("single.epub")).unwrap());
+    p.assert_clean();
+}
+
+#[test]
+fn book_epub_counts_toward_cumulative_output_bytes() {
+    let p = Project::new();
+    p.source(NOTE_SOURCE);
+    let font = chapter_font_dir();
+    let base = [
+        "--font-dir",
+        font.to_str().unwrap(),
+        "--body-font",
+        "InkFacet Chapter",
+        "--scale",
+        "1.25",
+    ];
+    let plain = export_book(&p, Path::new("book.md"), "plain", &base);
+    assert!(
+        plain.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let plain_dir = p.0.join("plain");
+    let plain_manifest = check_book_directory(&plain_dir, 1);
+    let plain_manifest_bytes = fs::metadata(plain_dir.join("manifest.tsv")).unwrap().len();
+    assert!(plain_manifest.epub.is_none());
+    let plain_total = plain_manifest.index_bytes
+        + plain_manifest.rows.iter().map(|row| row.bytes).sum::<u64>()
+        + plain_manifest_bytes;
+
+    let epub_options = [
+        "--epub",
+        "publication.epub",
+        "--epub-id",
+        "urn:inkfacet:test:book-budget",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    let generous = export_book(
+        &p,
+        Path::new("book.md"),
+        "generous",
+        &[&base[..], &epub_options[..]].concat(),
+    );
+    assert!(
+        generous.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generous.stderr)
+    );
+    let generous_dir = p.0.join("generous");
+    let manifest = check_book_directory(&generous_dir, 1);
+    let epub = manifest
+        .epub
+        .clone()
+        .expect("manifest records publication.epub");
+    let manifest_bytes = fs::metadata(generous_dir.join("manifest.tsv"))
+        .unwrap()
+        .len();
+    let total = manifest.index_bytes
+        + manifest.rows.iter().map(|row| row.bytes).sum::<u64>()
+        + epub.bytes
+        + manifest_bytes;
+    assert!(total > plain_total + epub.bytes);
+
+    let tight = (total - 1).to_string();
+    let out = export_book(
+        &p,
+        Path::new("book.md"),
+        "tight",
+        &[
+            &base[..],
+            &epub_options[..],
+            &["--max-output-bytes", &tight],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--max-output-bytes"), "{stderr}");
+    assert!(!p.0.join("tight").exists());
+
+    let smaller_than_plain_plus_epub = (plain_total + 100).to_string();
+    let out = export_book(
+        &p,
+        Path::new("book.md"),
+        "without-epub-budget",
+        &[
+            &base[..],
+            &epub_options[..],
+            &["--max-output-bytes", &smaller_than_plain_plus_epub],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--max-output-bytes"));
+    assert!(!p.0.join("without-epub-budget").exists());
+
+    let sufficient = (total + 1024).to_string();
+    let out = export_book(
+        &p,
+        Path::new("book.md"),
+        "sufficient",
+        &[
+            &base[..],
+            &epub_options[..],
+            &["--max-output-bytes", &sufficient],
+        ]
+        .concat(),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sufficient_dir = p.0.join("sufficient");
+    let sufficient_manifest = check_book_directory(&sufficient_dir, 1);
+    assert_eq!(sufficient_manifest.epub, Some(epub));
+    assert_eq!(
+        fs::read(sufficient_dir.join("publication.epub")).unwrap(),
+        fs::read(generous_dir.join("publication.epub")).unwrap()
+    );
     p.assert_clean();
 }

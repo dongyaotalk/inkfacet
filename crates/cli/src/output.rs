@@ -168,42 +168,64 @@ fn publish(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::
     temp.link(path)
 }
 
-fn publish_pair(
-    first_path: &Path,
-    first_write: impl FnOnce(&mut File) -> io::Result<()>,
-    second_path: &Path,
-    second_write: impl FnOnce(&mut File) -> io::Result<()>,
+fn publish_staged_with(
+    staged: &[StagedOutput],
+    mut link: impl FnMut(&Temp, &Path) -> io::Result<()>,
+    mut unlink: impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let first = write_temp(first_path, first_write)?;
-    let second = write_temp(second_path, second_write)?;
-    link_pair(
-        &first,
-        first_path,
-        || second.link(second_path),
-        |path| fs::remove_file(path),
-    )
-}
-
-fn link_pair(
-    first: &Temp,
-    first_path: &Path,
-    link_second: impl FnOnce() -> io::Result<()>,
-    unlink: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<()> {
-    first.link(first_path)?;
-    if let Err(error) = link_second() {
-        return match first.verify(first_path).and_then(|()| unlink(first_path)) {
-            Ok(()) => Err(error),
-            Err(rollback) => Err(io::Error::new(
+    let mut published: Vec<&StagedOutput> = Vec::with_capacity(staged.len());
+    for item in staged {
+        if let Err(error) = link(&item.temp, &item.path) {
+            let mut notes = Vec::new();
+            for prior in published.iter().rev() {
+                match prior
+                    .temp
+                    .verify(&prior.path)
+                    .and_then(|()| unlink(&prior.path))
+                {
+                    Ok(()) => {}
+                    Err(rollback) => notes.push(format!(
+                        "rollback of {} failed: {rollback}",
+                        prior.path.display()
+                    )),
+                }
+            }
+            let error = io::Error::new(
                 error.kind(),
-                format!(
-                    "{error}; rollback of {} failed: {rollback}",
-                    first_path.display()
-                ),
-            )),
-        };
+                format!("linking {}: {error}", item.path.display()),
+            );
+            if notes.is_empty() {
+                return Err(error);
+            }
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{error}; {}", notes.join("; ")),
+            ));
+        }
+        published.push(item);
     }
     Ok(())
+}
+
+struct StagedOutput {
+    path: PathBuf,
+    temp: Temp,
+}
+
+fn stage(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<StagedOutput> {
+    let temp = write_temp(path, write)?;
+    Ok(StagedOutput {
+        path: path.to_path_buf(),
+        temp,
+    })
+}
+
+fn publish_staged(staged: &[StagedOutput]) -> io::Result<()> {
+    publish_staged_with(
+        staged,
+        |temp, path| temp.link(path),
+        |path| fs::remove_file(path),
+    )
 }
 
 pub fn save(path: &Path, raster: &Raster) -> io::Result<()> {
@@ -212,15 +234,22 @@ pub fn save(path: &Path, raster: &Raster) -> io::Result<()> {
     })
 }
 
-pub fn save_pair(html_path: &Path, html: &str, png_path: &Path, raster: &Raster) -> io::Result<()> {
-    publish_pair(
-        html_path,
-        |file| file.write_all(html.as_bytes()),
-        png_path,
-        |file| {
-            encode(file, raster).map_err(|e| io::Error::new(e.kind(), format!("PNG encoding: {e}")))
-        },
-    )
+pub fn save_edition(
+    html_path: &Path,
+    html: &str,
+    png_path: &Path,
+    raster: &Raster,
+    epub: Option<(&Path, &[u8])>,
+) -> io::Result<()> {
+    let mut staged = Vec::with_capacity(if epub.is_some() { 3 } else { 2 });
+    staged.push(stage(html_path, |file| file.write_all(html.as_bytes()))?);
+    staged.push(stage(png_path, |file| {
+        encode(file, raster).map_err(|e| io::Error::new(e.kind(), format!("PNG encoding: {e}")))
+    })?);
+    if let Some((path, bytes)) = epub {
+        staged.push(stage(path, |file| file.write_all(bytes))?);
+    }
+    publish_staged(&staged)
 }
 
 #[derive(Debug)]
@@ -491,24 +520,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inkfacet-replaced-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("page.html");
-        let first = write_temp(&path, |f| f.write_all(b"ours")).unwrap();
-        let error = link_pair(
-            &first,
-            &path,
-            || {
-                fs::rename(&path, dir.join("saved")).unwrap();
-                fs::write(&path, b"replacement").unwrap();
-                Err(io::Error::other("second link failed"))
+        let other = dir.join("page.png");
+        let staged = vec![
+            stage(&path, |f| f.write_all(b"ours")).unwrap(),
+            stage(&other, |f| f.write_all(b"other")).unwrap(),
+        ];
+        let error = publish_staged_with(
+            &staged,
+            |temp, dest| {
+                if dest == path {
+                    temp.link(dest)
+                } else {
+                    fs::rename(&path, dir.join("saved")).unwrap();
+                    fs::write(&path, b"replacement").unwrap();
+                    Err(io::Error::other("second link failed"))
+                }
             },
-            |file| fs::remove_file(file),
+            |path| fs::remove_file(path),
         )
         .unwrap_err();
-        drop(first);
+        drop(staged);
         let result = fs::read(&path).ok();
-        fs::remove_dir_all(dir).unwrap();
         assert_eq!(result.as_deref(), Some(b"replacement".as_slice()));
+        assert!(!other.exists());
         let message = error.to_string();
         assert!(message.contains("second link failed") && message.contains("page.html"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
@@ -518,21 +556,29 @@ mod tests {
             std::env::temp_dir().join(format!("inkfacet-rollback-link-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("page.html");
-        let first = write_temp(&path, |f| f.write_all(b"ours")).unwrap();
-        let error = link_pair(
-            &first,
-            &path,
-            || {
-                fs::remove_file(&path).unwrap();
-                std::os::unix::fs::symlink(&first.path, &path).unwrap();
-                Err(io::Error::other("second link failed"))
+        let other = dir.join("page.png");
+        let staged = vec![
+            stage(&path, |f| f.write_all(b"ours")).unwrap(),
+            stage(&other, |f| f.write_all(b"other")).unwrap(),
+        ];
+        let temp_path = staged[0].temp.path.clone();
+        let error = publish_staged_with(
+            &staged,
+            |temp, dest| {
+                if dest == path {
+                    temp.link(dest)
+                } else {
+                    fs::remove_file(&path).unwrap();
+                    std::os::unix::fs::symlink(&temp_path, &path).unwrap();
+                    Err(io::Error::other("second link failed"))
+                }
             },
             |_| panic!("must preserve symlink"),
         )
         .unwrap_err();
         assert!(error.to_string().contains("page.html"));
-        assert_eq!(fs::read_link(path).unwrap(), first.path);
-        drop(first);
+        assert_eq!(fs::read_link(&path).unwrap(), temp_path);
+        drop(staged);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -541,11 +587,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inkfacet-rollback-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("page.html");
-        let first = write_temp(&path, |f| f.write_all(b"ours")).unwrap();
-        let error = link_pair(
-            &first,
-            &path,
-            || Err(io::Error::other("second link failed")),
+        let other = dir.join("page.png");
+        let staged = vec![
+            stage(&path, |f| f.write_all(b"ours")).unwrap(),
+            stage(&other, |f| f.write_all(b"other")).unwrap(),
+        ];
+        let error = publish_staged_with(
+            &staged,
+            |temp, dest| {
+                if dest == path {
+                    temp.link(dest)
+                } else {
+                    Err(io::Error::other("second link failed"))
+                }
+            },
             |_| {
                 Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -554,12 +609,13 @@ mod tests {
             },
         )
         .unwrap_err();
-        drop(first);
+        drop(staged);
         let message = error.to_string();
         for detail in ["second link failed", "page.html", "unlink denied"] {
             assert!(message.contains(detail), "{message}");
         }
         assert_eq!(fs::read(&path).unwrap(), b"ours");
+        assert!(!other.exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -581,50 +637,122 @@ mod tests {
     }
 
     #[test]
-    fn failed_second_link_rolls_back_the_first_output() {
+    fn failed_staging_and_occupied_second_destination_leave_no_partial_output() {
         let dir = std::env::temp_dir().join(format!("inkfacet-output-pair-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let html = dir.join("page.html");
         let png = dir.join("page.png");
-        let result = publish_pair(
-            &html,
-            |file| {
-                file.write_all(b"partial")?;
-                Err(io::Error::other("first write failed"))
-            },
-            &png,
-            |_| panic!("second write after first failure"),
-        );
+        let result = stage(&html, |file| {
+            file.write_all(b"partial")?;
+            Err(io::Error::other("first write failed"))
+        });
         assert!(result.is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 
-        let result = publish_pair(
-            &html,
-            |file| file.write_all(b"<p>ours</p>"),
-            &png,
-            |file| {
-                file.write_all(b"ours png")?;
-                fs::write(&png, b"existing")
-            },
-        );
+        let staged = vec![
+            stage(&html, |file| file.write_all(b"<p>ours</p>")).unwrap(),
+            stage(&png, |file| file.write_all(b"ours png")).unwrap(),
+        ];
+        fs::write(&png, b"existing").unwrap();
+        let result = publish_staged(&staged);
+        drop(staged);
         assert!(result.is_err());
         assert!(!html.exists());
         assert_eq!(fs::read(&png).unwrap(), b"existing");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
-        let result = publish_pair(
-            &html,
-            |file| file.write_all(b"<p>ours</p>"),
-            &png.with_extension("other"),
-            |file| {
-                file.write_all(b"partial")?;
-                Err(io::Error::other("interrupted"))
-            },
-        );
-        assert!(result.is_err());
+    #[test]
+    fn third_destination_race_rolls_back_first_two_and_preserves_foreign_file() {
+        let dir =
+            std::env::temp_dir().join(format!("inkfacet-output-triple-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let html = dir.join("page.html");
+        let png = dir.join("page.png");
+        let epub = dir.join("page.epub");
+        let staged = vec![
+            stage(&html, |file| file.write_all(b"<p>ours</p>")).unwrap(),
+            stage(&png, |file| file.write_all(b"ours png")).unwrap(),
+            stage(&epub, |file| file.write_all(b"ours epub")).unwrap(),
+        ];
+        fs::write(&epub, b"foreign after preflight").unwrap();
+        let result = publish_staged(&staged);
+        drop(staged);
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("page.epub"), "{message}");
         assert!(!html.exists());
-        assert!(!png.with_extension("other").exists());
+        assert!(!png.exists());
+        assert_eq!(fs::read(&epub).unwrap(), b"foreign after preflight");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_preserves_a_replaced_second_output_after_third_failure() {
+        let dir =
+            std::env::temp_dir().join(format!("inkfacet-output-second-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let html = dir.join("page.html");
+        let png = dir.join("page.png");
+        let epub = dir.join("page.epub");
+        let staged = vec![
+            stage(&html, |file| file.write_all(b"<p>ours</p>")).unwrap(),
+            stage(&png, |file| file.write_all(b"ours png")).unwrap(),
+            stage(&epub, |file| file.write_all(b"ours epub")).unwrap(),
+        ];
+        let error = publish_staged_with(
+            &staged,
+            |temp, dest| {
+                if dest == epub {
+                    fs::rename(&png, dir.join("saved.png")).unwrap();
+                    fs::write(&png, b"replacement png").unwrap();
+                    Err(io::Error::other("third link failed"))
+                } else {
+                    temp.link(dest)
+                }
+            },
+            |path| fs::remove_file(path),
+        )
+        .unwrap_err();
+        drop(staged);
+        let message = error.to_string();
+        assert!(
+            message.contains("third link failed") && message.contains("page.png"),
+            "{message}"
+        );
+        assert!(!html.exists());
+        assert_eq!(fs::read(&png).unwrap(), b"replacement png");
+        assert!(!epub.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hard_link_unsupported_leaves_no_outputs_or_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("inkfacet-output-link-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let html = dir.join("page.html");
+        let staged = vec![stage(&html, |file| file.write_all(b"<p>ours</p>")).unwrap()];
+        let error = publish_staged_with(
+            &staged,
+            |_, _| {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "hard links unsupported",
+                ))
+            },
+            |path| fs::remove_file(path),
+        )
+        .unwrap_err();
+        drop(staged);
+        let message = error.to_string();
+        assert!(
+            message.contains("hard links unsupported") && message.contains("page.html"),
+            "{message}"
+        );
+        assert!(!html.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(dir).unwrap();
     }
 

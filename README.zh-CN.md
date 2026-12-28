@@ -24,8 +24,8 @@
 
 - **独立 CPU 渲染内核。** 校验场景，按顺序裁剪绘制项，在 CPU 上栅格化静态轮廓、实色路径和图片，并支持预准备快照、有界区域重绘、有界字形覆盖率缓存、带代次守卫的阅读会话以及分块边界上的协作式取消。
 - **在明确子集内忠实重绘 Typst 页面。** 可信本地 Typst 工程被编译并导入为真实定位文字、原生公式、实色路径、变换、裁剪和普通透明 PNG，然后直接渲染成 PNG，不需要中间 PDF。
-- **从一份受限中文源生成双版式。** `inkfacet edition` 把一份带显式 ID 的 Markdown 解析为共享内容树，并导出纸面 Typst 版（PNG）和可离线阅读的语义 HTML 版（包含 MathML 与内嵌静态插图）。切换栏数或 Web 字号不会加载另一份源文档。
-- **带明确预算的整篇发布。** 单次编译的 `--book-dir` 导出在页数和累计字节限制内写入 HTML 索引、固定宽度页面 PNG 与最后发布的完成清单；输入、资源、像素和工作缓冲区预算在工作扩张前检查。
+- **从一份受限中文源生成三种交付格式。** `inkfacet edition` 把一份带显式 ID 的 Markdown 解析为共享内容树，并导出纸面 Typst 版（PNG）、可离线阅读的语义 HTML 版（包含 MathML 与内嵌静态插图）以及可选的、复用同一组已校验资源的确定性可重排 EPUB 3.3 包。切换栏数或 Web 字号不会加载另一份源文档。
+- **带明确预算的整篇发布。** 单次编译的 `--book-dir` 导出在页数和累计字节限制内写入 HTML 索引、固定宽度页面 PNG、可选的 `publication.epub` 与最后发布的完成清单；输入、资源、像素和工作缓冲区预算在工作扩张前检查。
 - **阅读文字交互。** 物理页暴露经过验证的字形簇，支持字面量查找、有界命中跳转、点选与矩形选区、几何诊断，以及内容级书签；书签在纸面版式与 Web 字号变化后仍能恢复，而不会无声跳到相似句子。
 
 ### 把 Typst 页面直接画成 PNG
@@ -80,28 +80,28 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 ### 同源导出双版式
 
-`inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 生成可重排的语义 HTML 和指定物理页的 PNG。`--columns 1|2` 选择纸面栏数，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 指定两版正文字族。页码、倍率、像素和工作缓冲区选项与 `render` 一致。
+`inkfacet edition` 从一份带显式 ID 的受限中文 Markdown 生成可重排的语义 HTML 和指定物理页的 PNG，并可复用同一次解析与同一组已校验图片追加确定性的 EPUB 3.3 包。`--columns 1|2` 选择纸面栏数，`--web-scale` 缩放 Web 字号，`--body-font` 配合 `--font-dir` 指定两版正文字族。页码、倍率、像素和工作缓冲区选项与 `render` 一致。
 
-`--html OUTPUT.html` 与 `--png OUTPUT.png` 必填，且必须互不相同、分别以 `.html` 和 `.png` 结尾的新文件；`--columns` 只接受 `1` 或 `2`，所有数值选项必须为正数。`--web-scale` 缩放 Web 字号；当 `--font-dir` 提供对应字体时，`--body-font` 同时覆盖纸面与 Web 的正文字族。
+`--html OUTPUT.html` 与 `--png OUTPUT.png` 必填，且必须互不相同、分别以 `.html` 和 `.png` 结尾的新文件；`--columns` 只接受 `1` 或 `2`，所有数值选项必须为正数。`--web-scale` 缩放 Web 字号；当 `--font-dir` 提供对应字体时，`--body-font` 同时覆盖纸面与 Web 的正文字族。追加 `--epub OUTPUT.epub`，并配合 `--epub-id ID`、`--epub-language LANG` 与 `--epub-modified YYYY-MM-DDThh:mm:ssZ` 可请求第三种输出；`--epub-title TITLE` 可选，缺省时使用首个经校验的节标题。EPUB 目标必须是不同于输入与其他输出的新 `.epub` 文件，元数据在编译前校验。未指定 `--epub` 时，命令、退出码与输出保持兼容；没有 `--epub` 却单独给出 EPUB 元数据会被拒绝。
 
 请把 `images/mark.png` 这样的插图放在源文件目录内。CLI 会检查全文引用的每张静态 PNG，包括所选纸面页以外的插图。软链接、网址、动画和嵌入 ICC 配置的图片会被拒绝。单独移走 HTML 也能离线查看插图。原始 PNG 的元数据会随图片一起嵌入，字体仍需另行提供。
 
 - Markdown、按路径去重的图片和附加字体共用 `--max-input-bytes`。每个不同图片路径按宽 × 高 × 4 字节累计，总量受 `--max-resource-bytes` 限制。导入所选纸面页时仍按该上限独立检查。
 - 完整 HTML 上限为 128 MiB。每次引用同一张图片都要再计入一份完整的 Base64 数据。
-- 请在支持硬链接的文件系统上选用两个新路径。CLI 同步两个临时文件后先链接 HTML。若 PNG 链接失败，程序会核对 HTML 文件身份后再尝试删除。清理失败时请检查报错中的路径。并发改写、强制退出或掉电都可能留下部分输出或临时文件。详见[双文件交付设计](docs/decisions/0015-edition-delivery.md)。
+- 请在支持硬链接的文件系统上选用两个或三个新路径。CLI 同步每个请求的临时文件，再依次链接 HTML、PNG 与可选 EPUB。若后续链接失败，程序仅在核对输出仍匹配原始打开句柄后删除先前输出，若已被替换或清理失败则保留并报告。并发改写、强制退出或掉电可能留下部分输出；多文件发布不保证崩溃原子性。详见[双文件交付设计](docs/decisions/0015-edition-delivery.md)与 [EPUB 版式设计](docs/decisions/0019-epub3-edition.md)。
 
 #### 一次导出整篇纸面版
 
-给 `edition` 加上 `--book-dir NEWDIR`，可只编译一次就导出整篇物理纸面页与可离线阅读的 HTML。它不能与 `--html`、`--png` 或显式 `--page` 同用；`--columns`、`--web-scale`、`--body-font`、`--font-dir`、`--scale` 与共享预算参数保持原义。`NEWDIR` 必须是不存在的新目录，不能包含 `..` 或以路径分隔符结尾。CLI 只解析并编译源文档一次，随后按物理页顺序导入、绘制并流式编码第 1、2……页，每页处理完即释放。目录中写入 `index.html`（与单页模式生成的 HTML 相同）、固定宽度的 `page-0001.png` 等页面文件，最后发布 `manifest.tsv`。
+给 `edition` 加上 `--book-dir NEWDIR`，可只编译一次就导出整篇物理纸面页与可离线阅读的 HTML。它不能与 `--html`、`--png` 或显式 `--page` 同用；`--columns`、`--web-scale`、`--body-font`、`--font-dir`、`--scale` 与共享预算参数保持原义。`NEWDIR` 必须是不存在的新目录，不能包含 `..` 或以路径分隔符结尾。CLI 只解析并编译源文档一次，随后按物理页顺序导入、绘制并流式编码第 1、2……页，每页处理完即释放。目录中写入 `index.html`（与单页模式生成的 HTML 相同）、固定宽度的 `page-0001.png` 等页面文件，在指定 `--epub publication.epub` 及同一组元数据选项时写入可选的 `publication.epub`，最后发布 `manifest.tsv`。
 
 - `--max-pages N` 限制物理页数，默认 256，允许 1 到 9999；固定四位文件名保证按文件名排序即页序。超出上限会在创建 `NEWDIR` 前以退出码 3 失败。
-- `--max-output-bytes N` 限制 `index.html`、全部页面 PNG 与 `manifest.tsv` 的累计字节数，单位为字节，默认 268435456（256 MiB）。写入前先计入清单预留；某页在流式写入中超出上限即停止，并以退出码 4 失败。
-- `manifest.tsv` 是 UTF-8、制表符分隔的版本 1 清单，依次包含 `format_version`、`page_count`、`index_file`、`index_bytes`、列头 `page`、`file`、`width_px`、`height_px`、`scale`、`bytes`，以及每个物理页一行，记录实际尺寸、倍率与写入字节数。它以不覆盖已有文件的方式最后发布，是整篇完成的标记：缺少合法清单的目录视为未完成。
+- `--max-output-bytes N` 限制 `index.html`、全部页面 PNG、可选的 `publication.epub` 与 `manifest.tsv` 的累计字节数，单位为字节，默认 268435456（256 MiB）。写入前先计入清单预留；某页在流式写入中超出上限即停止，并以退出码 4 失败。
+- `manifest.tsv` 是 UTF-8、制表符分隔的版本 1 清单，依次包含 `format_version`、`page_count`、`index_file`、`index_bytes`，存在 EPUB 输出时的可选 `epub_file publication.epub` 与 `epub_bytes` 两行，列头 `page`、`file`、`width_px`、`height_px`、`scale`、`bytes`，以及每个物理页一行，记录实际尺寸、倍率与写入字节数。EPUB 在最终清单前写入并核实；清单以不覆盖已有文件的方式最后发布，是整篇完成的标记：缺少合法清单的目录视为未完成。
 - 退出码 2 表示参数无效或冲突，3 表示输入、内容、资产、编译、页数限制或导入失败，4 表示渲染或输出字节预算失败，5 表示输出或文件系统失败（包括目标目录、文件或软链接已存在）。失败时只撤销仍匹配本次运行句柄的文件，遇到外部文件会保留并报告，目录仅在为空时删除。强制退出可能留下缺少 `manifest.tsv` 的目录，请视为未完成，检查后自行移走或删除，再向新目录重跑。多文件发布不保证崩溃原子性。详见[整篇导出设计](docs/decisions/0018-complete-edition.md)。
 
-#### 从 Rust 生成可重排的 EPUB 3.3 版式
+#### 生成可重排的 EPUB 3.3 版式
 
-内容 crate 还可以通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及经过校验的静态 PNG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。SVG、JPEG、远程图片、APNG 和 ICC 配置会被拒绝。示例只写入新路径；CLI 尚未提供 EPUB 输出，也不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
+内容 crate 通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包，`inkfacet edition --epub OUTPUT.epub` 可直接从 CLI 交付同一个包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及与另外两种输出共享的、经过校验的静态 PNG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。SVG、JPEG、远程图片、APNG 和 ICC 配置会被拒绝。不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
 
 ```sh
 cargo run --locked -p inkfacet-content --example epub -- \
@@ -111,6 +111,14 @@ cargo run --locked -p inkfacet-content --example epub -- \
   --language zh-CN \
   --modified 2026-12-28T00:00:00Z
 ```
+
+CLI 可以从同一次解析同时写出纸面 PNG、Web HTML 与 EPUB；每次运行请换用新的输出文件名：
+
+```sh
+cargo run --locked -- edition examples/edition/chord-note.md --html target/triple.html --png target/triple.png --epub target/triple.epub --epub-id urn:inkfacet:example:chord-note --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+在 `--book-dir` 模式中，追加 `--epub publication.epub` 与同一组元数据参数即可在新目录内加入 EPUB；它会在清单发布前校验并记入 `manifest.tsv`。示例与库写入器仍可直接从 Rust 调用，`python3 scripts/check-epub.py target/triple.epub` 可用标准库独立检查该包，且不增加 Cargo 依赖。
 
 #### 公式、行内数学与 ID
 
@@ -134,7 +142,11 @@ cargo run --locked -- edition examples/edition/chord-note.md --html target/chord
 cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-新目录内包含 `index.html`、`page-0001.png` 至 `page-0004.png` 和最后发布的 `manifest.tsv`；改用 `--columns 1 --scale 1.25` 会写出五页 525 × 744 像素的页面。每次运行请换用新目录。
+新目录内包含 `index.html`、`page-0001.png` 至 `page-0004.png` 和最后发布的 `manifest.tsv`；改用 `--columns 1 --scale 1.25` 会写出五页 525 × 744 像素的页面。追加 `--epub publication.epub --epub-id urn:inkfacet:example:bridge --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z` 可在同一目录放入确定性 EPUB 并在清单中记录大小，或者每次运行换用新目录：
+
+```sh
+cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book-epub --epub publication.epub --epub-id urn:inkfacet:example:bridge --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
 
 #### 在真实浏览器中验证移动端版式
 
@@ -169,8 +181,8 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 - [scene](crates/scene/src/lib.rs) 负责几何、绘制顺序、类型化资源槽、目标检查和错误；不包含后端、界面或文档编译器类型。
 - [render-cpu](crates/render-cpu/src/lib.rs) 负责预准备页面、路径转换、裁剪、静态轮廓、图片采样、栅格像素、PNG 字节、协作式取消和带代次守卫的阅读会话；排版与字形塑形留在外部。
 - [import-typst](crates/import-typst/src/lib.rs) 负责可信本地工程策略、Typst 编译、物理页选择、场景转换，以及可选的页面文字索引与查询。
-- [content](crates/content/src/lib.rs) 负责受限显式 ID 中文内容模型、有界公式 AST、纸面 Typst 与语义 HTML 导出器、`LayoutMap` 数据和 `Bookmark` 定位器；浏览器排版不在其中。
-- [cli](crates/cli/src/main.rs) 负责命令选择、参数与退出状态、内置演示场景、双版式资产、整篇纸面版管线、流式 PNG 输出和文件发布。
+- [content](crates/content/src/lib.rs) 负责受限显式 ID 中文内容模型、有界公式 AST、纸面 Typst、语义 HTML 与 EPUB 3.3 导出器、`LayoutMap` 数据和 `Bookmark` 定位器；浏览器排版与 EPUB 阅读不在其中。
+- [cli](crates/cli/src/main.rs) 负责命令选择、参数与退出状态、内置演示场景、版式资产、可选 EPUB 交付、整篇纸面版管线、流式 PNG 输出和文件发布。
 
 [阅读示例](examples/viewer/README.md)是建立在这些公共 crate 之上的独立可选 Rust 示例，拥有自己的锁文件和 `desktop` 特性，不是渲染器或 CLI 的核心依赖。根工作区检查不运行该示例；其 Linux 工作流会构建桌面特性并在不打开原生窗口的情况下检查两种模式。
 
@@ -186,7 +198,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 | 查看物理页文字 | `Document::page_size_pt(n)` 只读页尺寸。`Document::page_text(n)` 返回[独立持有的文字与字形簇](docs/decisions/0017-page-text-index.md)，包含选择带四角、可选墨迹界和标签证据。使用前检查 `coverage()` 和各段连接类型。页内字节范围只适用于该次排版。 |
 | 逐字定位与复制 | [页面查询](crates/import-typst/src/text_query.rs)按完整字形簇返回选区和四角。调用 `PageText::search`、`hit_test`、`select_rect` 和 `select_between`。全文查询 `Document::search` 逐页匹配字面量，需检查续查游标和覆盖缺口。单次命中限同一物理页。 |
 | 保存范围书签 | 用 `Bookmark::from_range` 和 `resolve_strict` 按稳定 ID、资源和修订恢复书签。标记段落使用 `emit_typst_indexed`，先[核对整段文字](crates/content/tests/text_locations.rs)再绘制高亮。行内数学的可访问名称只能整体定位。 |
-| 用 `inkfacet-content` 生成同源双版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst 或语义 HTML，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版仍不属于该 crate。 |
+| 用 `inkfacet-content` 生成纸面、Web 与 EPUB 版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst、语义 HTML 或确定性的 [EPUB 3.3 包](docs/decisions/0019-epub3-edition.md)，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号、版式和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版与 EPUB 阅读仍不属于该 crate。 |
 | 验证移动端版式 | 在可选 Playwright 环境中运行 [check-mobile.py](scripts/check-mobile.py)，用 Chromium 和 WebKit 测量 320～430 CSS 像素、100%/150%/200% 网页字号下的版式；见[移动端浏览器验证](docs/mobile-validation.md)。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
@@ -205,7 +217,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 
 - 可信 Typst 工程支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG；受限中文源支持带显式 ID 的节、段落、注释、受控相对 PNG 插图、行内/独立公式 AST 及文内节引用。系统字体与远程包已禁用。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 会报错，详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 - 桌面阅读器是诊断式阅读示例和可选集成，不是通用编辑器。其 **Bridge editions** 入口只接受内置无图桥课夹具，不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
-- 当前不支持 PDF 或 EPUB 导入、通用 LaTeX 导入、GPU 绘制、库内通用浏览器排版引擎、可变字体和彩色字形。Rust 接口仍处于实验阶段。
+- 当前不支持 PDF 或 EPUB 导入、通用 LaTeX 导入、GPU 绘制、库内通用浏览器排版引擎、可变字体和彩色字形。EPUB 输出仅接受受控静态 PNG 资源（不含 JPEG）；CLI 多文件发布不保证崩溃原子性，Rust 接口仍处于实验阶段。
 - 编译和阅读器都面向可信本地输入：Typst 编译没有沙箱或硬内存上限，阅读器不应打开不受信任的文件。墨棱不是未受信文档服务。
 - 浏览器验证运行的是真实 Chromium 和 WebKit 引擎，在窄屏与多个 Web 字号下进行视口模拟，不代表已在真实 iPhone 或 Android 设备上验证；见[移动端浏览器验证](docs/mobile-validation.md)。
 

@@ -69,6 +69,15 @@ for tag, attrs in [
         raise SystemExit(f"Missing edition element: {tag} {attrs}")
 PY
 
+# One source, three outputs: print PNG, Web HTML and an independently checked EPUB.
+"${cli[@]}" "${edition[@]}" --html "$scratch/triple.html" --png "$scratch/triple.png" \
+  --epub "$scratch/triple.epub" --epub-id urn:inkfacet:example:chord-note \
+  --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z
+cmp "$scratch/chord-note.html" "$scratch/triple.html"
+cmp "$scratch/chord-note.png" "$scratch/triple.png"
+python3 scripts/check-epub.py --help >/dev/null
+python3 scripts/check-epub.py "$scratch/triple.epub"
+
 # Exercise the existing PNG decoder by placing the exported page in a new project.
 test -s "$scratch/chord-note.png"
 printf '%s\n' '#set page(width: 84pt, height: 120pt, margin: 0pt)' \

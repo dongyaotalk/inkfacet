@@ -1,3 +1,4 @@
+use inkfacet_content::EpubMetadata;
 use inkfacet_import_typst::{ImportLimits, Options};
 use inkfacet_render_cpu::Limits;
 use inkfacet_scene::Request;
@@ -11,12 +12,13 @@ use std::{
 pub const DEFAULT_MAX_PAGES: usize = 256;
 pub const MAX_PAGES: usize = 9999;
 pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 256 << 20;
+pub const EPUB_FILE: &str = "publication.epub";
 
 const HELP: &str = "InkFacet — render physical pages to PNG on the CPU
 
 Usage: inkfacet render INPUT.typ OUTPUT.png [OPTIONS]
-       inkfacet edition INPUT.md --html OUTPUT.html --png OUTPUT.png [OPTIONS]
-       inkfacet edition INPUT.md --book-dir NEWDIR [OPTIONS]
+       inkfacet edition INPUT.md --html OUTPUT.html --png OUTPUT.png [--epub OUTPUT.epub] [OPTIONS]
+       inkfacet edition INPUT.md --book-dir NEWDIR [--epub publication.epub] [OPTIONS]
        inkfacet demo OUTPUT.png [--scale N]
        inkfacet --help | --version
 
@@ -35,11 +37,17 @@ Edition options:
   --columns 1|2           Print columns (default 1)
   --web-scale N           Web type scale (default 1)
   --body-font FAMILY      Override print and Web body and heading family
+  --epub OUTPUT.epub      Optional new deterministic EPUB 3.3 output
+  --epub-id ID            Non-empty EPUB unique identifier (required with --epub)
+  --epub-language LANG    EPUB BCP 47 language tag (required with --epub)
+  --epub-modified UTC     EPUB UTC modified time, YYYY-MM-DDThh:mm:ssZ (required with --epub)
+  --epub-title TITLE      EPUB title (default: first verified section title)
 
 Book-directory options:
   --book-dir NEWDIR       New directory for index.html, page-NNNN.png and manifest.tsv
+  --epub publication.epub Optional EPUB inside NEWDIR; manifest.tsv records its size
   --max-pages N           Maximum physical pages, 1 to 9999 (default 256)
-  --max-output-bytes N    Cumulative bytes of index, pages and manifest (268435456)
+  --max-output-bytes N    Cumulative bytes of index, pages, EPUB and manifest (268435456)
 
 Exit status:
   2  invalid or conflicting arguments
@@ -72,16 +80,56 @@ pub struct EditionSettings {
     pub limits: Limits,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpubOptions {
+    pub identifier: String,
+    pub title: Option<String>,
+    pub language: String,
+    pub modified: String,
+}
+
+impl EpubOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(title) = &self.title {
+            validate_metadata_text("--epub-title", title)?;
+        }
+        validate_metadata_text("--epub-id", &self.identifier)?;
+        validate_language("--epub-language", &self.language)?;
+        validate_modified("--epub-modified", &self.modified)?;
+        Ok(())
+    }
+
+    pub fn metadata(&self, default_title: &str) -> Result<EpubMetadata, String> {
+        self.validate()?;
+        let title = self.title.as_deref().unwrap_or(default_title);
+        validate_metadata_text("EPUB metadata title", title)?;
+        validate_xml_chars("EPUB metadata title", title)?;
+        Ok(EpubMetadata {
+            identifier: self.identifier.clone(),
+            title: title.to_string(),
+            language: self.language.clone(),
+            modified: self.modified.clone(),
+        })
+    }
+}
+
 pub struct EditionJob {
     pub settings: EditionSettings,
     pub html: PathBuf,
     pub png: PathBuf,
+    pub epub: Option<EpubJob>,
     pub page: usize,
+}
+
+pub struct EpubJob {
+    pub output: PathBuf,
+    pub options: EpubOptions,
 }
 
 pub struct BookJob {
     pub settings: EditionSettings,
     pub book_dir: PathBuf,
+    pub epub: Option<EpubOptions>,
     pub max_pages: usize,
     pub max_output_bytes: u64,
 }
@@ -128,6 +176,104 @@ fn book_directory(value: &OsStr) -> Result<PathBuf, String> {
         ));
     }
     Ok(path)
+}
+
+fn validate_xml_chars(flag: &str, value: &str) -> Result<(), String> {
+    for character in value.chars() {
+        let code = u32::from(character);
+        let legal = matches!(code, 0x9 | 0xa | 0xd)
+            || (0x20..=0xd7ff).contains(&code)
+            || (0xe000..=0xfffd).contains(&code)
+            || (0x10000..=0x10ffff).contains(&code);
+        if !legal || (character.is_control() && !matches!(character, '\t' | '\n' | '\r')) {
+            return Err(format!("{flag} contains invalid XML characters"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_metadata_text(flag: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() || value.trim() != value {
+        return Err(format!(
+            "{flag} must be non-empty without leading or trailing whitespace"
+        ));
+    }
+    validate_xml_chars(flag, value)
+}
+
+fn validate_language(flag: &str, language: &str) -> Result<(), String> {
+    if language.len() > 64 || !language.is_ascii() {
+        return Err(format!("{flag} must be an ASCII BCP 47 language tag"));
+    }
+    let mut parts = language.split('-');
+    let primary = parts.next().unwrap_or_default();
+    if !(2..=8).contains(&primary.len()) || !primary.bytes().all(|byte| byte.is_ascii_alphabetic())
+    {
+        return Err(format!(
+            "{flag} must start with a 2-8 letter primary language subtag"
+        ));
+    }
+    for part in parts {
+        if part.is_empty()
+            || part.len() > 8
+            || !part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Err(format!("{flag} must contain only ASCII subtags"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_modified(flag: &str, modified: &str) -> Result<(), String> {
+    let invalid = || format!("{flag} must be a valid UTC timestamp formatted YYYY-MM-DDThh:mm:ssZ");
+    let bytes = modified.as_bytes();
+    if bytes.len() != 20 {
+        return Err(invalid());
+    }
+    for (index, expected) in [
+        (4, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+        (19, b'Z'),
+    ] {
+        if bytes[index] != expected {
+            return Err(invalid());
+        }
+    }
+    let parse = |start: usize, end: usize| -> Option<u32> {
+        let slice = modified.get(start..end)?;
+        if !slice.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        slice.parse().ok()
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        parse(0, 4),
+        parse(5, 7),
+        parse(8, 10),
+        parse(11, 13),
+        parse(14, 16),
+        parse(17, 19),
+    ) else {
+        return Err(invalid());
+    };
+    if year == 0 || !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59 {
+        return Err(invalid());
+    }
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return Err(invalid()),
+    };
+    if day == 0 || day > days {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Task>, String> {
@@ -242,6 +388,11 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
     let input: PathBuf = args.next().ok_or(HELP)?.into();
     let mut html = None;
     let mut png = None;
+    let mut epub = None;
+    let mut epub_id = None;
+    let mut epub_title = None;
+    let mut epub_language = None;
+    let mut epub_modified = None;
     let mut book_dir = None;
     let mut columns = 1;
     let mut web_scale: f32 = 1.;
@@ -277,6 +428,40 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
                     return Err("--png must not be empty".into());
                 }
                 png = Some(PathBuf::from(value));
+            }
+            "--epub" => {
+                if value.is_empty() {
+                    return Err("--epub must not be empty".into());
+                }
+                epub = Some(PathBuf::from(value));
+            }
+            "--epub-id" => {
+                epub_id = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| "--epub-id must be valid UTF-8")?,
+                );
+            }
+            "--epub-title" => {
+                epub_title = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| "--epub-title must be valid UTF-8")?,
+                );
+            }
+            "--epub-language" => {
+                epub_language = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| "--epub-language must be valid UTF-8")?,
+                );
+            }
+            "--epub-modified" => {
+                epub_modified = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| "--epub-modified must be valid UTF-8")?,
+                );
             }
             "--book-dir" => book_dir = Some(book_directory(&value)?),
             "--columns" => {
@@ -339,6 +524,25 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
         request,
         limits,
     };
+    let has_epub_metadata = epub_id.is_some()
+        || epub_title.is_some()
+        || epub_language.is_some()
+        || epub_modified.is_some();
+    if epub.is_none() && has_epub_metadata {
+        return Err("EPUB metadata options require --epub OUTPUT.epub".into());
+    }
+    let epub_options = if epub.is_some() {
+        let options = EpubOptions {
+            identifier: epub_id.ok_or("missing --epub-id when --epub is specified")?,
+            title: epub_title,
+            language: epub_language.ok_or("missing --epub-language when --epub is specified")?,
+            modified: epub_modified.ok_or("missing --epub-modified when --epub is specified")?,
+        };
+        options.validate()?;
+        Some(options)
+    } else {
+        None
+    };
     if let Some(book_dir) = book_dir {
         if html.is_some() || png.is_some() {
             return Err("--book-dir cannot be combined with --html or --png".into());
@@ -346,9 +550,15 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
         if page.is_some() {
             return Err("--book-dir cannot be combined with --page".into());
         }
+        if let Some(path) = &epub
+            && path.as_os_str() != OsStr::new(EPUB_FILE)
+        {
+            return Err(format!("--book-dir requires --epub {EPUB_FILE}"));
+        }
         return Ok(Task::Book(BookJob {
             settings,
             book_dir,
+            epub: epub_options,
             max_pages: max_pages.unwrap_or(DEFAULT_MAX_PAGES),
             max_output_bytes: max_output_bytes.unwrap_or(DEFAULT_MAX_OUTPUT_BYTES),
         }));
@@ -379,10 +589,30 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
     if !has_extension(&png, "png") {
         return Err("--png output must have a .png extension".into());
     }
+    let epub = match (epub, epub_options) {
+        (Some(output), Some(options)) => {
+            if output == html || output == png {
+                return Err("--epub output must differ from --html and --png outputs".into());
+            }
+            if output == settings.input {
+                return Err(format!(
+                    "--epub output would overwrite input {}",
+                    output.display()
+                ));
+            }
+            if !has_extension(&output, "epub") {
+                return Err("--epub output must have a .epub extension".into());
+            }
+            Some(EpubJob { output, options })
+        }
+        (None, None) => None,
+        _ => unreachable!("EPUB options are built only when --epub is present"),
+    };
     Ok(Task::Edition(EditionJob {
         settings,
         html,
         png,
+        epub,
         page: page.unwrap_or(1),
     }))
 }
