@@ -1,5 +1,5 @@
 use crate::{
-    args::{BookJob, EditionSettings, MAX_PAGES},
+    args::{BookJob, EPUB_FILE, EditionSettings, MAX_PAGES},
     edition::{self, Prepared},
     output::{self, PublishError, Published},
 };
@@ -24,8 +24,15 @@ pub struct PageRecord {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct EpubRecord {
+    pub file: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, PartialEq)]
 pub struct Manifest {
     pub index_bytes: u64,
+    pub epub: Option<EpubRecord>,
     pub pages: Vec<PageRecord>,
 }
 
@@ -33,7 +40,12 @@ fn page_file_name(page: usize) -> String {
     format!("page-{page:04}.png")
 }
 
-pub fn manifest_reservation(pages: usize, scale: f32, max_output_bytes: u64) -> Option<u64> {
+pub fn manifest_reservation(
+    pages: usize,
+    scale: f32,
+    max_output_bytes: u64,
+    include_epub: bool,
+) -> Option<u64> {
     if pages == 0
         || pages > MAX_PAGES
         || !scale.is_finite()
@@ -53,18 +65,37 @@ pub fn manifest_reservation(pages: usize, scale: f32, max_output_bytes: u64) -> 
     let row = page_digits + 1 + 13 + 1 + 10 + 1 + 10 + 1 + scale_len + 1 + digits + 1;
     let pages = u64::try_from(pages).ok()?;
     let rows = u64::try_from(row).ok()?.checked_mul(pages)?;
-    u64::try_from(header).ok()?.checked_add(rows)
+    let epub = if include_epub {
+        u64::try_from(format!("epub_file\t{EPUB_FILE}\nepub_bytes\t{widest}\n").len()).ok()?
+    } else {
+        0
+    };
+    u64::try_from(header)
+        .ok()?
+        .checked_add(rows)?
+        .checked_add(epub)
 }
 
-pub fn render_manifest(records: &[PageRecord], index_bytes: u64) -> Result<String, String> {
+pub fn render_manifest(
+    records: &[PageRecord],
+    index_bytes: u64,
+    epub_bytes: Option<u64>,
+) -> Result<String, String> {
     if records.is_empty() || records.len() > MAX_PAGES {
         return Err("manifest page count is outside 1..=9999".into());
+    }
+    if epub_bytes == Some(0) {
+        return Err("manifest EPUB size must be positive".into());
     }
     let mut out = String::new();
     writeln!(out, "format_version\t{MANIFEST_VERSION}").unwrap();
     writeln!(out, "page_count\t{}", records.len()).unwrap();
     writeln!(out, "index_file\t{INDEX_FILE}").unwrap();
     writeln!(out, "index_bytes\t{index_bytes}").unwrap();
+    if let Some(bytes) = epub_bytes {
+        writeln!(out, "epub_file\t{EPUB_FILE}").unwrap();
+        writeln!(out, "epub_bytes\t{bytes}").unwrap();
+    }
     writeln!(out, "page\tfile\twidth_px\theight_px\tscale\tbytes").unwrap();
     for (position, record) in records.iter().enumerate() {
         let expected = position + 1;
@@ -87,6 +118,13 @@ pub fn render_manifest(records: &[PageRecord], index_bytes: u64) -> Result<Strin
     }
     let parsed = parse_manifest(out.as_bytes())?;
     if parsed.index_bytes != index_bytes || parsed.pages.len() != records.len() {
+        return Err("manifest verification failed".into());
+    }
+    let expected_epub = epub_bytes.map(|bytes| EpubRecord {
+        file: EPUB_FILE.to_string(),
+        bytes,
+    });
+    if parsed.epub != expected_epub {
         return Err("manifest verification failed".into());
     }
     for (parsed, record) in parsed.pages.iter().zip(records) {
@@ -143,11 +181,35 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     if index_bytes == 0 {
         return Err("manifest index_bytes must be positive".into());
     }
-    if lines.next() != Some("page\tfile\twidth_px\theight_px\tscale\tbytes") {
+    let mut next = lines.next();
+    let epub = if let Some(line) = next.and_then(|line| line.strip_prefix("epub_file\t")) {
+        if line != EPUB_FILE {
+            return Err(format!("manifest epub_file must be {EPUB_FILE}"));
+        }
+        let bytes = keyed(lines.next(), "epub_bytes")?
+            .parse()
+            .map_err(|_| "manifest epub_bytes is invalid")?;
+        if bytes == 0 {
+            return Err("manifest epub_bytes must be positive".into());
+        }
+        next = lines.next();
+        Some(EpubRecord {
+            file: EPUB_FILE.to_string(),
+            bytes,
+        })
+    } else {
+        None
+    };
+    if next != Some("page\tfile\twidth_px\theight_px\tscale\tbytes") {
         return Err("manifest column header is invalid".into());
     }
     let mut pages = Vec::with_capacity(page_count);
-    let mut total = index_bytes;
+    let mut total = match &epub {
+        Some(epub) => index_bytes
+            .checked_add(epub.bytes)
+            .ok_or("manifest cumulative bytes overflow")?,
+        None => index_bytes,
+    };
     for expected in 1..=page_count {
         let line = lines
             .next()
@@ -192,7 +254,11 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     if lines.next().is_some() {
         return Err("manifest has trailing lines".into());
     }
-    Ok(Manifest { index_bytes, pages })
+    Ok(Manifest {
+        index_bytes,
+        epub,
+        pages,
+    })
 }
 
 struct BookDirectory {
@@ -344,8 +410,16 @@ fn export_page(
 
 pub fn run(job: &BookJob) -> Result<(), (u8, String)> {
     check_new_directory(&job.book_dir)?;
-    let Prepared { html, document } =
-        edition::prepare(&job.settings).map_err(|error| (3, error))?;
+    let Prepared {
+        html,
+        document,
+        epub,
+    } = edition::prepare(&job.settings, job.epub.as_ref()).map_err(|error| (3, error))?;
+    let epub = match (job.epub.is_some(), epub) {
+        (true, Some(bytes)) => Some(bytes),
+        (false, None) => None,
+        _ => return Err((3, "internal EPUB output state mismatch".into())),
+    };
     let pages = document.pages();
     if pages == 0 {
         return Err((3, "document has no physical pages".into()));
@@ -359,14 +433,27 @@ pub fn run(job: &BookJob) -> Result<(), (u8, String)> {
             ),
         ));
     }
+    let epub_bytes = match &epub {
+        Some(bytes) => {
+            let length = u64::try_from(bytes.len())
+                .map_err(|_| (4, format!("{EPUB_FILE} byte length overflow")))?;
+            if length == 0 {
+                return Err((4, format!("{EPUB_FILE} is empty")));
+            }
+            Some(length)
+        }
+        None => None,
+    };
     let scale = job.settings.request.scale;
     let reservation =
-        manifest_reservation(pages, scale, job.max_output_bytes).ok_or_else(|| {
-            (
-                4,
-                "output budget or manifest reservation overflow".to_string(),
-            )
-        })?;
+        manifest_reservation(pages, scale, job.max_output_bytes, epub_bytes.is_some()).ok_or_else(
+            || {
+                (
+                    4,
+                    "output budget or manifest reservation overflow".to_string(),
+                )
+            },
+        )?;
     let index_bytes = u64::try_from(html.len())
         .map_err(|_| (4, "index.html byte length overflow".to_string()))?;
     let cap = job.max_output_bytes.checked_sub(reservation).ok_or_else(|| {
@@ -387,10 +474,34 @@ pub fn run(job: &BookJob) -> Result<(), (u8, String)> {
             ),
         ));
     }
+    let page_cap = match epub_bytes {
+        Some(epub_length) => {
+            let needed = index_bytes.checked_add(epub_length).ok_or_else(|| {
+                (
+                    4,
+                    format!(
+                        "--max-output-bytes limit of {} bytes: index.html and {EPUB_FILE} byte requirement overflow",
+                        job.max_output_bytes
+                    ),
+                )
+            })?;
+            if needed > cap {
+                return Err((
+                    4,
+                    format!(
+                        "--max-output-bytes limit of {} bytes: index.html and {EPUB_FILE} need {needed} bytes and manifest reserves {reservation} bytes",
+                        job.max_output_bytes
+                    ),
+                ));
+            }
+            cap - epub_length
+        }
+        None => cap,
+    };
 
     let mut book = BookDirectory::create(&job.book_dir)?;
     let index_path = job.book_dir.join(INDEX_FILE);
-    let index = match output::publish_bytes(&index_path, html.as_bytes(), 0, cap) {
+    let index = match output::publish_bytes(&index_path, html.as_bytes(), 0, page_cap) {
         Ok(published) => published,
         Err(error) => {
             let (code, message) = publish_error(&index_path, error);
@@ -408,7 +519,7 @@ pub fn run(job: &BookJob) -> Result<(), (u8, String)> {
             &job.settings,
             page,
             used,
-            cap,
+            page_cap,
             job.max_output_bytes,
             &mut book,
         ) {
@@ -421,7 +532,48 @@ pub fn run(job: &BookJob) -> Result<(), (u8, String)> {
     }
     drop(document);
 
-    let manifest = match render_manifest(&records, index_bytes) {
+    let mut epub_record = None;
+    if let Some(bytes) = epub {
+        let epub_path = job.book_dir.join(EPUB_FILE);
+        let expected = epub_bytes.expect("EPUB length is computed when bytes exist");
+        let published = match output::publish_bytes(&epub_path, &bytes, used, cap) {
+            Ok(published) => published,
+            Err(error) => {
+                let (code, message) = publish_error(&epub_path, error);
+                return Err(book.rollback(code, format!("{EPUB_FILE}: {message}")));
+            }
+        };
+        let actual = published.bytes();
+        if actual != expected {
+            let cleanup = published.remove_owned();
+            let suffix = match cleanup {
+                Ok(true) => String::new(),
+                Ok(false) => format!("; left {} (file identity changed)", epub_path.display()),
+                Err(error) => format!("; cleanup {}: {error}", epub_path.display()),
+            };
+            return Err(book.rollback(
+                5,
+                format!("{EPUB_FILE}: written {actual} bytes, expected {expected}{suffix}"),
+            ));
+        }
+        book.record(published);
+        used = match used.checked_add(actual) {
+            Some(next) if next <= cap => next,
+            _ => {
+                return Err(book.rollback(
+                    4,
+                    format!(
+                        "--max-output-bytes limit of {} bytes exceeded by {EPUB_FILE}",
+                        job.max_output_bytes
+                    ),
+                ));
+            }
+        };
+        epub_record = Some(actual);
+        drop(bytes);
+    }
+
+    let manifest = match render_manifest(&records, index_bytes, epub_record) {
         Ok(manifest) => manifest,
         Err(error) => return Err(book.rollback(5, format!("manifest: {error}"))),
     };
@@ -487,13 +639,25 @@ mod tests {
             record(1, 525, 744, 1.25, 1130),
             record(2, 525, 744, 1.25, 2200),
         ];
-        let text = render_manifest(&records, 1234).unwrap();
+        let text = render_manifest(&records, 1234, None).unwrap();
         assert!(text.starts_with("format_version\t1\n"));
         let parsed = parse_manifest(text.as_bytes()).unwrap();
         assert_eq!(parsed.index_bytes, 1234);
         assert_eq!(parsed.pages.len(), 2);
         assert_eq!(parsed.pages[1].file, "page-0002.png");
         assert_eq!(parsed.pages[1].scale.to_bits(), 1.25f32.to_bits());
+        assert_eq!(parsed.epub, None);
+        let with_epub = render_manifest(&records, 1234, Some(5678)).unwrap();
+        let parsed_epub = parse_manifest(with_epub.as_bytes()).unwrap();
+        assert_eq!(
+            parsed_epub.epub,
+            Some(EpubRecord {
+                file: EPUB_FILE.to_string(),
+                bytes: 5678
+            })
+        );
+        assert!(with_epub.contains("epub_file\tpublication.epub\nepub_bytes\t5678\n"));
+        assert!(render_manifest(&records, 1234, Some(0)).is_err());
         let invalid: Vec<Vec<u8>> = vec![
             Vec::new(),
             text.replace("format_version\t1", "format_version\t2")
@@ -506,6 +670,22 @@ mod tests {
             text.trim_end_matches('\n').as_bytes().to_vec(),
             format!("{text}3\tpage-0003.png\t525\t744\t1.25\t1\n").into_bytes(),
             text.replace('\n', "\r\n").into_bytes(),
+            with_epub
+                .replace("epub_file\tpublication.epub", "epub_file\tother.epub")
+                .into_bytes(),
+            with_epub
+                .replace("epub_bytes\t5678", "epub_bytes\t0")
+                .into_bytes(),
+            with_epub.replace("epub_bytes\t5678\n", "").into_bytes(),
+            with_epub
+                .replace(
+                    "page\tfile",
+                    "epub_file\tpublication.epub\nepub_bytes\t5678\npage\tfile",
+                )
+                .into_bytes(),
+            with_epub
+                .replace("epub_file\tpublication.epub\n", "")
+                .into_bytes(),
         ];
         for bad in invalid {
             assert!(
@@ -537,7 +717,7 @@ mod tests {
         );
         let mut bad = record(1, 10, 10, 1.0, 10);
         bad.page = 0;
-        assert!(render_manifest(&[bad], 10).is_err());
+        assert!(render_manifest(&[bad], 10, None).is_err());
     }
 
     #[test]
@@ -546,19 +726,38 @@ mod tests {
             let records: Vec<PageRecord> = (1..=pages)
                 .map(|page| record(page, u32::MAX, u32::MAX, 1.25, DEFAULT_MAX_OUTPUT_BYTES - 1))
                 .collect();
-            let manifest = render_manifest(&records, DEFAULT_MAX_OUTPUT_BYTES).unwrap();
-            let reservation = manifest_reservation(pages, 1.25, DEFAULT_MAX_OUTPUT_BYTES).unwrap();
+            let manifest = render_manifest(&records, DEFAULT_MAX_OUTPUT_BYTES, None).unwrap();
+            let reservation =
+                manifest_reservation(pages, 1.25, DEFAULT_MAX_OUTPUT_BYTES, false).unwrap();
             assert!(
                 manifest.len() as u64 <= reservation,
                 "{pages}: {} > {reservation}",
                 manifest.len()
             );
+            let manifest = render_manifest(
+                &records,
+                DEFAULT_MAX_OUTPUT_BYTES,
+                Some(DEFAULT_MAX_OUTPUT_BYTES - 1),
+            )
+            .unwrap();
+            let reservation =
+                manifest_reservation(pages, 1.25, DEFAULT_MAX_OUTPUT_BYTES, true).unwrap();
+            assert!(
+                manifest.len() as u64 <= reservation,
+                "EPUB {pages}: {} > {reservation}",
+                manifest.len()
+            );
+            assert!(
+                reservation
+                    > manifest_reservation(pages, 1.25, DEFAULT_MAX_OUTPUT_BYTES, false).unwrap(),
+                "EPUB manifest reservation must include its extra lines"
+            );
         }
-        assert!(manifest_reservation(0, 1.0, 100).is_none());
-        assert!(manifest_reservation(MAX_PAGES + 1, 1.0, 100).is_none());
-        assert!(manifest_reservation(1, 0.0, 100).is_none());
-        assert!(manifest_reservation(1, f32::NAN, 100).is_none());
-        assert!(manifest_reservation(1, 1.0, 0).is_none());
+        assert!(manifest_reservation(0, 1.0, 100, false).is_none());
+        assert!(manifest_reservation(MAX_PAGES + 1, 1.0, 100, false).is_none());
+        assert!(manifest_reservation(1, 0.0, 100, false).is_none());
+        assert!(manifest_reservation(1, f32::NAN, 100, false).is_none());
+        assert!(manifest_reservation(1, 1.0, 0, false).is_none());
     }
 
     #[test]

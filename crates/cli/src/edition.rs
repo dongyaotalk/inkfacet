@@ -1,11 +1,11 @@
 use crate::{
-    args::{EditionJob, EditionSettings},
+    args::{EditionJob, EditionSettings, EpubOptions},
     output,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inkfacet_content::{
-    Block, Document, EmbeddedPng, ImagePath, LayoutProfile, Theme, emit_html_with_pngs, emit_typst,
-    parse,
+    Block, Document, EmbeddedPng, EpubResource, ImagePath, LayoutProfile, Theme, emit_epub,
+    emit_html_with_pngs, emit_typst, parse,
 };
 use inkfacet_render_cpu::{Limits, PreparedPage, Raster};
 use inkfacet_scene::{PageScene, Request};
@@ -236,6 +236,7 @@ fn encode_assets(
 pub(crate) struct Prepared {
     pub html: String,
     pub document: inkfacet_import_typst::Document,
+    pub epub: Option<Vec<u8>>,
 }
 
 fn base_theme(settings: &EditionSettings) -> Theme {
@@ -269,7 +270,7 @@ fn build_html(
 fn compile_typst(
     settings: &EditionSettings,
     document: &Document,
-    assets: HashMap<ImagePath, Vec<u8>>,
+    assets: &HashMap<ImagePath, Vec<u8>>,
     remaining_input_bytes: u64,
 ) -> Result<inkfacet_import_typst::Document, String> {
     let theme = base_theme(settings);
@@ -291,7 +292,7 @@ fn compile_typst(
             fs::create_dir_all(parent).map_err(|e| format!("temporary build: {e}"))?;
         }
         fs::File::create_new(&target)
-            .and_then(|mut f| f.write_all(&bytes))
+            .and_then(|mut f| f.write_all(bytes))
             .map_err(|e| format!("temporary build: {e}"))?;
         staged_bytes = staged_bytes
             .checked_add(bytes.len() as u64)
@@ -314,12 +315,15 @@ fn compile_typst(
     Ok(compiled)
 }
 
-pub(crate) fn prepare(settings: &EditionSettings) -> Result<Prepared, String> {
+pub(crate) fn prepare(
+    settings: &EditionSettings,
+    epub_options: Option<&EpubOptions>,
+) -> Result<Prepared, String> {
     let mut remaining = settings.options.max_input_bytes;
     let input_display = format!("input {}", settings.input.display());
     let source = read_limited(&settings.input, &input_display, &mut remaining)?;
     let source = String::from_utf8(source).map_err(|e| format!("{input_display}: {e}"))?;
-    let document =
+    let content_document =
         parse(&source).map_err(|e| format!("content {}: {e}", settings.input.display()))?;
     let parent = settings
         .input
@@ -327,14 +331,55 @@ pub(crate) fn prepare(settings: &EditionSettings) -> Result<Prepared, String> {
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let assets = collect_assets(
-        &document,
+        &content_document,
         parent,
         &mut remaining,
         settings.import.resource_bytes,
     )?;
-    let html = build_html(settings, &document, &assets)?;
-    let document = compile_typst(settings, &document, assets, remaining)?;
-    Ok(Prepared { html, document })
+    let html = build_html(settings, &content_document, &assets)?;
+    let metadata = match epub_options {
+        Some(options) => {
+            let default_title = content_document
+                .sections
+                .first()
+                .map(|section| section.title.as_str())
+                .unwrap_or_default();
+            Some(
+                options
+                    .metadata(default_title)
+                    .map_err(|error| format!("EPUB metadata: {error}"))?,
+            )
+        }
+        None => None,
+    };
+    let document = compile_typst(settings, &content_document, &assets, remaining)?;
+    let epub = match metadata {
+        Some(metadata) => {
+            let mut entries: Vec<_> = assets.into_iter().collect();
+            entries.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+            let mut resources = Vec::with_capacity(entries.len());
+            for (path, bytes) in entries {
+                resources.push(
+                    EpubResource::png(path, bytes)
+                        .map_err(|error| format!("EPUB edition resource validation: {error}"))?,
+                );
+            }
+            let edition = emit_epub(
+                &content_document,
+                &metadata,
+                &base_theme(settings),
+                &resources,
+            )
+            .map_err(|error| format!("EPUB edition: {error}"))?;
+            Some(edition.bytes)
+        }
+        None => None,
+    };
+    Ok(Prepared {
+        html,
+        document,
+        epub,
+    })
 }
 
 pub(crate) fn draw_scene(
@@ -356,33 +401,87 @@ pub(crate) fn draw_scene(
         .map_err(|e| e.to_string())
 }
 
-pub fn run(job: &EditionJob) -> Result<(), (u8, String)> {
-    for path in [&job.html, &job.png] {
-        match fs::symlink_metadata(path) {
-            Ok(_) => return Err((5, format!("output {} already exists", path.display()))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err((5, format!("output {}: {e}", path.display()))),
-        }
+fn preflight_output(path: &Path) -> Result<(), (u8, String)> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => return Err((5, format!("output {} already exists", path.display()))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err((5, format!("output {}: {error}", path.display()))),
     }
-    let Prepared { html, document } = prepare(&job.settings).map_err(|e| (3, e))?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    match fs::metadata(parent) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err((
+            5,
+            format!(
+                "output {}: parent {} is not a directory",
+                path.display(),
+                parent.display()
+            ),
+        )),
+        Err(error) => Err((5, format!("output {}: {error}", path.display()))),
+    }
+}
+
+pub fn run(job: &EditionJob) -> Result<(), (u8, String)> {
+    preflight_output(&job.html)?;
+    preflight_output(&job.png)?;
+    if let Some(epub) = &job.epub {
+        preflight_output(&epub.output)?;
+    }
+    let Prepared {
+        html,
+        document,
+        epub,
+    } = prepare(&job.settings, job.epub.as_ref().map(|epub| &epub.options)).map_err(|e| (3, e))?;
     let imported = document
         .import(job.page, job.settings.import)
         .map_err(|e| (3, e.to_string()))?;
     let raster = draw_scene(&job.settings.request, job.settings.limits, imported.scene)
         .map_err(|e| (4, format!("render page {}: {e}", job.page)))?;
     let (w, h) = raster.size();
-    output::save_pair(&job.html, &html, &job.png, &raster).map_err(|e| {
-        (
-            5,
-            format!(
-                "outputs {} and {}: {e}",
-                job.html.display(),
-                job.png.display()
-            ),
-        )
-    })?;
-    println!("{} ({} bytes)", job.html.display(), html.len());
-    println!("{} ({w} × {h} px)", job.png.display());
+    match (&job.epub, epub) {
+        (Some(epub_job), Some(bytes)) => {
+            output::save_edition(
+                &job.html,
+                &html,
+                &job.png,
+                &raster,
+                Some((&epub_job.output, &bytes)),
+            )
+            .map_err(|e| {
+                (
+                    5,
+                    format!(
+                        "outputs {}, {} and {}: {e}",
+                        job.html.display(),
+                        job.png.display(),
+                        epub_job.output.display()
+                    ),
+                )
+            })?;
+            println!("{} ({} bytes)", job.html.display(), html.len());
+            println!("{} ({w} × {h} px)", job.png.display());
+            println!("{} ({} bytes)", epub_job.output.display(), bytes.len());
+        }
+        (None, None) => {
+            output::save_edition(&job.html, &html, &job.png, &raster, None).map_err(|e| {
+                (
+                    5,
+                    format!(
+                        "outputs {} and {}: {e}",
+                        job.html.display(),
+                        job.png.display()
+                    ),
+                )
+            })?;
+            println!("{} ({} bytes)", job.html.display(), html.len());
+            println!("{} ({w} × {h} px)", job.png.display());
+        }
+        _ => return Err((3, "internal EPUB output state mismatch".into())),
+    }
     Ok(())
 }
 

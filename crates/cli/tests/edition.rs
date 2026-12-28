@@ -165,6 +165,168 @@ fn assert_embedded_marks(html: &str, count: usize) {
     }
 }
 
+fn stored_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let eocd = (0..=bytes.len().saturating_sub(22))
+        .rev()
+        .find(|&index| bytes.get(index..index + 4) == Some(&b"PK\x05\x06"[..]))
+        .expect("EPUB has an end-of-central-directory record");
+    let count = usize::from(u16::from_le_bytes(
+        bytes[eocd + 10..eocd + 12].try_into().unwrap(),
+    ));
+    let mut position = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        assert_eq!(bytes.get(position..position + 4), Some(&b"PK\x01\x02"[..]));
+        assert_eq!(
+            u16::from_le_bytes(bytes[position + 10..position + 12].try_into().unwrap()),
+            0,
+            "all EPUB entries must be stored"
+        );
+        let flags = u16::from_le_bytes(bytes[position + 8..position + 10].try_into().unwrap());
+        assert_eq!(flags, 0);
+        let size =
+            u32::from_le_bytes(bytes[position + 20..position + 24].try_into().unwrap()) as usize;
+        let name_len = usize::from(u16::from_le_bytes(
+            bytes[position + 28..position + 30].try_into().unwrap(),
+        ));
+        let extra_len = usize::from(u16::from_le_bytes(
+            bytes[position + 30..position + 32].try_into().unwrap(),
+        ));
+        let comment_len = usize::from(u16::from_le_bytes(
+            bytes[position + 32..position + 34].try_into().unwrap(),
+        ));
+        let local =
+            u32::from_le_bytes(bytes[position + 42..position + 46].try_into().unwrap()) as usize;
+        let name =
+            String::from_utf8(bytes[position + 46..position + 46 + name_len].to_vec()).unwrap();
+        assert_eq!(bytes.get(local..local + 4), Some(&b"PK\x03\x04"[..]));
+        let local_name_len = usize::from(u16::from_le_bytes(
+            bytes[local + 26..local + 28].try_into().unwrap(),
+        ));
+        let local_extra_len = usize::from(u16::from_le_bytes(
+            bytes[local + 28..local + 30].try_into().unwrap(),
+        ));
+        let start = local + 30 + local_name_len + local_extra_len;
+        entries.push((name, bytes[start..start + size].to_vec()));
+        position += 46 + name_len + extra_len + comment_len;
+    }
+    entries
+}
+
+fn zip_entry<'a>(entries: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
+    entries
+        .iter()
+        .find(|(entry, _)| entry == name)
+        .map(|(_, bytes)| bytes.as_slice())
+        .unwrap_or_else(|| panic!("missing EPUB entry {name}"))
+}
+
+fn author_ids(source: &str) -> Vec<String> {
+    source
+        .match_indices("{#")
+        .filter_map(|(start, marker)| {
+            let rest = &source[start + marker.len()..];
+            let id = rest
+                .split(|character: char| character.is_whitespace() || character == '}')
+                .next()?;
+            (!id.is_empty()).then(|| id.to_string())
+        })
+        .collect()
+}
+
+fn heading_ids(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .filter(|line| line.starts_with("## "))
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("{#")?;
+            let id = rest
+                .split(|character: char| character.is_whitespace() || character == '}')
+                .next()?;
+            (!id.is_empty()).then(|| id.to_string())
+        })
+        .collect()
+}
+
+fn assert_epub_package(
+    epub: &[u8],
+    identifier: &str,
+    title: &str,
+    language: &str,
+    modified: &str,
+    source: &str,
+    image: Option<(&str, &[u8])>,
+) -> Vec<(String, Vec<u8>)> {
+    assert_eq!(epub.get(0..4), Some(&b"PK\x03\x04"[..]));
+    assert_eq!(epub.get(8..10), Some(&[0, 0][..]));
+    assert_eq!(epub.get(26..28), Some(&[8, 0][..]));
+    assert_eq!(epub.get(28..30), Some(&[0, 0][..]));
+    assert_eq!(epub.get(30..38), Some(&b"mimetype"[..]));
+    assert_eq!(epub.get(38..58), Some(&b"application/epub+zip"[..]));
+    let entries = stored_zip_entries(epub);
+    assert_eq!(
+        entries.first().map(|(name, _)| name.as_str()),
+        Some("mimetype")
+    );
+    assert_eq!(zip_entry(&entries, "mimetype"), b"application/epub+zip");
+    assert!(zip_entry(&entries, "META-INF/container.xml").starts_with(b"<?xml"));
+    let opf = String::from_utf8(zip_entry(&entries, "EPUB/package.opf").to_vec()).unwrap();
+    assert!(opf.contains(
+        "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\">"
+    ));
+    assert!(opf.contains(&format!(
+        "<dc:identifier id=\"pub-id\">{identifier}</dc:identifier>"
+    )));
+    assert!(opf.contains(&format!("<dc:title>{title}</dc:title>")));
+    assert!(opf.contains(&format!("<dc:language>{language}</dc:language>")));
+    assert!(opf.contains(&format!(
+        "<meta property=\"dcterms:modified\">{modified}</meta>"
+    )));
+    assert!(opf.contains("properties=\"nav\""));
+    assert!(opf.contains("properties=\"mathml\""));
+    assert!(opf.contains("href=\"content.xhtml\""));
+    let nav = String::from_utf8(zip_entry(&entries, "EPUB/nav.xhtml").to_vec()).unwrap();
+    assert!(nav.contains("epub:type=\"toc\""));
+    assert!(nav.contains("xmlns:epub=\"http://www.idpf.org/2007/ops\""));
+    let xhtml = String::from_utf8(zip_entry(&entries, "EPUB/content.xhtml").to_vec()).unwrap();
+    assert!(xhtml.contains("xmlns=\"http://www.w3.org/1999/xhtml\""));
+    for id in author_ids(source) {
+        assert!(
+            xhtml.contains(&format!("id=\"{id}\"")),
+            "EPUB missing id {id}"
+        );
+    }
+    for id in heading_ids(source) {
+        assert!(
+            nav.contains(&format!("href=\"content.xhtml#{id}\"")),
+            "navigation missing {id}"
+        );
+    }
+    if let Some((path, original)) = image {
+        let entry_name = format!("EPUB/images/{path}");
+        assert_eq!(
+            zip_entry(&entries, &entry_name),
+            original,
+            "EPUB image bytes must match the verified resource"
+        );
+    } else {
+        assert!(
+            !entries
+                .iter()
+                .any(|(name, _)| name.starts_with("EPUB/images/")),
+            "unexpected image resource in EPUB"
+        );
+    }
+    entries
+}
+
+fn copy_fixture(p: &Project, name: &str, destination: &str) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/edition")
+        .join(name);
+    fs::copy(source, p.0.join(destination)).unwrap();
+}
+
 #[test]
 fn relocated_html_keeps_the_original_png_after_moving_the_input() {
     let p = Project::new();
@@ -432,6 +594,247 @@ fn rejects_bad_arguments_before_reading_or_writing() {
             &["--html", "out.html", "--png", "out.png", "--font-dir"],
             "expected a value",
         ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub-id",
+                "urn:inkfacet:test:orphan",
+            ],
+            "require --epub",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub-title",
+                "Orphan",
+            ],
+            "require --epub",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "missing --epub-id",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:missing-lang",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "missing --epub-language",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:missing-modified",
+                "--epub-language",
+                "zh-CN",
+            ],
+            "missing --epub-modified",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--epub-id",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                " urn:inkfacet:test:whitespace",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--epub-id",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:title",
+                "--epub-title",
+                "",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--epub-title",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:lang",
+                "--epub-language",
+                "zh_CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "--epub-language",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:date",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-02-29T00:00:00Z",
+            ],
+            "--epub-modified",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:time",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T24:00:00Z",
+            ],
+            "--epub-modified",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.zip",
+                "--epub-id",
+                "urn:inkfacet:test:ext",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            ".epub extension",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.html",
+                "--epub-id",
+                "urn:inkfacet:test:html-conflict",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "must differ",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "book.md",
+                "--epub-id",
+                "urn:inkfacet:test:input-conflict",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "overwrite input",
+        ),
+        (
+            &[
+                "--html",
+                "out.html",
+                "--png",
+                "out.png",
+                "--epub",
+                "out.epub",
+                "--epub",
+                "two.epub",
+                "--epub-id",
+                "urn:inkfacet:test:duplicate",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+            "duplicate option",
+        ),
     ];
     for (extra, needle) in cases {
         let mut args = base.to_vec();
@@ -441,7 +844,10 @@ fn rejects_bad_arguments_before_reading_or_writing() {
         assert_eq!(out.status.code(), Some(2), "{extra:?}: {stderr}");
         assert!(stderr.contains("arguments"), "{extra:?}: {stderr}");
         assert!(stderr.contains(needle), "{extra:?}: {stderr}");
-        for name in ["out.html", "out.png", "out.htm", "out.jpg", "two.html"] {
+        for name in [
+            "out.html", "out.png", "out.htm", "out.jpg", "two.html", "out.epub", "out.zip",
+            "two.epub",
+        ] {
             assert!(!p.0.join(name).exists(), "{name} was created");
         }
         p.assert_clean();
@@ -703,6 +1109,58 @@ fn protects_existing_outputs_and_cleans_failed_publication() {
     assert!(!p.0.join("late.html").exists());
     assert!(!p.0.join("missing/out.png").exists());
     p.assert_clean();
+
+    fs::write(p.0.join("kept.epub"), b"kept epub").unwrap();
+    let epub_args = [
+        &base[..],
+        &[
+            "--epub",
+            "kept.epub",
+            "--epub-id",
+            "urn:inkfacet:test:kept",
+            "--epub-language",
+            "zh-CN",
+            "--epub-modified",
+            "2026-12-28T00:00:00Z",
+        ],
+    ]
+    .concat();
+    let out = p.edition("fresh.html", "fresh.png", &epub_args);
+    assert_eq!(out.status.code(), Some(5));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("kept.epub") && stderr.contains("already exists"),
+        "{stderr}"
+    );
+    assert!(!p.0.join("fresh.html").exists());
+    assert!(!p.0.join("fresh.png").exists());
+    assert_eq!(fs::read(p.0.join("kept.epub")).unwrap(), b"kept epub");
+    p.assert_clean();
+
+    fs::remove_file(p.0.join("kept.epub")).unwrap();
+    let out = p.edition(
+        "late.html",
+        "late.png",
+        &[
+            &base[..],
+            &[
+                "--epub",
+                "missing/out.epub",
+                "--epub-id",
+                "urn:inkfacet:test:missing-parent",
+                "--epub-language",
+                "zh-CN",
+                "--epub-modified",
+                "2026-12-28T00:00:00Z",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert!(!p.0.join("late.html").exists());
+    assert!(!p.0.join("late.png").exists());
+    assert!(!p.0.join("missing/out.epub").exists());
+    p.assert_clean();
 }
 const INLINE_SOURCE: &str = r#"## 第一节 弦长 {#sec-intro}
 
@@ -817,4 +1275,284 @@ fn exports_inline_math_in_both_editions_at_print_and_web_scales() {
         " ".repeat(16 * 1024)
     );
     p.fail_with(&too_long, &[], 3, "invalid restricted formula");
+}
+
+#[test]
+fn exports_optional_epub_alongside_print_and_web_for_chord_and_bridge() {
+    let p = Project::new();
+    copy_fixture(&p, "chord-note.md", "chord.md");
+    copy_fixture(&p, "bridge.md", "bridge.md");
+    copy_fixture(&p, "mark.png", "mark.png");
+    let font = chapter_font_dir();
+    let base = [
+        "--font-dir",
+        font.to_str().unwrap(),
+        "--body-font",
+        "InkFacet Chapter",
+    ];
+
+    let mut chord_args = vec![
+        "edition",
+        "chord.md",
+        "--html",
+        "chord.html",
+        "--png",
+        "chord.png",
+        "--epub",
+        "chord.epub",
+        "--epub-id",
+        "urn:inkfacet:example:chord-note",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    chord_args.extend_from_slice(&base);
+    let chord = p.run(&chord_args);
+    assert!(
+        chord.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chord.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&chord.stdout);
+    assert!(stdout.contains("chord.epub"), "{stdout}");
+    let chord_source = fs::read_to_string(p.0.join("chord.md")).unwrap();
+    let chord_html = fs::read_to_string(p.0.join("chord.html")).unwrap();
+    for id in author_ids(&chord_source) {
+        assert!(
+            chord_html.contains(&format!("id=\"{id}\"")),
+            "HTML missing id {id}"
+        );
+    }
+    let chord_png = Pixmap::load_png(p.0.join("chord.png")).unwrap();
+    assert_eq!((chord_png.width(), chord_png.height()), (840, 1190));
+    assert!(ink(&chord_png) > 1000);
+    let chord_epub = fs::read(p.0.join("chord.epub")).unwrap();
+    let chord_entries = assert_epub_package(
+        &chord_epub,
+        "urn:inkfacet:example:chord-note",
+        "第一节 弦的中点",
+        "zh-CN",
+        "2026-12-28T00:00:00Z",
+        &chord_source,
+        Some(("mark.png", include_bytes!("../../../examples/mark.png"))),
+    );
+    let chord_xhtml =
+        String::from_utf8(zip_entry(&chord_entries, "EPUB/content.xhtml").to_vec()).unwrap();
+    let xhtml_math = "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"";
+    assert_eq!(
+        chord_xhtml
+            .matches(&format!("{xhtml_math} display=\"block\""))
+            .count(),
+        1
+    );
+    assert_eq!(
+        chord_html.matches("<math display=\"block\"").count(),
+        chord_xhtml
+            .matches(&format!("{xhtml_math} display=\"block\""))
+            .count()
+    );
+
+    let mut bridge_args = vec![
+        "edition",
+        "bridge.md",
+        "--html",
+        "bridge.html",
+        "--png",
+        "bridge.png",
+        "--epub",
+        "bridge.epub",
+        "--epub-id",
+        "urn:inkfacet:example:bridge",
+        "--epub-title",
+        "桥课：弦长与弓高",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    bridge_args.extend_from_slice(&base);
+    let bridge = p.run(&bridge_args);
+    assert!(
+        bridge.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bridge.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&bridge.stdout);
+    assert!(stdout.contains("bridge.epub"), "{stdout}");
+    let bridge_source = fs::read_to_string(p.0.join("bridge.md")).unwrap();
+    assert_eq!(author_ids(&bridge_source).len(), 35);
+    let bridge_html = fs::read_to_string(p.0.join("bridge.html")).unwrap();
+    for id in author_ids(&bridge_source) {
+        assert!(
+            bridge_html.contains(&format!("id=\"{id}\"")),
+            "HTML missing id {id}"
+        );
+    }
+    let bridge_png = Pixmap::load_png(p.0.join("bridge.png")).unwrap();
+    assert_eq!((bridge_png.width(), bridge_png.height()), (840, 1190));
+    assert!(ink(&bridge_png) > 1000);
+    let bridge_epub = fs::read(p.0.join("bridge.epub")).unwrap();
+    let bridge_entries = assert_epub_package(
+        &bridge_epub,
+        "urn:inkfacet:example:bridge",
+        "桥课：弦长与弓高",
+        "zh-CN",
+        "2026-12-28T00:00:00Z",
+        &bridge_source,
+        None,
+    );
+    let bridge_xhtml =
+        String::from_utf8(zip_entry(&bridge_entries, "EPUB/content.xhtml").to_vec()).unwrap();
+    let bridge_xhtml_inline = bridge_xhtml
+        .matches(&format!("{xhtml_math} display=\"inline\""))
+        .count();
+    let bridge_xhtml_block = bridge_xhtml
+        .matches(&format!("{xhtml_math} display=\"block\""))
+        .count();
+    assert_eq!(bridge_xhtml_inline, 18);
+    assert_eq!(bridge_xhtml_block, 5);
+    assert_eq!(
+        bridge_html.matches("<math display=\"inline\"").count(),
+        bridge_xhtml_inline
+    );
+    assert_eq!(
+        bridge_html.matches("<math display=\"block\"").count(),
+        bridge_xhtml_block
+    );
+    assert_eq!(
+        fs::read(p.0.join("chord.md")).unwrap(),
+        chord_source.as_bytes()
+    );
+    assert_eq!(
+        fs::read(p.0.join("bridge.md")).unwrap(),
+        bridge_source.as_bytes()
+    );
+    p.assert_clean();
+}
+
+#[test]
+fn epub_option_does_not_change_print_or_web_results_at_125_and_2x() {
+    let p = Project::new();
+    p.source(SOURCE);
+    let font = chapter_font_dir();
+    let font = font.to_str().unwrap();
+    let base = font_args(font);
+    for scale in ["1.25", "2"] {
+        let plain_html = format!("plain-{scale}.html");
+        let plain_png = format!("plain-{scale}.png");
+        let plain = p.edition(
+            &plain_html,
+            &plain_png,
+            &[&base[..], &["--scale", scale]].concat(),
+        );
+        assert!(
+            plain.status.success(),
+            "{}",
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        let with_html = format!("with-{scale}.html");
+        let with_png = format!("with-{scale}.png");
+        let epub = format!("with-{scale}.epub");
+        let with = p.edition(
+            &with_html,
+            &with_png,
+            &[
+                &base[..],
+                &[
+                    "--scale",
+                    scale,
+                    "--epub",
+                    &epub,
+                    "--epub-id",
+                    "urn:inkfacet:test:scaled",
+                    "--epub-language",
+                    "zh-CN",
+                    "--epub-modified",
+                    "2026-12-28T00:00:00Z",
+                ],
+            ]
+            .concat(),
+        );
+        assert!(
+            with.status.success(),
+            "{}",
+            String::from_utf8_lossy(&with.stderr)
+        );
+        assert_eq!(
+            fs::read(p.0.join(&plain_html)).unwrap(),
+            fs::read(p.0.join(&with_html)).unwrap(),
+            "HTML changed when EPUB was enabled at scale {scale}"
+        );
+        assert_eq!(
+            fs::read(p.0.join(&plain_png)).unwrap(),
+            fs::read(p.0.join(&with_png)).unwrap(),
+            "PNG changed when EPUB was enabled at scale {scale}"
+        );
+        let epub_bytes = fs::read(p.0.join(&epub)).unwrap();
+        assert_epub_package(
+            &epub_bytes,
+            "urn:inkfacet:test:scaled",
+            "第一节 弦长",
+            "zh-CN",
+            "2026-12-28T00:00:00Z",
+            SOURCE,
+            Some((
+                "images/mark.png",
+                include_bytes!("../../../examples/mark.png"),
+            )),
+        );
+    }
+    p.assert_clean();
+}
+
+#[test]
+fn epub_delivery_reuses_input_and_resource_budgets() {
+    let p = Project::new();
+    p.source(SOURCE);
+    let font = chapter_font_dir();
+    let font = font.to_str().unwrap();
+    let base = font_args(font);
+    let meta = [
+        "--epub",
+        "out.epub",
+        "--epub-id",
+        "urn:inkfacet:test:budgets",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-12-28T00:00:00Z",
+    ];
+    for (extra, needle) in [
+        (["--max-input-bytes", "1"], "--max-input-bytes"),
+        (["--max-resource-bytes", "1"], "resource bytes"),
+        (["--max-pixels", "999599"], "999600 pixels"),
+        (["--max-work-bytes", "4015935"], "4015936 bytes"),
+    ] {
+        let mut args = vec![
+            "edition", "book.md", "--html", "out.html", "--png", "out.png",
+        ];
+        args.extend_from_slice(&base);
+        args.extend_from_slice(&meta);
+        args.extend_from_slice(&extra);
+        let out = p.run(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(
+                if matches!(extra[0], "--max-input-bytes" | "--max-resource-bytes") {
+                    3
+                } else {
+                    4
+                }
+            ),
+            "{stderr}"
+        );
+        assert!(stderr.contains(needle), "{stderr}");
+        assert!(!p.0.join("out.html").exists());
+        assert!(!p.0.join("out.png").exists());
+        assert!(!p.0.join("out.epub").exists());
+        assert_eq!(fs::read(p.0.join("book.md")).unwrap(), SOURCE.as_bytes());
+        p.assert_clean();
+    }
 }
