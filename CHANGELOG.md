@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-28
+
 ### Added
 
 - **`inkfacet-cli`** — `inkfacet edition INPUT.md --book-dir NEWDIR` exports a complete edition from one compilation: it writes `index.html`, ordered fixed-width `page-0001.png` … files for every physical page and publishes `manifest.tsv` last as the completion marker. `--max-pages` (default 256, range 1–9999) and `--max-output-bytes` (default 268435456 bytes) bound page count and cumulative output; each page is imported, rendered, streamed and released in order while the existing single-page commands, budgets and exit codes are preserved. New directories are created exclusively; rollback removes only files owned by the run and preserves foreign entries; multi-file publication is not crash-atomic. See [decision 0018](docs/decisions/0018-complete-edition.md).
@@ -42,7 +44,7 @@
 
 ### Known limits
 
-- The workspace version is `0.1.0-dev`, `publish = false`, and the Rust interfaces are experimental; no stable API or tagged release has been declared.
+- The workspace version is `0.1.0`, `publish = false`, and the Rust interfaces are experimental; v0.1.0 is a source-only Developer Preview, not an API stability promise or tagged binary release.
 - The viewer desktop feature's bridge edition showcase accepts only the compile-time embedded, image-free `examples/edition/bridge.md` fixture with its bundled explicit font family; it is not an arbitrary Markdown reader, image exporter or general document editor. Use the CLI `--book-dir` mode for trusted restricted Markdown such as `chord-note.md`.
 - Only trusted, stable local Typst projects are supported. This is not a sandbox and has no execution timeout; untrusted input isolation and untrusted document parsing are out of scope.
 - The importer covers one physical page without bleed and rejects gradients, spot colors, tilings, dashed strokes, stroked text, color/variable/bitmap/SVG fonts, animation, ICC-tagged images, other raster formats, SVG and embedded PDF. PDF, EPUB and LaTeX input, a general browser layout engine, GPU drawing and reader integration are not implemented; semantic HTML is validated for responsive narrow-screen layout and local formula scrolling.

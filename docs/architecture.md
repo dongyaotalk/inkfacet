@@ -2,6 +2,10 @@
 
 A page knows where ink belongs. A renderer decides how to draw that ink at a requested scale. Reflow belongs to a layout engine upstream.
 
+## Release and version boundary
+
+Version `0.1.0` is the first source-only Developer Preview of the five-crate workspace and the optional viewer. Build from source with the pinned Rust toolchain and native linker; the desktop viewer also needs a graphical session with OpenGL support. No prebuilt binaries, app installers or registry packages are published. Stable releases follow SemVer (Cargo `0.1.0` with Git tag `v0.1.0`); future development snapshots, if separately authorized, use a valid prerelease such as `0.2.0-dev.YYYYMMDD.N`, where `YYYYMMDD` is the Asia/Shanghai date and `N` is a positive daily serial starting at 1 without leading zeros. The APIs and architecture remain experimental and retain the trusted-local-input, no-sandbox and unsupported-format boundaries described below and in both READMEs; general PDF, EPUB, LaTeX or arbitrary Markdown GUI support and GPU drawing are outside this release.
+
 ```text
 render    Typst World → PagedDocument → physical page → importer ┐
 demo      hand-positioned objects ──────────────────────────────┴─► PageScene

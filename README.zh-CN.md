@@ -8,7 +8,7 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-> **开发者预览：** 墨棱当前版本为 `0.1.0-dev`，尚未正式发行。Rust 接口、命令行和输出仍处于实验阶段，以下限制仍然适用。
+> **开发者预览：** 墨棱 `0.1.0` 是首个仅提供源代码的开发者预览。Rust 接口、命令行和输出仍处于实验阶段，API 尚不稳定，以下限制仍然适用。本版本不发布预编译二进制或软件包仓库发行物。
 
 ## 真实桌面阅读器
 
@@ -49,6 +49,8 @@
 ## 快速上手
 
 安装 [Rust](https://rustup.rs/) 和系统链接器。[工具链](rust-toolchain.toml)版本已固定，首次构建会下载并编译 Typst 等依赖，示例字体已备好。命令行不依赖窗口工具库。可选桌面阅读器需从源码构建，并要求支持 OpenGL 的图形会话；本仓库不提供也不暗示已有 `.app` 或 DMG。
+
+如需从 v0.1.0 源码发行包构建，请从 [GitHub Release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0) 下载 `inkfacet-0.1.0-20261228-src.tar.gz` 与 `SHA256SUMS.txt`，用 `sha256sum -c SHA256SUMS.txt`（macOS 可使用 `shasum -a 256 -c SHA256SUMS.txt`）校验归档，解压唯一的 `inkfacet-0.1.0/` 根目录，并在该目录运行下列命令。本版本是仅提供源代码的开发者预览，不发布预编译应用、安装包或软件包仓库发行物。
 
 ### 用命令行构建并渲染
 
@@ -184,7 +186,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 
 [实排验证报告](docs/decisions/0011-m0c.md)记录了五页中文课文、公式、图片和内存峰值。28 组页面与倍率组合的分块拼接均与整页一致。加入[有界字形缓存](docs/decisions/0012-glyph-cache.md)后，课文第四页 2 倍重复绘制中位数为 2.33 毫秒，保留 Typst 页面后用官方绘制器重绘为 1.48 毫秒；首次绘制、命令行耗时和内存峰值取舍见两份报告。
 
-[发布检查清单](docs/release.md)记录了 v0.1 开发者候选版干净树演练、Linux/macOS/Reference 证据及剩余发布门槛。[移动端浏览器验证](docs/mobile-validation.md)记录了真实 Chromium 与 WebKit 的测量和模拟边界；[展示图来源](docs/showcase.md)记录了 README 展示图的制作过程。
+[发布检查清单](docs/release.md)记录了 v0.1 开发者候选版干净树演练、R01 验收证据、Linux/macOS/Reference 结果及 v0.1.0 源码发行记录。[移动端浏览器验证](docs/mobile-validation.md)记录了真实 Chromium 与 WebKit 的测量和模拟边界；[展示图来源](docs/showcase.md)记录了 README 展示图的制作过程。
 
 ## 当前能力与限制
 
@@ -196,7 +198,13 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 
 ## 路线、贡献、许可与安全
 
-里程碑与工程方向见[开发路线](docs/roadmap.md)，候选版证据与剩余发布门槛见[发布检查清单](docs/release.md)。版本 `0.1.0-dev` 仍是开发者预览；创建标签、发布 Release 或分发二进制需要维护者另行授权。
+里程碑与工程方向见[开发路线](docs/roadmap.md)，候选版证据与发行记录见[发布检查清单](docs/release.md)。版本 `0.1.0` 是首个仅提供源代码的开发者预览；不发布二进制或软件包仓库发行物。
+
+### 版本政策
+
+- 稳定发行版本与标签遵守 SemVer：Cargo 版本 `0.1.0` 对应 Git 标签 `v0.1.0`。在 0.x 阶段，不兼容变更通过次版本表达，兼容缺陷修复通过补丁版本表达；不承诺 1.0 前完整 API 稳定。
+- 开发快照使用合法 SemVer prerelease，例如 `0.2.0-dev.YYYYMMDD.N`，其中 `YYYYMMDD` 为北京时间（Asia/Shanghai）构建或快照日期，`N` 为同一基础版本、同一天内从 1 起递增的正整数，数值标识符不得添加前导零。快照标签若今后获得独立授权，可为 `v0.2.0-dev.YYYYMMDD.N`。已发行版本不得覆盖或重复使用；普通提交继续以 Git SHA 定位，不自动修改版本，也不自动创建日期标签。
+- Release 标题使用正式 SemVer 与实际北京时间发行日期，例如 `InkFacet v0.1.0 · 2026-12-28`。v0.1.0 是仅提供源代码的开发者预览，需使用固定 Rust 工具链和系统链接器从源码构建；它不构成 API 稳定承诺。
 
 ### 参与开发与可选的 AI 工具
 
