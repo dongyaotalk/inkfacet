@@ -99,6 +99,19 @@ Add `--book-dir NEWDIR` to export every physical print page and the portable HTM
 - `manifest.tsv` is a UTF-8, tab-separated version 1 manifest with `format_version`, `page_count`, `index_file`, `index_bytes`, the column header `page`, `file`, `width_px`, `height_px`, `scale`, `bytes` and one row per physical page recording actual dimensions, scale and written bytes. It is published last without overwriting an existing file and is the completion marker: a directory without a valid manifest is incomplete.
 - Exit status 2 reports invalid or conflicting arguments, 3 input, content, asset, compile, page-limit or import failures, 4 render or output-byte budget failures and 5 output or filesystem failures, including an existing directory, file or symlink. On failure the CLI removes only files still matching this run's open handles, preserves and reports foreign entries, and removes the directory only when it is empty. A forced exit can leave a directory without `manifest.tsv`; treat it as incomplete, inspect it, move or delete it yourself and rerun into a new directory. Multi-file publication is not crash-atomic. See [complete edition delivery](docs/decisions/0018-complete-edition.md).
 
+#### Emit a reflowable EPUB 3.3 edition from Rust
+
+The content crate also emits deterministic reflowable EPUB 3.3 packages with `emit_epub`. It uses the same explicit-ID document tree, caller-supplied `EpubMetadata` (identifier, title, BCP 47 language and UTC `dcterms:modified`; the clock is never consulted) and validated static PNG `EpubResource` values. The package places the exact stored `mimetype` first, fixes ZIP timestamps and metadata, writes `package.opf`, `nav.xhtml` and `content.xhtml` with XHTML5 and MathML (including inline math), preserves author IDs, links, notes and figure alternatives, and adds `EditionKind::Epub3` layout anchors for bookmark recovery. SVG, JPEG, remote images, APNG and ICC profiles are rejected. The example writes only to a new path. The CLI does not yet expose EPUB output, and no EPUB reader or importer is included. See [decision 0019](docs/decisions/0019-epub3-edition.md) and the independent [check-epub.py](scripts/check-epub.py) checker.
+
+```sh
+cargo run --locked -p inkfacet-content --example epub -- \
+  examples/edition/chord-note.md target/chord-note.epub \
+  --identifier urn:inkfacet:example:chord-note \
+  --title "弦课：弦的中点与弦长" \
+  --language zh-CN \
+  --modified 2026-12-28T00:00:00Z
+```
+
 #### Formulas, inline math and IDs
 
 Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).

@@ -39,11 +39,14 @@
 
 #![forbid(unsafe_code)]
 
+mod epub_emit;
+mod epub_zip;
 mod formula;
 mod html_emit;
 mod locator;
 mod typst_emit;
 
+pub use epub_emit::{EpubEdition, EpubMetadata, EpubResource, emit_epub};
 pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
     MAX_POINT_LABELS, MathFunction, UnaryOp,
@@ -507,7 +510,7 @@ impl RgbColor {
     }
 }
 
-/// Concrete typography, colour and type-size configuration shared by both editions.
+/// Concrete typography, colour and type-size configuration shared by the emitters.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub body_family: String,
@@ -597,6 +600,8 @@ pub enum LayoutProfile {
     Web {
         viewport_width_px: u32,
     },
+    /// Reflowable EPUB edition with no fixed page geometry.
+    Epub,
 }
 
 impl LayoutProfile {
@@ -620,6 +625,10 @@ impl LayoutProfile {
 
     pub const fn web(viewport_width_px: u32) -> Self {
         Self::Web { viewport_width_px }
+    }
+
+    pub const fn epub() -> Self {
+        Self::Epub
     }
 
     pub(crate) fn validate_print(&self) -> Result<(f32, f32, f32, u8), EditionError> {
@@ -678,6 +687,26 @@ impl LayoutProfile {
 pub enum EditionError {
     InvalidDocument(Error),
     MissingPng(ImagePath),
+    MissingResource(ImagePath),
+    UnexpectedResource(ImagePath),
+    DuplicateResource(ImagePath),
+    InvalidResource {
+        path: ImagePath,
+        message: &'static str,
+    },
+    InvalidMetadata {
+        field: &'static str,
+        message: &'static str,
+    },
+    InvalidXml {
+        field: &'static str,
+    },
+    ArchiveTooLarge {
+        limit: usize,
+    },
+    InvalidArchive {
+        message: &'static str,
+    },
     HtmlTooLarge {
         limit: usize,
     },
@@ -695,6 +724,24 @@ impl fmt::Display for EditionError {
         match self {
             Self::InvalidDocument(error) => error.fmt(f),
             Self::MissingPng(path) => write!(f, "missing embedded PNG for {:?}", path.as_str()),
+            Self::MissingResource(path) => {
+                write!(f, "missing EPUB resource for {:?}", path.as_str())
+            }
+            Self::UnexpectedResource(path) => {
+                write!(f, "unreferenced EPUB resource {:?}", path.as_str())
+            }
+            Self::DuplicateResource(path) => {
+                write!(f, "duplicate EPUB resource for {:?}", path.as_str())
+            }
+            Self::InvalidResource { path, message } => {
+                write!(f, "invalid EPUB resource {:?}: {message}", path.as_str())
+            }
+            Self::InvalidMetadata { field, message } => {
+                write!(f, "invalid EPUB metadata {field}: {message}")
+            }
+            Self::InvalidXml { field } => write!(f, "invalid XML characters in {field}"),
+            Self::ArchiveTooLarge { limit } => write!(f, "EPUB archive exceeds {limit} bytes"),
+            Self::InvalidArchive { message } => write!(f, "invalid EPUB archive: {message}"),
             Self::HtmlTooLarge { limit } => write!(f, "HTML exceeds {limit} bytes"),
             Self::InvalidConfig { field, message } => write!(f, "invalid {field}: {message}"),
             Self::WrongLayout { expected } => write!(f, "expected a {expected} layout profile"),
