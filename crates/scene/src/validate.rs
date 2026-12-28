@@ -91,7 +91,7 @@ impl PageScene {
                     )?;
                     peak = peak.max(self.validate_items(items, depth, groups + 1)?);
                 }
-                Item::StyledStroke(shape, _, s) => {
+                Item::StyledStroke(shape, _, s) | Item::DashedStroke(shape, _, s, _) => {
                     valid(positive(s.width) && positive(s.miter_limit) && s.miter_limit >= 1.)?;
                     shape.validate()?;
                 }

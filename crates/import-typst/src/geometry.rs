@@ -2,7 +2,7 @@ use crate::{
     Error,
     import::{Builder, Location},
 };
-use inkfacet_scene::{Cap, Color, Item, Join, Path, Rule, Segment, StrokeStyle};
+use inkfacet_scene::{Cap, Color, Dash, Item, Join, Path, Rule, Segment, StrokeStyle};
 use typst::{
     layout::{Point, Size},
     visualize::{Curve, CurveItem, FillRule, Geometry, LineCap, LineJoin, Paint, Shape},
@@ -92,9 +92,6 @@ impl Builder {
             out.push(Item::Fill(path.clone(), color));
         }
         if let Some(stroke) = stroke {
-            if stroke.dash.is_some() {
-                return Err(at.unsupported("dashed stroke"));
-            }
             let cap = match stroke.cap {
                 LineCap::Butt => Cap::Butt,
                 LineCap::Square => Cap::Square,
@@ -111,7 +108,19 @@ impl Builder {
                 width: stroke.thickness.to_pt() as f32,
                 miter_limit: stroke.miter_limit.get() as f32,
             };
-            out.push(Item::StyledStroke(path, solid(&stroke.paint, at)?, style));
+            let color = solid(&stroke.paint, at)?;
+            if let Some(dash) = &stroke.dash {
+                // Bound input before allocating a second copy of Typst's array.
+                if dash.array.len() > Dash::MAX_INTERVALS {
+                    return Err(at.unsupported("dash interval count"));
+                }
+                let lengths: Vec<_> = dash.array.iter().map(|v| v.to_pt() as f32).collect();
+                let dash = Dash::new(&lengths, dash.phase.to_pt() as f32)
+                    .map_err(|_| at.unsupported("invalid or excessive dash pattern"))?;
+                out.push(Item::DashedStroke(path, color, style, dash));
+            } else {
+                out.push(Item::StyledStroke(path, color, style));
+            }
         }
         Ok(())
     }

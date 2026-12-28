@@ -320,7 +320,7 @@ fn walk(
                     glyph: false,
                 });
             }
-            Item::StyledStroke(shape, _, style) => {
+            Item::StyledStroke(shape, _, style) | Item::DashedStroke(shape, _, style, _) => {
                 counts.commands += 1;
                 out.push(IndexCmd::Leaf {
                     bbox: path_bounds(shape),
@@ -903,5 +903,89 @@ mod tests {
             ),
             (0, 280, 256)
         );
+    }
+}
+
+#[test]
+fn dashed_typst_fixture_matches_independent_raster_reference() {
+    // Original fixture; no saved pixels regenerated. The standalone tool is
+    // the only crate linking typst-render; the production path never calls it.
+    const SOURCE: &str = r#"
+#set page(width: 420pt, height: 320pt, margin: 0pt)
+#place(top+left,dx:20pt,dy:30pt,line(length:380pt,stroke:(thickness:4pt,dash:(array:(12pt,8pt),phase:5pt))))
+#place(top+left,dx:20pt,dy:60pt,line(length:380pt,stroke:(thickness:4pt,dash:(array:(0pt,13pt),phase:0pt),cap:"round")))
+#place(top+left,dx:20pt,dy:90pt,line(length:380pt,stroke:(thickness:4pt,dash:(array:(8pt,4pt,12pt),phase:-3pt),cap:"square")))
+#place(top+left,dx:25pt,dy:130pt,rect(width:115pt,height:100pt,stroke:(thickness:4pt,dash:(array:(12pt,7pt),phase:2pt),join:"round")))
+#place(top+left,dx:160pt,dy:140pt,circle(radius:55pt,stroke:(thickness:4pt,dash:(array:(12pt,7pt),phase:6pt),cap:"round")))
+#place(top+left,dx:285pt,dy:150pt,rotate(25deg,origin:top+left,rect(width:80pt,height:70pt,stroke:(thickness:3pt,dash:(array:(9pt,5pt),phase:3pt)))))
+#place(top+left,dx:15pt,dy:280pt,line(length:380pt,stroke:(thickness:0.5pt,dash:(array:(12pt,8pt),phase:5pt))))
+"#;
+    let dir: std::path::PathBuf = std::env::temp_dir().join(format!(
+        "inkfacet-dash-reference-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("page.typ");
+    fs::write(&input, SOURCE).unwrap();
+    let doc = compile(&input, &Options::default()).unwrap();
+    fs::remove_file(&input).unwrap();
+    fs::remove_dir(&dir).unwrap();
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let p = doc.import(1, Default::default()).unwrap();
+    let prepared = PreparedPage::new(&p.scene).unwrap();
+    for scale in [1.25, 2.] {
+        let actual = prepared
+            .render(Request {
+                scale,
+                ..Default::default()
+            })
+            .unwrap();
+        let reference = crate::official(doc.page(1).unwrap(), scale.into());
+        assert_eq!(actual.size(), (reference.width(), reference.height()));
+        let (w, h) = actual.size();
+        let a = actual.pixels().as_chunks::<4>().0;
+        let b = reference.data().as_chunks::<4>().0;
+        let mut changed = 0;
+        let mut hairline = 0;
+        let mut hard = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                if a[i] != b[i] {
+                    changed += 1;
+                    if y as f32 / scale > 270. {
+                        hairline += 1;
+                    } else if a[i][0].abs_diff(b[i][0]) > 64 {
+                        hard += 1;
+                    }
+                }
+            }
+        }
+        // Independent samples in interior and negative space. Include
+        // a line after the tile boundary where phase must not restart.
+        for (x, y, ink) in [
+            (22., 30., true),
+            (29., 30., false),
+            (37., 30., true),
+            (220., 30., true),
+            (229., 30., false),
+            (20., 60., true),
+            (26., 60., false),
+            (33., 60., true),
+        ] {
+            let i = ((y * scale) as u32 * w + (x * scale) as u32) as usize;
+            let want = if ink { 0 } else { 255 };
+            assert_eq!(a[i][0], want, "candidate scale={scale} ({x},{y})");
+            assert_eq!(b[i][0], want, "reference scale={scale} ({x},{y})");
+        }
+        eprintln!(
+            "dash reference {scale}x {w}x{h}: {changed} changed pixels ({hairline} in thin row), {hard} differences >64 outside thin row"
+        );
+        assert!(hard <= 16, "unexpected visible stroke disagreement: {hard}");
+        assert!(changed <= 320, "too many changed pixels: {changed}");
     }
 }

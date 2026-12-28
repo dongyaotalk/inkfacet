@@ -685,3 +685,125 @@ fn fractional_shifts_reassemble_and_change_coverage_smoothly() {
         );
     }
 }
+
+#[test]
+fn dashed_diagonal_curves_and_closed_paths_reassemble_at_two_scales() {
+    let style = StrokeStyle {
+        width: 3.2,
+        cap: Cap::Round,
+        join: Join::Miter,
+        miter_limit: 4.,
+    };
+    let ink = [32, 72, 140, 255];
+    let blank = [255; 4];
+    let dash = |path, values: &[f32], phase| {
+        Item::DashedStroke(path, ink, style, Dash::new(values, phase).unwrap())
+    };
+    let rect = |x, y, w, h| Path::Polyline {
+        points: vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+        closed: true,
+    };
+    // Make the root list indexed; include a diagonal that crosses both
+    // 256 px grid axes and a nested rotated and clipped curve and circle.
+    let mut items = (0..32)
+        .map(|i| Item::Fill(rect(i as f32, 300., 0.5, 0.5), blank))
+        .collect::<Vec<_>>();
+    items.extend([
+        dash(
+            Path::Polyline {
+                points: vec![(0., 0.), (400., 300.)],
+                closed: false,
+            },
+            &[13., 7.],
+            3.,
+        ),
+        Item::Clip(
+            rect(140., 70., 250., 220.),
+            vec![Item::Group {
+                transform: Affine([0.8, 0.6, -0.6, 0.8, 240., 45.]),
+                items: vec![Item::Clip(
+                    rect(0., 0., 240., 180.),
+                    vec![
+                        dash(
+                            Path::Curve {
+                                rule: Rule::NonZero,
+                                segments: vec![
+                                    Segment::Move((-20., 40.)),
+                                    Segment::Cubic((20., -40.), (80., 150.), (160., 100.)),
+                                    Segment::Quad((300., 20.), (220., 150.)),
+                                ],
+                            },
+                            &[12., 5., 3.],
+                            -6.,
+                        ),
+                        dash(
+                            Path::Circle {
+                                center: (110., 95.),
+                                radius: 60.,
+                            },
+                            &[0., 9.],
+                            2.,
+                        ),
+                        dash(rect(90., 30., 140., 130.), &[11., 6.], 1.),
+                    ],
+                )],
+            }],
+        ),
+    ]);
+    let page = PageScene {
+        size: (420., 320.),
+        background: blank,
+        items,
+        fonts: vec![],
+        images: vec![],
+    };
+    for scale in [1.25, 2.] {
+        let req = Request {
+            scale,
+            ..Default::default()
+        };
+        let full = render(&page, req).unwrap();
+        let (w, h) = full.size();
+        let (sx, sy) = (w / 2 + 9, h / 2 - 7);
+        for (x, width) in [(0, sx), (sx, w - sx)] {
+            for (y, height) in [(0, sy), (sy, h - sy)] {
+                let viewport = render(
+                    &page,
+                    Request {
+                        region: Some(Region {
+                            x,
+                            y,
+                            width,
+                            height,
+                        }),
+                        ..req
+                    },
+                )
+                .unwrap();
+                for (offset, row) in viewport
+                    .pixels()
+                    .chunks_exact(width as usize * 4)
+                    .enumerate()
+                {
+                    let start = ((y as usize + offset) * w as usize + x as usize) * 4;
+                    assert_eq!(
+                        row,
+                        &full.pixels()[start..start + row.len()],
+                        "scale {scale}, cell {x},{y}"
+                    );
+                }
+            }
+        }
+        let at = |x: f32, y: f32| {
+            let (x, y) = ((x * scale) as u32, (y * scale) as u32);
+            full.pixels().as_chunks::<4>().0[(y * w + x) as usize]
+        };
+        // Diagonal arc length = 1.25*x. On [0,10), off [10,17),
+        // on [17,30) and so on; x=200 crosses a 256 px cell at 1.25x.
+        assert_eq!(at(4., 3.), ink);
+        assert_eq!(at(11., 8.25), blank);
+        assert_eq!(at(20., 15.), ink);
+        assert_eq!(at(208., 156.), ink);
+        assert_eq!(at(219., 164.25), blank);
+    }
+}
