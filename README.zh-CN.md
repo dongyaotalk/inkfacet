@@ -1,19 +1,56 @@
 # InkFacet · 墨棱
 
-[English](README.md) · [架构](docs/architecture.md) · [开发路线](docs/roadmap.md) · [贡献指南](CONTRIBUTING.md)
+**同一份内容，不止一种版式。**
+一个用 Rust 编写的独立开源文档渲染引擎。
+
+[English](README.md) · [架构](docs/architecture.md) · [桌面阅读示例](examples/viewer/README.md) · [展示与来源](docs/showcase.md) · [开发路线](docs/roadmap.md) · [发布检查清单](docs/release.md) · [贡献指南](CONTRIBUTING.md)
 
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
+> **开发者预览：** 墨棱当前版本为 `0.1.0-dev`，尚未正式发行。Rust 接口、命令行和输出仍处于实验阶段，以下限制仍然适用。
+
+## 真实桌面阅读器
+
+![墨棱桌面阅读器显示五页中文桥课的第 1 页、125% 倍率，Find 输入框填写“半径”，状态栏显示 5 个已扫描页面共 13 处命中、0 / 13、部分映射，页面上显示真实字形高亮。](docs/images/inkfacet-playground.png)
+
+这是[独立桌面阅读示例](examples/viewer/README.md)的 Release 配置构建所显示的真实窗口，不是界面示意图。它正在显示内置原创中文桥课的第 `1 / 5` 页，倍率 `125%`；`Find` 输入了 `半径`，状态栏真实显示 `0 / 13 hits on 5 scanned pages | partial mapping`，页面上对应字形簇以高亮显示。完整窗口、翻页与倍率控件、查找控件以及诊断入口均保留在画面中，未触发任何 Copy 操作。采集条件、哈希与处理方式见 [docs/showcase.md](docs/showcase.md)。
+
+## 墨棱是什么
+
 **墨棱把 Typst 文档的一页画成 PNG，也能为阅读器单独绘制屏幕上可见的部分。** 命令行适合导出插图、页面预览，或从同一份受限 Markdown 同时导出一份语义 HTML 与一张纸面 PNG。Rust 库可以保留排版结果，平移或放大时只重绘需要的区域。
+
+当前实现是一个实验性的文档渲染引擎，而不只是 Typst 转 PNG 的工具：
+
+- **独立 CPU 渲染内核。** 校验场景，按顺序裁剪绘制项，在 CPU 上栅格化静态轮廓、实色路径和图片，并支持预准备快照、有界区域重绘、有界字形覆盖率缓存、带代次守卫的阅读会话以及分块边界上的协作式取消。
+- **在明确子集内忠实重绘 Typst 页面。** 可信本地 Typst 工程被编译并导入为真实定位文字、原生公式、实色路径、变换、裁剪和普通透明 PNG，然后直接渲染成 PNG，不需要中间 PDF。
+- **从一份受限中文源生成双版式。** `inkfacet edition` 把一份带显式 ID 的 Markdown 解析为共享内容树，并导出纸面 Typst 版（PNG）和可离线阅读的语义 HTML 版（包含 MathML 与内嵌静态插图）。切换栏数或 Web 字号不会加载另一份源文档。
+- **带明确预算的整篇发布。** 单次编译的 `--book-dir` 导出在页数和累计字节限制内写入 HTML 索引、固定宽度页面 PNG 与最后发布的完成清单；输入、资源、像素和工作缓冲区预算在工作扩张前检查。
+- **阅读文字交互。** 物理页暴露经过验证的字形簇，支持字面量查找、有界命中跳转、点选与矩形选区、几何诊断，以及内容级书签；书签在纸面版式与 Web 字号变化后仍能恢复，而不会无声跳到相似句子。
+
+### 把 Typst 页面直接画成 PNG
 
 下面是墨棱从[《圆与弦》源码](examples/chord.typ)直接生成的图片。Typst 负责文字排版和公式布局，墨棱在 CPU 上绘制字形、线条和图片。放大根号时，公式与右侧图形的相对位置保持不变，整个过程无需中间 PDF。
 
 ![圆与弦。左侧是中文讲解和弦长公式，右侧用圆、半径和弦说明几何关系。](examples/chord.png)
 
-## 导出第一张图
+## 同一份内容，多种版式
 
-安装 [Rust](https://rustup.rs/) 和系统链接器。[工具链](rust-toolchain.toml)版本已固定，首次构建会下载并编译 Typst 等依赖，示例字体已备好。
+一份带显式 ID 的文档只解析一次，纸面版与 Web 版来自同一棵内容树：切换纸面栏数改变的是版式而不是源文件，调整 Web 字号放大的仍是同一份语义文档。
+
+![并排对比墨棱阅读器 Bridge editions 的两个独立窗口状态：单栏纸面版为 5 页、双栏纸面版为 4 页；引文“把半径记成 r”在两种布局中的真实页面位置不同，但引文范围始终保持 [126..143]。](docs/images/inkfacet-editions.png)
+
+桌面示例中的 **Bridge editions** 视图用内置无图[桥课](examples/edition/bridge.md)演示这一点。经验证的纸面版包含六节、35 个作者 ID、18 处行内公式和五处独立公式。`Print: 1 column` 编译为 5 个物理页，`Print: 2 columns` 编译为 4 个物理页。当前引文保持相同文本与范围 `把半径记成 r`（`[126..143]`，节点 `p-triangle`），在新布局上严格恢复，投影后的页面几何从 `(192.0, 494.2)` 移动到 `(241.0, 416.4)`，两种布局下均为两个片段。这张图对照的是两个独立窗口状态，不是原生双预览窗口。
+
+![三个真实 Chromium 390 × 844 CSS 像素视口截图：来自 bridge.md 的离线 HTML 在 100% 与 150% Web 字号下显示中文正文与可读 MathML；右侧为同一 150% 页面中长公式仅在自身容器内横向滚动、整页宽度仍为 390 CSS 像素。](docs/images/inkfacet-mobile-web.png)
+
+便携 Web 版也来自同一份源文档。`Web 100%`、`Web 150%` 与 `Web 200%` 在三份预计算的离线 HTML 版式间切换，不重新编译纸面版式，也不改变源内容。上方真实浏览器截图使用 Chromium `161.0.8219.4` 与 `390 × 844` CSS 像素视口：100% 和 150% Web 字号都展示语义页面与可读 MathML；右栏显示同一条 150% 页面中长公式只在自身 347 像素容器内滚动（内容宽 367 像素），整页仍保持 390 CSS 像素宽。这是浏览器视口模拟，不是移动真机测试；详见[移动端浏览器验证](docs/mobile-validation.md)与[展示图来源](docs/showcase.md)。
+
+## 快速上手
+
+安装 [Rust](https://rustup.rs/) 和系统链接器。[工具链](rust-toolchain.toml)版本已固定，首次构建会下载并编译 Typst 等依赖，示例字体已备好。命令行不依赖窗口工具库。可选桌面阅读器需从源码构建，并要求支持 OpenGL 的图形会话；本仓库不提供也不暗示已有 `.app` 或 DMG。
+
+### 用命令行构建并渲染
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
@@ -24,7 +61,7 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 打开当前目录的两张图片。原页为 400 × 200 pt，默认每点 2 像素，得到上图的 800 × 400 像素。第二条绘制命令输出 1600 × 800 像素。请使用支持硬链接的输出目录，重复运行时换一个文件名，程序会保护已有文件。
 
-### 换成自己的文档
+#### 换成自己的文档
 
 将 `examples/chord.typ` 换成可信本地工程的入口文件，入口所在目录就是项目根目录。程序编译完整文档，导出指定的一个物理页，不含出血。
 
@@ -59,6 +96,8 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 - `--max-output-bytes N` 限制 `index.html`、全部页面 PNG 与 `manifest.tsv` 的累计字节数，单位为字节，默认 268435456（256 MiB）。写入前先计入清单预留；某页在流式写入中超出上限即停止，并以退出码 4 失败。
 - `manifest.tsv` 是 UTF-8、制表符分隔的版本 1 清单，依次包含 `format_version`、`page_count`、`index_file`、`index_bytes`、列头 `page`、`file`、`width_px`、`height_px`、`scale`、`bytes`，以及每个物理页一行，记录实际尺寸、倍率与写入字节数。它以不覆盖已有文件的方式最后发布，是整篇完成的标记：缺少合法清单的目录视为未完成。
 - 退出码 2 表示参数无效或冲突，3 表示输入、内容、资产、编译、页数限制或导入失败，4 表示渲染或输出字节预算失败，5 表示输出或文件系统失败（包括目标目录、文件或软链接已存在）。失败时只撤销仍匹配本次运行句柄的文件，遇到外部文件会保留并报告，目录仅在为空时删除。强制退出可能留下缺少 `manifest.tsv` 的目录，请视为未完成，检查后自行移走或删除，再向新目录重跑。多文件发布不保证崩溃原子性。详见[整篇导出设计](docs/decisions/0018-complete-edition.md)。
+
+#### 公式、行内数学与 ID
 
 独立公式可写作 `$$ a / {b + c} $$ {#ratio alt="a 除以 b 与 c 的和"}`。两版都把整个和放在分数线下。圆括号保持可见，花括号用于分组，例如 `{a + b}^2` 显示为 `(a + b)²`。单个表达式去掉首尾空白后最多允许 16 KiB ASCII 源码、1,024 个语法树节点，从根到叶最多 32 条边。详见[公式规则与示例](docs/decisions/0013-m1-editions.md)。
 
@@ -97,7 +136,7 @@ target/mobile-venv/bin/python scripts/check-mobile.py
 
 [移动端浏览器验证报告](docs/mobile-validation.md)记录了环境、完整矩阵、实际字形与字体回退证据、DOM Range 结果，以及“WebKit 模拟不等于真实 iPhone 测试”的边界。`--help` 可查看 `--engine` 与 `--keep-artifacts` 等选项。
 
-### 试用阅读示例
+### 启动可选的桌面阅读器
 
 [独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。桌面窗口还提供固定的 **Bridge editions** 演示，只读取编译时嵌入的无图桥课：在单栏/双栏两种纸面版式（五页/四页）间切换，用严格范围书签恢复同一引文并查看投影后的真实页面几何，选择 100%/150%/200% 离线 Web 字号，并在明确操作后把预算受控的新 HTML 文件导出、复制本地路径或交给默认浏览器（均不经过 shell）。该入口不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
 
@@ -106,7 +145,21 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
 ```
 
-## 按用途选择入口
+桌面命令需要支持 OpenGL 的图形会话；可选 `desktop` 特性启用 eframe、egui 和 Glow，并启用平台剪贴板功能。[阅读示例说明](examples/viewer/README.md)记录了完整控件、查找与选区限制、有界取消及几何诊断。
+
+## 架构与模块入口
+
+[架构文档](docs/architecture.md)说明页面/场景边界、Typst 导入、CPU 渲染和双版式管线。工作区把职责分散在几个小 crate 中：
+
+- [scene](crates/scene/src/lib.rs) 负责几何、绘制顺序、类型化资源槽、目标检查和错误；不包含后端、界面或文档编译器类型。
+- [render-cpu](crates/render-cpu/src/lib.rs) 负责预准备页面、路径转换、裁剪、静态轮廓、图片采样、栅格像素、PNG 字节、协作式取消和带代次守卫的阅读会话；排版与字形塑形留在外部。
+- [import-typst](crates/import-typst/src/lib.rs) 负责可信本地工程策略、Typst 编译、物理页选择、场景转换，以及可选的页面文字索引与查询。
+- [content](crates/content/src/lib.rs) 负责受限显式 ID 中文内容模型、有界公式 AST、纸面 Typst 与语义 HTML 导出器、`LayoutMap` 数据和 `Bookmark` 定位器；浏览器排版不在其中。
+- [cli](crates/cli/src/main.rs) 负责命令选择、参数与退出状态、内置演示场景、双版式资产、整篇纸面版管线、流式 PNG 输出和文件发布。
+
+[阅读示例](examples/viewer/README.md)是建立在这些公共 crate 之上的独立可选 Rust 示例，拥有自己的锁文件和 `desktop` 特性，不是渲染器或 CLI 的核心依赖。根工作区检查不运行该示例；其 Linux 工作流会构建桌面特性并在不打开原生窗口的情况下检查两种模式。
+
+### 按用途选择入口
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
@@ -123,13 +176,29 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 
-Rust 接口仍处于实验阶段，仅用于可信输入。当前不支持 PDF 或 EPUB 导入、网页重排、GPU 绘制、可变字体和彩色字形。
+## 性能与验证
+
+这里只引用具有基线、平台和测量方法的既有证据。下方 CPU 暖帧数字测量的是指定机器上的重复绘制耗时，不是应用整体启动时间，也不代表墨棱普遍快于 Typst。
 
 [长页实测](docs/decisions/0006-long-page.md)记录了 512 行页面的首次绘制、远距离跳转和连续缩放。
 
 [实排验证报告](docs/decisions/0011-m0c.md)记录了五页中文课文、公式、图片和内存峰值。28 组页面与倍率组合的分块拼接均与整页一致。加入[有界字形缓存](docs/decisions/0012-glyph-cache.md)后，课文第四页 2 倍重复绘制中位数为 2.33 毫秒，保留 Typst 页面后用官方绘制器重绘为 1.48 毫秒；首次绘制、命令行耗时和内存峰值取舍见两份报告。
 
-## 参与开发与可选的 AI 工具
+[发布检查清单](docs/release.md)记录了 v0.1 开发者候选版干净树演练、Linux/macOS/Reference 证据及剩余发布门槛。[移动端浏览器验证](docs/mobile-validation.md)记录了真实 Chromium 与 WebKit 的测量和模拟边界；[展示图来源](docs/showcase.md)记录了 README 展示图的制作过程。
+
+## 当前能力与限制
+
+- 可信 Typst 工程支持静态轮廓文字、原生公式、实色路径、变换、裁剪和普通透明 PNG；受限中文源支持带显式 ID 的节、段落、注释、受控相对 PNG 插图、行内/独立公式 AST 及文内节引用。系统字体与远程包已禁用。渐变、虚线、彩色或可变字体、SVG 和嵌入 PDF 会报错，详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
+- 桌面阅读器是诊断式阅读示例和可选集成，不是通用编辑器。其 **Bridge editions** 入口只接受内置无图桥课夹具，不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
+- 当前不支持 PDF 或 EPUB 导入、通用 LaTeX 导入、GPU 绘制、库内通用浏览器排版引擎、可变字体和彩色字形。Rust 接口仍处于实验阶段。
+- 编译和阅读器都面向可信本地输入：Typst 编译没有沙箱或硬内存上限，阅读器不应打开不受信任的文件。墨棱不是未受信文档服务。
+- 浏览器验证运行的是真实 Chromium 和 WebKit 引擎，在窄屏与多个 Web 字号下进行视口模拟，不代表已在真实 iPhone 或 Android 设备上验证；见[移动端浏览器验证](docs/mobile-validation.md)。
+
+## 路线、贡献、许可与安全
+
+里程碑与工程方向见[开发路线](docs/roadmap.md)，候选版证据与剩余发布门槛见[发布检查清单](docs/release.md)。版本 `0.1.0-dev` 仍是开发者预览；创建标签、发布 Release 或分发二进制需要维护者另行授权。
+
+### 参与开发与可选的 AI 工具
 
 **构建、绘制和测试都不需要模型账号。** 如需 AI 辅助开发，请在自己的客户端选择模型并配置凭据。仓库提供统一的协作规则，以及可选的 DeepSeek 启动器。
 
@@ -149,6 +218,6 @@ cargo test --workspace --locked
 bash scripts/check.sh
 ```
 
-## 许可与安全
+### 许可与安全
 
-原创代码和文档可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。[示例字体](examples/fonts/README.md)遵循 SIL OFL 1.1。另见[第三方材料](THIRD_PARTY.md)与[安全报告](SECURITY.md)。
+原创代码和文档可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。[示例字体](examples/fonts/README.md)遵循 SIL OFL 1.1。另见[第三方材料](THIRD_PARTY.md)、[安全报告](SECURITY.md)与[发布检查清单](docs/release.md)。
