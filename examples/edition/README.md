@@ -65,6 +65,12 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 
 浏览器检查使用仓库外的独立 Playwright 环境和隔离临时目录，不加入 Cargo 生产依赖，也不上传讲义。完成环境准备后，从仓库根目录运行 `target/mobile-venv/bin/python scripts/check-mobile.py`（`--help` 可查看选项）；它会用真实 CLI 生成两份样例的三档字号，在 Chromium 与 WebKit 中顺序检查 320、375、390、430 CSS 像素宽度，并附桌面、无字体和长公式对照，同时回归 T25 的 `--book-dir` 输出。环境、完整命令、72 格结果、缺字排查和未验证的实机项见[移动端浏览器验证](../../docs/mobile-validation.md)。
 
+## 章节 HTML 输入提案夹具（尚未支持）
+
+[`chapter-html/`](chapter-html/README.md) 提供决策 [0022](../../docs/decisions/0022-chapter-input.md) 的原创提案夹具：同一篇七节、二十九段、三题四片表图的短章分别写成 HTML 片段、严格 JSON 封套和只在 Content 字符串内混入物理换行的 `.txt`，以及独立的 `expected.json` 和四张原创表图。它们用于冻结章节、段落、表题、分片顺序、键前导零、字体覆盖、图像像素和换行真值，方便 T33–T40 逐项验证。
+
+当前 `inkfacet edition` 仍只接受显式 ID 的 Markdown；把这些新输入交给现有 `edition … --book-dir` 会以退出码 3 失败且不创建目录（基线记录在夹具 README）。本仓库现在既没有新解析器，也没有新 CLI 选项，根目录 README 与 `--help` 不宣称支持这些格式。夹具用 `python3 -m unittest discover -s scripts/tests -p test_chapter_fixture.py` 和 `python3 scripts/check-project.py` 核验；来源、许可、尺寸、字体与摘要见[夹具说明](chapter-html/README.md)。
+
 ## 来源与许可
 
 两篇讲义均为 InkFacet 原创，均可按 [MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE) 许可使用。弦课的[中点标记](mark.png)是项目[原图](../mark.png)的逐字节副本，图中是 12 × 12 像素的透明背景菱形；[像素测试](../../crates/import-typst/tests/import.rs)按到点 (5, 5) 的曼哈顿距离重建标记。弦课的 `chord-note.md`、`mark.png` 以及桥课的 `bridge.md`（SHA-256 `304ee1150fc5a6af69de61f9b940c96bf39a1657195f1e0e51594d8b49091309`）和原始 `chapter.typ`（`d816ea75c2679d8fead35c250ee0709d482fab03cf806bcb8c04fc038cbd76b5`）的 SHA-256 均记录在[夹具清单](../../scripts/check-project.py)中。桥课论述、测量数字与公式含义来自原始 `chapter.typ`；迁移时只把 Typst 数学改写为受限文法（点名序列、显式 `apply`/`sum`、显式乘号，并省去块公式末尾句点），不改写原文事实与自然段顺序。

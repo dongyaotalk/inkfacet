@@ -1,0 +1,905 @@
+{
+  "profile": "chapter-html-input-v1-proposal",
+  "envelope": {
+    "Code": 200,
+    "Error": null,
+    "IsMult": false,
+    "content_path": [
+      "Data",
+      "Data",
+      "Content"
+    ],
+    "CataParaCount": 0
+  },
+  "counts": {
+    "wrappers": 7,
+    "sections": 7,
+    "levels": [
+      1,
+      2,
+      2,
+      3,
+      3,
+      3,
+      2
+    ],
+    "parents": [
+      null,
+      0,
+      0,
+      2,
+      2,
+      2,
+      0
+    ],
+    "paragraphs_per_section": [
+      1,
+      4,
+      3,
+      6,
+      6,
+      4,
+      5
+    ],
+    "paragraphs": 29,
+    "groups": 3,
+    "group_parts": [
+      1,
+      2,
+      1
+    ],
+    "group_section_indices": [
+      1,
+      5,
+      5
+    ],
+    "images": 4,
+    "h4_captions": 3,
+    "h4_empty_placeholders": 3,
+    "h4_total": 6,
+    "logical_anchors": 39,
+    "source_keys": 39,
+    "repeated_sentence_occurrences": 2,
+    "leading_zero_keys": [
+      "008",
+      "011",
+      "02",
+      "024",
+      "026",
+      "031",
+      "04",
+      "05",
+      "06",
+      "07",
+      "08"
+    ],
+    "integer_collision_pairs": [
+      [
+        "07",
+        "7"
+      ]
+    ]
+  },
+  "outline": [
+    {
+      "key": "04",
+      "level": 1,
+      "parent": null,
+      "title": "1 量一块圆石板上的弦",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "07"
+        }
+      ]
+    },
+    {
+      "key": "12",
+      "level": 2,
+      "parent": 0,
+      "title": "2 先定两个测点",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "7"
+        },
+        {
+          "kind": "paragraph",
+          "key": "13"
+        },
+        {
+          "kind": "paragraph",
+          "key": "026"
+        },
+        {
+          "kind": "paragraph",
+          "key": "41"
+        },
+        {
+          "kind": "group",
+          "key": "06"
+        }
+      ]
+    },
+    {
+      "key": "02",
+      "level": 2,
+      "parent": 0,
+      "title": "3 复核半径与跨度",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "9"
+        },
+        {
+          "kind": "paragraph",
+          "key": "22"
+        },
+        {
+          "kind": "paragraph",
+          "key": "105"
+        }
+      ]
+    },
+    {
+      "key": "17",
+      "level": 3,
+      "parent": 2,
+      "title": "3.1 读出圆上的弧与弦",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "011"
+        },
+        {
+          "kind": "paragraph",
+          "key": "14"
+        },
+        {
+          "kind": "paragraph",
+          "key": "30"
+        },
+        {
+          "kind": "paragraph",
+          "key": "52"
+        },
+        {
+          "kind": "paragraph",
+          "key": "68"
+        },
+        {
+          "kind": "paragraph",
+          "key": "77"
+        }
+      ]
+    },
+    {
+      "key": "031",
+      "level": 3,
+      "parent": 2,
+      "title": "3.2 记下两次读数",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "008"
+        },
+        {
+          "kind": "paragraph",
+          "key": "15"
+        },
+        {
+          "kind": "paragraph",
+          "key": "33"
+        },
+        {
+          "kind": "paragraph",
+          "key": "60"
+        },
+        {
+          "kind": "paragraph",
+          "key": "72"
+        },
+        {
+          "kind": "paragraph",
+          "key": "88"
+        }
+      ]
+    },
+    {
+      "key": "08",
+      "level": 3,
+      "parent": 2,
+      "title": "3.3 核对三组表图",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "10"
+        },
+        {
+          "kind": "paragraph",
+          "key": "23"
+        },
+        {
+          "kind": "group",
+          "key": "024"
+        },
+        {
+          "kind": "paragraph",
+          "key": "47"
+        },
+        {
+          "kind": "paragraph",
+          "key": "65"
+        },
+        {
+          "kind": "group",
+          "key": "91"
+        }
+      ]
+    },
+    {
+      "key": "25",
+      "level": 2,
+      "parent": 0,
+      "title": "4 总结与再量一次",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "key": "05"
+        },
+        {
+          "kind": "paragraph",
+          "key": "16"
+        },
+        {
+          "kind": "paragraph",
+          "key": "38"
+        },
+        {
+          "kind": "paragraph",
+          "key": "59"
+        },
+        {
+          "kind": "paragraph",
+          "key": "81"
+        }
+      ]
+    }
+  ],
+  "paragraphs": [
+    {
+      "key": "07",
+      "section": 0,
+      "source_text": "河岸上有一块圆石板，板面画了一个圆。我们先在圆上取两个点，再量两点之间那条直弦的长度。这条直弦有多长？我们把查看、读数与复核依次记下。",
+      "text": "河岸上有一块圆石板，板面画了一个圆。我们先在圆上取两个点，再量两点之间那条直弦的长度。这条直弦有多长？我们把查看、读数与复核依次记下。"
+    },
+    {
+      "key": "7",
+      "section": 1,
+      "source_text": "先在圆石板边上定两个点，点与点之间拉一条细线，线要拉直。",
+      "text": "先在圆石板边上定两个点，点与点之间拉一条细线，线要拉直。"
+    },
+    {
+      "key": "13",
+      "section": 1,
+      "source_text": "线头分别靠在两个点的记号旁，不用重拉板，也不挪动点的位置。",
+      "text": "线头分别靠在两个点的记号旁，不用重拉板，也不挪动点的位置。"
+    },
+    {
+      "key": "026",
+      "section": 1,
+      "source_text": "先记下读数，再复核一次。",
+      "text": "先记下读数，再复核一次。"
+    },
+    {
+      "key": "41",
+      "section": 1,
+      "source_text": "把这次测点画在纸上，得到表 1 的图。图中 chord 是两点之间的弦，span 表示量弦长的位置，写作 &#x5F26;。",
+      "text": "把这次测点画在纸上，得到表 1 的图。图中 chord 是两点之间的弦，span 表示量弦长的位置，写作 弦。"
+    },
+    {
+      "key": "9",
+      "section": 2,
+      "source_text": "圆的半径用直尺从中心量到边上，量三次，取相同的读数。",
+      "text": "圆的半径用直尺从中心量到边上，量三次，取相同的读数。"
+    },
+    {
+      "key": "22",
+      "section": 2,
+      "source_text": "弦的两个端点都在圆上时，半弦、中心到弦的距离与半径互相对应。",
+      "text": "弦的两个端点都在圆上时，半弦、中心到弦的距离与半径互相对应。"
+    },
+    {
+      "key": "105",
+      "section": 2,
+      "source_text": "这一步只记录读数与线的位置，暂不写结论。记录表头写作 \"测点 &amp; 读数\"。",
+      "text": "这一步只记录读数与线的位置，暂不写结论。记录表头写作 \"测点 & 读数\"。"
+    },
+    {
+      "key": "011",
+      "section": 3,
+      "source_text": "沿着圆石板边看过去，先找到板面上两处对着的记号，再把细线从第一个点拉到第二个点。",
+      "text": "沿着圆石板边看过去，先找到板面上两处对着的记号，再把细线从第一个点拉到第二个点。"
+    },
+    {
+      "key": "14",
+      "section": 3,
+      "source_text": "细线经过的地方不要偏斜，线要贴着板面。",
+      "text": "细线经过的地方不要偏斜，线要贴着板面。"
+    },
+    {
+      "key": "30",
+      "section": 3,
+      "source_text": "读尺时让尺边与细线垂直，记下第一个读数与第二个读数，再取它们的差。",
+      "text": "读尺时让尺边与细线垂直，记下第一个读数与第二个读数，再取它们的差。"
+    },
+    {
+      "key": "52",
+      "section": 3,
+      "source_text": "检查线的松紧时，可用手按一次，若线偏了就重新拉直再读。",
+      "text": "检查线的松紧时，可用手按一次，若线偏了就重新拉直再读。"
+    },
+    {
+      "key": "68",
+      "section": 3,
+      "source_text": "把两次的读数写在一个小表上，标出单位厘米，纸边写上测量时的记号。",
+      "text": "把两次的读数写在一个小表上，标出单位厘米，纸边写上测量时的记号。"
+    },
+    {
+      "key": "77",
+      "section": 3,
+      "source_text": "重复检查时让两个点不动，只重新读尺，这样能分清是读数有偏，还是点已经挪动。",
+      "text": "重复检查时让两个点不动，只重新读尺，这样能分清是读数有偏，还是点已经挪动。"
+    },
+    {
+      "key": "008",
+      "section": 4,
+      "source_text": "第一次测量记下 18 厘米，第二次把头一端稍向上挪，记下 16 厘米，两次读数都用同一对点。",
+      "text": "第一次测量记下 18 厘米，第二次把头一端稍向上挪，记下 16 厘米，两次读数都用同一对点。"
+    },
+    {
+      "key": "15",
+      "section": 4,
+      "source_text": "先记下读数，再复核一次。",
+      "text": "先记下读数，再复核一次。"
+    },
+    {
+      "key": "33",
+      "section": 4,
+      "source_text": "把两次结果排在一起，较长的距离对应较平的弦，较短的距离让细线更靠近圆心。",
+      "text": "把两次结果排在一起，较长的距离对应较平的弦，较短的距离让细线更靠近圆心。"
+    },
+    {
+      "key": "60",
+      "section": 4,
+      "source_text": "测量记录里同时写上测量时的直尺与细线，若纸片动了，要用小石标定四角。",
+      "text": "测量记录里同时写上测量时的直尺与细线，若纸片动了，要用小石标定四角。"
+    },
+    {
+      "key": "72",
+      "section": 4,
+      "source_text": "复核者只核对原始读数，不改写读数，有不同就回到测点重测。",
+      "text": "复核者只核对原始读数，不改写读数，有不同就回到测点重测。"
+    },
+    {
+      "key": "88",
+      "section": 4,
+      "source_text": "这里的 check 只是检查的记号，不代替说明，也不改变读数。",
+      "text": "这里的 check 只是检查的记号，不代替说明，也不改变读数。"
+    },
+    {
+      "key": "10",
+      "section": 5,
+      "source_text": "先把前两节的读数放在一起，核对表 2 的两片图，两片图分别画了上片与下片。",
+      "text": "先把前两节的读数放在一起，核对表 2 的两片图，两片图分别画了上片与下片。"
+    },
+    {
+      "key": "23",
+      "section": 5,
+      "source_text": "看表时先读标题，再看上片，最后看下片，两片图的比例相同，位置不同，不能只留一片。",
+      "text": "看表时先读标题，再看上片，最后看下片，两片图的比例相同，位置不同，不能只留一片。"
+    },
+    {
+      "key": "47",
+      "section": 5,
+      "source_text": "表 2 的上片与下片各有不同的角标与色条，依次看，数与记号才对得上。",
+      "text": "表 2 的上片与下片各有不同的角标与色条，依次看，数与记号才对得上。"
+    },
+    {
+      "key": "65",
+      "section": 5,
+      "source_text": "核对完成后，把小图放到表 3，再在纸边写上\"已复核\"三个字。",
+      "text": "核对完成后，把小图放到表 3，再在纸边写上\"已复核\"三个字。"
+    },
+    {
+      "key": "05",
+      "section": 6,
+      "source_text": "把三次记录依次排好，先写测点，再写读数，最后写复核结果。",
+      "text": "把三次记录依次排好，先写测点，再写读数，最后写复核结果。"
+    },
+    {
+      "key": "16",
+      "section": 6,
+      "source_text": "半径、半弦和中心到弦的距离各有位置，只要有一项缺，就回到原处重测。",
+      "text": "半径、半弦和中心到弦的距离各有位置，只要有一项缺，就回到原处重测。"
+    },
+    {
+      "key": "38",
+      "section": 6,
+      "source_text": "最后把四片图放到一起，纸上写上标题，方便下次查找。",
+      "text": "最后把四片图放到一起，纸上写上标题，方便下次查找。"
+    },
+    {
+      "key": "59",
+      "section": 6,
+      "source_text": "如果以后换一把尺，要重新核对刻度，旧读数保留原样，不随换尺改动。",
+      "text": "如果以后换一把尺，要重新核对刻度，旧读数保留原样，不随换尺改动。"
+    },
+    {
+      "key": "81",
+      "section": 6,
+      "source_text": "这段到此为止，下次可以再量新的点与新的弦。",
+      "text": "这段到此为止，下次可以再量新的点与新的弦。"
+    }
+  ],
+  "groups": [
+    {
+      "key": "06",
+      "section": 1,
+      "caption": "表 1 测点与弦线",
+      "part_count": 1,
+      "parts": [
+        {
+          "part": 1,
+          "path": "tables/a.png",
+          "media_type": "image/png",
+          "width": 96,
+          "height": 64,
+          "display_empty": true,
+          "placement_empty": true
+        }
+      ]
+    },
+    {
+      "key": "024",
+      "section": 5,
+      "caption": "表 2 上下片的复核图",
+      "part_count": 2,
+      "parts": [
+        {
+          "part": 1,
+          "path": "tables/b1.jpg",
+          "media_type": "image/jpeg",
+          "width": 128,
+          "height": 80,
+          "display_empty": true,
+          "placement_empty": false
+        },
+        {
+          "part": 2,
+          "path": "tables/b2.jpg",
+          "media_type": "image/jpeg",
+          "width": 128,
+          "height": 96,
+          "display_empty": false,
+          "placement_empty": true
+        }
+      ]
+    },
+    {
+      "key": "91",
+      "section": 5,
+      "caption": "表 3 小图记录",
+      "part_count": 1,
+      "parts": [
+        {
+          "part": 1,
+          "path": "tables/c.png",
+          "media_type": "image/png",
+          "width": 80,
+          "height": 64,
+          "display_empty": false,
+          "placement_empty": false
+        }
+      ]
+    }
+  ],
+  "repeated_sentence": {
+    "text": "先记下读数，再复核一次。",
+    "paragraph_keys": [
+      "026",
+      "15"
+    ]
+  },
+  "content": {
+    "file": "chapter.html",
+    "sha256": "475770f5ba69aade2f5090cbd66d96ed2a986fac4b4163a210d8575c14105e84",
+    "bytes": 5245,
+    "codepoints": 3327,
+    "lines": 66,
+    "newlines": 66,
+    "quotes": 250,
+    "backslashes": 0,
+    "cr": 0,
+    "trailing_lf": true
+  },
+  "json_truth": {
+    "content_value_prefix_bytes": 67,
+    "chapter.json": {
+      "file": "chapter.json",
+      "strict": true,
+      "bytes": 5651,
+      "lf_bytes": 1,
+      "content_value_byte_start": 67,
+      "content_value_byte_end": 5628,
+      "content_value_raw_bytes": 5561,
+      "escaped_quote_count": 250,
+      "escaped_lf_count": 66,
+      "escaped_backslash_count": 0,
+      "raw_lf_in_value": 0,
+      "raw_crlf_in_value": 0,
+      "outside_content_raw_controls": 0
+    },
+    "multiline.txt": {
+      "file": "multiline.txt",
+      "strict": false,
+      "bytes": 5629,
+      "lf_bytes": 23,
+      "content_value_byte_start": 67,
+      "content_value_byte_end": 5606,
+      "content_value_raw_bytes": 5539,
+      "escaped_quote_count": 250,
+      "escaped_lf_count": 44,
+      "raw_lf_in_value": 22,
+      "raw_crlf_in_value": 0,
+      "outside_content_raw_controls": 0,
+      "first_raw_lf_byte_offset": 177,
+      "first_raw_lf_char_offset": 159,
+      "first_raw_lf_line": 1,
+      "first_raw_lf_column": 160,
+      "strict_error_char_offset": 159,
+      "strict_error_message": "Invalid control character at"
+    }
+  },
+  "images": [
+    {
+      "path": "tables/a.png",
+      "format": "png",
+      "media_type": "image/png",
+      "width": 96,
+      "height": 64,
+      "bit_depth": 8,
+      "color_type": 2,
+      "icc": false,
+      "animated": false,
+      "pixels": {
+        "corner": {
+          "at": [
+            8,
+            8
+          ],
+          "rgb": [
+            30,
+            142,
+            62
+          ]
+        },
+        "background": {
+          "at": [
+            48,
+            20
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band": {
+          "at": [
+            48,
+            60
+          ],
+          "rgb": [
+            26,
+            115,
+            232
+          ]
+        },
+        "band_edge_background": {
+          "at": [
+            48,
+            51
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band_edge_color": {
+          "at": [
+            48,
+            52
+          ],
+          "rgb": [
+            26,
+            115,
+            232
+          ]
+        }
+      }
+    },
+    {
+      "path": "tables/b1.jpg",
+      "format": "jpeg",
+      "media_type": "image/jpeg",
+      "width": 128,
+      "height": 80,
+      "bit_depth": 8,
+      "components": 3,
+      "baseline": true,
+      "sampling": "4:4:4",
+      "icc": false,
+      "pixels": {
+        "corner": {
+          "at": [
+            8,
+            8
+          ],
+          "rgb": [
+            242,
+            153,
+            0
+          ]
+        },
+        "background": {
+          "at": [
+            64,
+            40
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band": {
+          "at": [
+            64,
+            76
+          ],
+          "rgb": [
+            179,
+            38,
+            29
+          ]
+        },
+        "band_edge_background": {
+          "at": [
+            64,
+            63
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band_edge_color": {
+          "at": [
+            64,
+            64
+          ],
+          "rgb": [
+            179,
+            38,
+            29
+          ]
+        }
+      }
+    },
+    {
+      "path": "tables/b2.jpg",
+      "format": "jpeg",
+      "media_type": "image/jpeg",
+      "width": 128,
+      "height": 96,
+      "bit_depth": 8,
+      "components": 3,
+      "baseline": true,
+      "sampling": "4:4:4",
+      "icc": false,
+      "pixels": {
+        "corner": {
+          "at": [
+            8,
+            8
+          ],
+          "rgb": [
+            122,
+            31,
+            162
+          ]
+        },
+        "background": {
+          "at": [
+            64,
+            48
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band": {
+          "at": [
+            64,
+            92
+          ],
+          "rgb": [
+            0,
+            121,
+            106
+          ]
+        },
+        "band_edge_background": {
+          "at": [
+            64,
+            79
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band_edge_color": {
+          "at": [
+            64,
+            80
+          ],
+          "rgb": [
+            0,
+            121,
+            106
+          ]
+        }
+      }
+    },
+    {
+      "path": "tables/c.png",
+      "format": "png",
+      "media_type": "image/png",
+      "width": 80,
+      "height": 64,
+      "bit_depth": 8,
+      "color_type": 2,
+      "icc": false,
+      "animated": false,
+      "pixels": {
+        "corner": {
+          "at": [
+            8,
+            8
+          ],
+          "rgb": [
+            197,
+            34,
+            31
+          ]
+        },
+        "background": {
+          "at": [
+            40,
+            24
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band": {
+          "at": [
+            40,
+            60
+          ],
+          "rgb": [
+            249,
+            171,
+            0
+          ]
+        },
+        "band_edge_background": {
+          "at": [
+            40,
+            51
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        },
+        "band_edge_color": {
+          "at": [
+            40,
+            52
+          ],
+          "rgb": [
+            249,
+            171,
+            0
+          ]
+        }
+      }
+    }
+  ],
+  "three_end_expectations": {
+    "paper": {
+      "caption_and_first_part_same_column": true,
+      "later_parts_may_break_to_next_column_or_page": true,
+      "image_scale_proportional_without_crop": true,
+      "group_parts_in_order": [
+        1,
+        2,
+        1
+      ],
+      "groups_keeping_caption_with_first_part": [
+        "06",
+        "024",
+        "91"
+      ],
+      "groups_allowing_breaks_after_part": {
+        "024": [
+          1
+        ]
+      }
+    },
+    "html": {
+      "outline_levels": [
+        1,
+        2,
+        3
+      ],
+      "anchors": 39,
+      "captions": 3,
+      "captions_per_group": 1,
+      "parts_with_alternative_name": 4,
+      "ordered_group_paths": [
+        "tables/a.png",
+        "tables/b1.jpg",
+        "tables/b2.jpg",
+        "tables/c.png"
+      ]
+    },
+    "epub": {
+      "outline_levels": [
+        1,
+        2,
+        3
+      ],
+      "anchors": 39,
+      "captions": 3,
+      "captions_per_group": 1,
+      "parts_with_alternative_name": 4,
+      "ordered_group_paths": [
+        "tables/a.png",
+        "tables/b1.jpg",
+        "tables/b2.jpg",
+        "tables/c.png"
+      ]
+    }
+  },
+  "fonts": {
+    "path": "examples/chapter/InkFacetChapter.otf",
+    "family": "InkFacet Chapter",
+    "missing": []
+  },
+  "excluded_from_negative_fixtures": [
+    "Corrupted or missing resources are constructed in test temporary directories.",
+    "Legacy CLI rejection is baseline evidence, not a permanent negative fixture."
+  ]
+}

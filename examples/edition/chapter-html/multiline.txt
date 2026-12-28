@@ -1,0 +1,23 @@
+{"Code":200,"Error":null,"IsMult":false,"Data":{"Data":{"Content":"<div class=\"ChapterWrap Content\" data-id=\"04\">\n  <h1 class=\"Chapter\">1 量一块圆石板上的弦</h1>
+  <p id=\"07\" anchor=\"\">河岸上有一块圆石板，板面画了一个圆。我们先在圆上取两个点，再量两点之间那条直弦的长度。这条直弦有多长？我们把查看、读数与复核依次记下。</p>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"12\">
+  <h2 class=\"Chapter\">2 先定两个测点</h2>\n  <p id=\"7\" anchor=\"\">先在圆石板边上定两个点，点与点之间拉一条细线，线要拉直。</p>\n  <p id=\"13\" anchor=\"\">线头分别靠在两个点的记号旁，不用重拉板，也不挪动点的位置。</p>
+  <p id=\"026\" anchor=\"\">先记下读数，再复核一次。</p>\n  <p id=\"41\" anchor=\"\">把这次测点画在纸上，得到表 1 的图。图中 chord 是两点之间的弦，span 表示量弦长的位置，写作 &#x5F26;。</p>\n  <div role=\"section\" class=\"section figure-center\" id=\"06\" anchor=\"\">
+    <h4 role=\"figure\" class=\"figure tc\">表 1 测点与弦线</h4>\n    <h4 role=\"figure\" class=\"figure tc\"/>\n    <div data-image=\"true\"><img src=\"\" data-src=\"tables/a.png\" type=\"table\" display=\"\" placement=\"\"/></div>
+  </div>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"02\">
+  <h2 class=\"Chapter\">3 复核半径与跨度</h2>\n  <p id=\"9\" anchor=\"\">圆的半径用直尺从中心量到边上，量三次，取相同的读数。</p>\n  <p id=\"22\" anchor=\"\">弦的两个端点都在圆上时，半弦、中心到弦的距离与半径互相对应。</p>
+  <p id=\"105\" anchor=\"\">这一步只记录读数与线的位置，暂不写结论。记录表头写作 \"测点 &amp; 读数\"。</p>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"17\">
+  <h3 class=\"Chapter\">3.1 读出圆上的弧与弦</h3>\n  <p id=\"011\" anchor=\"\">沿着圆石板边看过去，先找到板面上两处对着的记号，再把细线从第一个点拉到第二个点。</p>\n  <p id=\"14\" anchor=\"\">细线经过的地方不要偏斜，线要贴着板面。</p>
+  <p id=\"30\" anchor=\"\">读尺时让尺边与细线垂直，记下第一个读数与第二个读数，再取它们的差。</p>\n  <p id=\"52\" anchor=\"\">检查线的松紧时，可用手按一次，若线偏了就重新拉直再读。</p>\n  <p id=\"68\" anchor=\"\">把两次的读数写在一个小表上，标出单位厘米，纸边写上测量时的记号。</p>
+  <p id=\"77\" anchor=\"\">重复检查时让两个点不动，只重新读尺，这样能分清是读数有偏，还是点已经挪动。</p>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"031\">
+  <h3 class=\"Chapter\">3.2 记下两次读数</h3>\n  <p id=\"008\" anchor=\"\">第一次测量记下 18 厘米，第二次把头一端稍向上挪，记下 16 厘米，两次读数都用同一对点。</p>\n  <p id=\"15\" anchor=\"\">先记下读数，再复核一次。</p>
+  <p id=\"33\" anchor=\"\">把两次结果排在一起，较长的距离对应较平的弦，较短的距离让细线更靠近圆心。</p>\n  <p id=\"60\" anchor=\"\">测量记录里同时写上测量时的直尺与细线，若纸片动了，要用小石标定四角。</p>\n  <p id=\"72\" anchor=\"\">复核者只核对原始读数，不改写读数，有不同就回到测点重测。</p>
+  <p id=\"88\" anchor=\"\">这里的 check 只是检查的记号，不代替说明，也不改变读数。</p>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"08\">
+  <h3 class=\"Chapter\">3.3 核对三组表图</h3>\n  <p id=\"10\" anchor=\"\">先把前两节的读数放在一起，核对表 2 的两片图，两片图分别画了上片与下片。</p>\n  <p id=\"23\" anchor=\"\">看表时先读标题，再看上片，最后看下片，两片图的比例相同，位置不同，不能只留一片。</p>
+  <div role=\"section\" class=\"section figure-center\" id=\"024\" anchor=\"\">\n    <h4 role=\"figure\" class=\"figure tc\">表 2 上下片的复核图</h4>\n    <h4 role=\"figure\" class=\"figure tc\"/>
+    <div data-image=\"true\"><img src=\"\" data-src=\"tables/b1.jpg\" type=\"table\" display=\"\"/></div>\n    <div data-image=\"true\"><img src=\"\" data-src=\"tables/b2.jpg\" type=\"table\" placement=\"\"/></div>\n  </div>
+  <p id=\"47\" anchor=\"\">表 2 的上片与下片各有不同的角标与色条，依次看，数与记号才对得上。</p>\n  <p id=\"65\" anchor=\"\">核对完成后，把小图放到表 3，再在纸边写上\"已复核\"三个字。</p>\n  <div role=\"section\" class=\"section figure-center\" id=\"91\" anchor=\"\">
+    <h4 role=\"figure\" class=\"figure tc\">表 3 小图记录</h4>\n    <h4 role=\"figure\" class=\"figure tc\"/>\n    <div data-image=\"true\"><img src=\"\" data-src=\"tables/c.png\" type=\"table\"/></div>
+  </div>\n</div>\n<div class=\"ChapterWrap Content\" data-id=\"25\">
+  <h2 class=\"Chapter\">4 总结与再量一次</h2>\n  <p id=\"05\" anchor=\"\">把三次记录依次排好，先写测点，再写读数，最后写复核结果。</p>\n  <p id=\"16\" anchor=\"\">半径、半弦和中心到弦的距离各有位置，只要有一项缺，就回到原处重测。</p>
+  <p id=\"38\" anchor=\"\">最后把四片图放到一起，纸上写上标题，方便下次查找。</p>\n  <p id=\"59\" anchor=\"\">如果以后换一把尺，要重新核对刻度，旧读数保留原样，不随换尺改动。</p>\n  <p id=\"81\" anchor=\"\">这段到此为止，下次可以再量新的点与新的弦。</p>
+</div>\n","CataParaCount":0}}}
