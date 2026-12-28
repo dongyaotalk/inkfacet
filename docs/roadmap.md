@@ -46,3 +46,9 @@ Stable releases and tags follow SemVer: Cargo version `0.1.0` pairs with Git tag
 
 ### Post-preview: bounded static JPEG resources
 The print importer and edition CLI accept unprofiled 8-bit baseline/progressive grayscale and three-component JPEGs, independently of the published v0.1.0 tag. Host validation, actual HTML/EPUB media types and the narrower PNG-only APIs are documented in [sampling](decisions/0010-sampling.md) and [EPUB resource delivery](decisions/0019-epub3-edition.md). This adds neither a JPEG encoder nor general raster/vector support.
+
+### Post-preview: bounded dashed and dotted strokes
+
+Scene, importer and CPU support bounded solid-color shape strokes with odd/even dash arrays, phase, zero-length dots and cap/join semantics. [Geometry tests](../crates/render-cpu/tests/geometry.rs), [two-scale seams](../crates/render-cpu/tests/seams.rs), [Typst import tests](../crates/import-typst/tests/import.rs) and the isolated [reference comparison](../tools/reference/src/profile.rs) cover visible intervals, blank ranges, text-index isolation, a page-wide expansion budget and exact four-way reassembly. [Decision 0020](decisions/0020-dashed-strokes.md) records the checked limits and comparison with Typst 0.15.1. Gradients and broader shape paint support remain separate work.
+
+中文：T30 已支持形状有界虚线、点线、奇偶间隔和相位，保持原实线调用、分块接缝与文字索引。渐变和其他绘制能力不在本项范围，v0.1.0 发布内容不变。

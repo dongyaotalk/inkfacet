@@ -391,7 +391,6 @@ fn limits_charge_before_copying() {
 fn unsupported_visible_objects_abort_the_selected_page() {
     for (code, feature) in [
         ("#rect(fill: gradient.linear(red, blue))", "gradient"),
-        ("#line(stroke: (dash: \"dashed\"))", "dashed stroke"),
         ("#text(stroke: 1pt)[X]", "text stroke"),
         (
             r#"#image(bytes("<svg xmlns='http://www.w3.org/2000/svg' width='5' height='5'/>"),format:"svg")"#,
@@ -490,4 +489,85 @@ fn embedded_pdf_is_an_explicit_error() {
         ),
         "{err}"
     );
+}
+
+#[test]
+fn typst_dashes_keep_owned_normalized_patterns_and_text_index_excludes_ink() {
+    let doc = fixture(
+        r#"#set page(width: 100pt, height: 100pt, margin: 0pt)
+#place(top+left,dx:10pt,dy:10pt,line(length:70pt,stroke:(thickness:2pt,dash:"dashed")))
+#place(top+left,dx:10pt,dy:30pt,line(length:70pt,stroke:(thickness:3pt,dash:"dotted",cap:"round")))
+#place(top+left,dx:10pt,dy:50pt,line(length:70pt,stroke:(thickness:4pt,dash:(array:(0pt,6pt,4pt),phase:-3pt),cap:"square",join:"bevel")))
+#place(top+left,dx:10pt,dy:70pt,line(length:70pt,stroke:2pt))
+#place(top+left,dx:10pt,dy:80pt)[abc]"#,
+    );
+    let indexed = doc.page_text(1).unwrap();
+    assert_eq!(indexed.text(), "abc");
+    assert!(indexed.hit_test((14., 10.)).unwrap().is_none());
+    assert!(indexed.hit_test((20., 50.)).unwrap().is_none());
+    let page = doc.import(1, Default::default()).unwrap();
+    fn visit<'a>(
+        items: &'a [Item],
+        patterns: &mut Vec<&'a inkfacet_scene::Dash>,
+        solids: &mut usize,
+    ) {
+        for item in items {
+            match item {
+                Item::Group { items, .. } | Item::Clip(_, items) => visit(items, patterns, solids),
+                Item::DashedStroke(_, _, _, dash) => patterns.push(dash),
+                Item::StyledStroke(..) => *solids += 1,
+                _ => {}
+            }
+        }
+    }
+    let mut patterns = Vec::new();
+    let mut solids = 0;
+    visit(&page.scene.items, &mut patterns, &mut solids);
+    assert_eq!(solids, 1);
+    assert_eq!(patterns.len(), 3);
+    assert_eq!(patterns[0].intervals(), &[3., 3.]);
+    assert_eq!(patterns[1].intervals(), &[3., 2.]); // Typst resolves "dot" to line thickness
+    assert_eq!(patterns[2].intervals(), &[0., 6., 4., 0., 6., 4.]);
+    assert_eq!(patterns[2].phase(), 17.);
+    let prepared = PreparedPage::new(&page.scene).unwrap();
+    for scale in [1.25, 2.] {
+        let r = prepared
+            .render(Request {
+                scale,
+                ..Default::default()
+            })
+            .unwrap();
+        let at = |x: f32, y: f32| pixel(&r, (x * scale) as u32, (y * scale) as u32);
+        assert_eq!(at(11., 10.), [0, 0, 0, 255]);
+        assert_eq!(at(14., 10.), [255; 4]);
+        assert_eq!(at(40., 70.), [0, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn typst_rejects_invalid_dashes_instead_of_falling_back_to_solid() {
+    for array in [
+        "()",
+        "(0pt,0pt)",
+        "(1pt,-1pt)",
+        "(0.000001pt,0.000001pt)",
+        "(1pt,)*65",
+    ] {
+        let src = format!("#line(length:40pt,stroke:(dash: {array}))");
+        let doc = fixture(&src);
+        let err = doc
+            .import(1, Default::default())
+            .err()
+            .expect("invalid dash accepted");
+        assert!(
+            matches!(
+                err,
+                Error::Import {
+                    problem: Problem::Unsupported(_),
+                    ..
+                }
+            ),
+            "{err}"
+        );
+    }
 }

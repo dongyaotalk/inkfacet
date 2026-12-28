@@ -270,6 +270,7 @@ impl PreparedPage {
                 let mut state = DrawContext {
                     observe: observer,
                     cursor: &mut cursor,
+                    index: &index,
                     parent_indexed: false,
                     full_ts: scale,
                     tile: (area.x, area.y),
@@ -316,6 +317,7 @@ fn bounds(shape: &tiny_skia::Path, ts: Transform) -> Result<tiny_skia::Rect, Err
 struct DrawContext<'a, 'b> {
     observe: &'a mut dyn FnMut(Surface, u32, u32),
     cursor: &'a mut index::Cursor<'b>,
+    index: &'b index::Index,
     parent_indexed: bool,
     full_ts: Transform,
     tile: (u32, u32),
@@ -385,6 +387,17 @@ fn draw(
                         t,
                         mask,
                     );
+                }
+            }
+            Command::DashedStroke(command) => {
+                match state.index.dash_draw(command.id) {
+                    Some(prepare::DashDraw::Outline(shape)) => {
+                        canvas.fill_path(shape, &paint(command.color), FillRule::Winding, ts, mask);
+                    }
+                    Some(prepare::DashDraw::Hairline(shape)) => {
+                        canvas.stroke_path(shape, &paint(command.color), &command.stroke, ts, mask);
+                    }
+                    None => {} // independently proved blank during preflight
                 }
             }
             Command::Stroke(shape, color, stroke) => {

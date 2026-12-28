@@ -9,7 +9,7 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(super) struct Index(Vec<Entry>);
+pub(super) struct Index(Vec<Entry>, Vec<Option<prepare::DashDraw>>);
 
 pub(super) fn enabled(items: &[Command], parent_indexed: bool) -> bool {
     parent_indexed || items.len() >= 32
@@ -18,7 +18,7 @@ pub(super) fn enabled(items: &[Command], parent_indexed: bool) -> bool {
 impl Index {
     pub fn checked(items: &[Command], scale: Transform) -> Result<Self, Error> {
         let mut index = Self::default();
-        index.visit(items, scale, 0., false)?;
+        index.visit(items, scale, 0., false, &mut 0)?;
         Ok(index)
     }
 
@@ -28,6 +28,7 @@ impl Index {
         ts: Transform,
         error: f32,
         parent_indexed: bool,
+        dash_work: &mut usize,
     ) -> Result<Option<tiny_skia::Rect>, Error> {
         // Small lists already have cheap sequential traversal. A long list
         // indexes all descendants to skip entire groups, including their masks.
@@ -50,7 +51,7 @@ impl Index {
                     if !t.is_valid() || !det.is_finite() || det == 0. {
                         return Err(Error::Geometry);
                     }
-                    let child = self.visit(children, t, error + slack(t), indexed)?;
+                    let child = self.visit(children, t, error + slack(t), indexed, dash_work)?;
                     if !indexed {
                         continue;
                     }
@@ -66,6 +67,29 @@ impl Index {
                     rounding += slack(t);
                     bounds(&glyph.shape, t)?
                 }
+                Command::DashedStroke(command) => {
+                    let (sx, sy) = ts.get_scale();
+                    let extent = command.stroke.width * sx.max(sy) * command.stroke.miter_limit;
+                    if !extent.is_finite() || extent > 16777216. {
+                        return Err(Error::Geometry);
+                    }
+                    pad = extent * 2.;
+                    let original = bounds(&command.original, ts)?;
+                    let expanded = command.path.expanded(&command.stroke, ts, dash_work)?;
+                    let rect = if let Some(ref draw) = expanded {
+                        original
+                            .join(&bounds(draw.shape(), ts)?)
+                            .ok_or(Error::Geometry)?
+                    } else {
+                        original
+                    };
+                    // Traversal order is fixed; IDs are assigned in preparation order.
+                    if command.id != self.1.len() {
+                        return Err(Error::Geometry);
+                    }
+                    self.1.push(expanded);
+                    rect
+                }
                 Command::Stroke(shape, _, style) => {
                     let (sx, sy) = ts.get_scale();
                     let extent = style.width * sx.max(sy) * style.miter_limit;
@@ -77,7 +101,7 @@ impl Index {
                     bounds(shape, ts)?
                 }
                 Command::Clip(shape, _, children) => {
-                    self.visit(children, ts, error, indexed)?;
+                    self.visit(children, ts, error, indexed, dash_work)?;
                     bounds(shape, ts)?
                 }
                 Command::Image(src, placement, _) => {
@@ -124,6 +148,10 @@ impl Index {
             }
         }
         Ok(combined)
+    }
+
+    pub fn dash_draw(&self, id: usize) -> Option<&prepare::DashDraw> {
+        self.1[id].as_ref()
     }
 
     pub fn cursor(&self, area: inkfacet_scene::Region) -> Cursor<'_> {

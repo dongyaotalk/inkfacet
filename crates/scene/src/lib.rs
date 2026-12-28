@@ -47,6 +47,67 @@ pub struct StrokeStyle {
     pub miter_limit: f32,
 }
 
+/// A bounded, owned dash pattern in local page units. Zero on-intervals
+/// are retained for round and square dot caps. An odd list repeats once.
+#[derive(Clone, Debug)]
+pub struct Dash {
+    intervals: Vec<f32>,
+    phase: f32,
+    period: f32,
+}
+
+impl Dash {
+    pub const MAX_INTERVALS: usize = 64;
+    pub const MIN_INTERVAL: f32 = 1. / 1024.;
+    pub const MIN_PERIOD: f32 = 1. / 64.;
+    pub const MAX_PERIOD: f32 = 1_000_000.;
+
+    pub fn new(intervals: &[f32], phase: f32) -> Result<Self, Error> {
+        let len = intervals.len();
+        let n = len
+            .checked_mul(1 + len % 2)
+            .ok_or(Error::Dash("invalid or excessive intervals or phase"))?;
+        if len == 0
+            || n > Self::MAX_INTERVALS
+            || !phase.is_finite()
+            || intervals
+                .iter()
+                .any(|&v| !v.is_finite() || v < 0. || (v > 0. && v < Self::MIN_INTERVAL))
+        {
+            return Err(Error::Dash("invalid or excessive intervals or phase"));
+        }
+        let intervals: Vec<_> = intervals.iter().copied().cycle().take(n).collect();
+        // Use the backend's f32 sum so its interval boundaries agree.
+        let period: f32 = intervals.iter().sum();
+        let shortest = intervals
+            .iter()
+            .copied()
+            .filter(|v| *v > 0.)
+            .fold(f32::INFINITY, f32::min);
+        if !(Self::MIN_PERIOD..=Self::MAX_PERIOD).contains(&period)
+            || period > shortest * 1_048_576.
+        {
+            return Err(Error::Dash("invalid or excessive intervals or phase"));
+        }
+        let phase = phase.rem_euclid(period);
+        let phase = if phase == period { 0. } else { phase };
+        Ok(Self {
+            intervals,
+            phase,
+            period,
+        })
+    }
+    pub fn intervals(&self) -> &[f32] {
+        &self.intervals
+    }
+    pub fn phase(&self) -> f32 {
+        self.phase
+    }
+    pub fn period(&self) -> f32 {
+        self.period
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Path {
     Curve { segments: Vec<Segment>, rule: Rule },
@@ -67,6 +128,7 @@ pub enum Item {
         items: Vec<Item>,
     },
     StyledStroke(Path, Color, StrokeStyle),
+    DashedStroke(Path, Color, StrokeStyle, Dash),
     Fill(Path, Color),
     Stroke(Path, Color, f32),
     Clip(Path, Vec<Item>),
@@ -143,6 +205,7 @@ impl Default for Request {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Geometry,
+    Dash(&'static str),
     InvalidRegion,
     PixelBudget { requested: u64, limit: u64 },
     SurfaceBudget { requested: u64, limit: u64 },
@@ -161,6 +224,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Geometry => write!(f, "invalid geometry, page dimensions or scale"),
+            Self::Dash(reason) => write!(f, "dashed stroke: {reason}"),
             Self::InvalidRegion => write!(f, "empty or out-of-bounds region"),
             Self::PixelBudget { requested, limit } => {
                 write!(f, "target needs {requested} pixels, limit is {limit}")
@@ -263,6 +327,47 @@ mod tests {
                 ..Request::default()
             };
             assert_eq!(request.target((10.0, 10.0)), Err(Error::InvalidRegion));
+        }
+    }
+}
+
+#[cfg(test)]
+mod dash_tests {
+    use super::*;
+
+    #[test]
+    fn normalization_keeps_zero_dots_and_wraps_phase() {
+        let dash = Dash::new(&[0., 4., 8.], -3.).unwrap();
+        assert_eq!(dash.intervals(), &[0., 4., 8., 0., 4., 8.]);
+        assert_eq!(dash.period(), 24.);
+        assert_eq!(dash.phase(), 21.);
+        let dash = Dash::new(&[5.], 1_000_000.).unwrap();
+        assert_eq!(dash.intervals(), &[5., 5.]);
+        assert_eq!(dash.phase(), 0.);
+        assert_eq!(Dash::new(&[1.; 64], 0.).unwrap().intervals().len(), 64);
+    }
+
+    #[test]
+    fn rejects_invalid_or_unrepresentable_dash_intervals() {
+        for values in [
+            &[][..],
+            &[0., 0.],
+            &[1., -1.],
+            &[f32::NAN, 2.],
+            &[1., f32::INFINITY],
+            &[0.00001, 0.00001],
+            &[1., 1e30],
+            &[0.001, 10_000.],
+            &[1.; 33],
+            &[1.; 65],
+        ] {
+            assert!(
+                matches!(Dash::new(values, 0.), Err(Error::Dash(_))),
+                "{values:?}"
+            );
+        }
+        for phase in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(Dash::new(&[2., 3.], phase).is_err());
         }
     }
 }
