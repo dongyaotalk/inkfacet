@@ -1274,7 +1274,8 @@ fn book_epub_counts_toward_cumulative_output_bytes() {
 #[test]
 fn book_keeps_one_original_jpeg_for_repeated_figures() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let bytes=STANDARD.decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAMABgBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAABwj/xAAYEAEAAwEAAAAAAAAAAAAAAAAACEWEw//aAAgBAQAAPwCUxnIqn0chmpgZyKp9HIZv/9k=").unwrap();
+    let jpeg_base64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAMABgBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAABwj/xAAYEAEAAwEAAAAAAAAAAAAAAAAACEWEw//aAAgBAQAAPwCUxnIqn0chmpgZyKp9HIZv/9k=";
+    let bytes = STANDARD.decode(jpeg_base64).unwrap();
     let p = Project::new();
     fs::write(p.0.join("images/gray.jpg"), &bytes).unwrap();
     p.source(
@@ -1310,11 +1311,8 @@ fn book_keeps_one_original_jpeg_for_repeated_figures() {
     assert_eq!(epub.windows(bytes.len()).filter(|w| *w == bytes).count(), 1);
     let html = fs::read_to_string(book.join("index.html")).unwrap();
     assert_eq!(
-        html.matches(&format!(
-            "data:image/jpeg;base64,{}",
-            STANDARD.encode(bytes)
-        ))
-        .count(),
+        html.matches(&format!("data:image/jpeg;base64,{jpeg_base64}"))
+            .count(),
         2
     );
     assert!(book.join("manifest.tsv").is_file());
