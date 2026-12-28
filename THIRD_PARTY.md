@@ -89,3 +89,5 @@ FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+The CLI's JPEG validation pass uses the already locked [zune-jpeg](https://crates.io/crates/zune-jpeg) 0.5.17 and [zune-core](https://crates.io/crates/zune-core) 0.5.5 (MIT OR Apache-2.0 OR Zlib). The JPEG test cards are original synthetic color fields encoded using libjpeg-turbo `cjpeg` and ImageMagick (four-component variant). Neither tool nor third-party photographs are distributed.

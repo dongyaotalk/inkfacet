@@ -2090,3 +2090,27 @@ impl LocatedSlice for inkfacet_content::Located {
         node.text.get(self.range.start..self.range.end)
     }
 }
+
+#[test]
+fn mixed_html_stays_attribute_safe_and_rejects_media_path_disagreement() {
+    use inkfacet_content::{EmbeddedImage, emit_html_with_images};
+    let payload = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAMABgBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAABwj/xAAYEAEAAwEAAAAAAAAAAAAAAAAACEWEw//aAAgBAQAAPwCUxnIqn0chmpgZyKp9HIZv/9k="; // Original grayscale cjpeg split-field fixture.
+    assert!(EmbeddedImage::jpeg_from_base64(format!("{payload}\"")).is_err());
+    assert!(EmbeddedImage::jpeg_from_base64("iVBORw0KGgoAAAANSUhE".into()).is_err());
+    let doc = parse("## Title {#title}\n\n![Plate](img.JpEg) {#plate}\n").unwrap();
+    let image = || EmbeddedImage::jpeg_from_base64(payload.into()).unwrap();
+    let mut map = HashMap::new();
+    map.insert(ImagePath::new("img.JpEg").unwrap(), image());
+    let emit = |d: &Document, m: &HashMap<_, _>, n| {
+        emit_html_with_images(d, &Theme::default(), &LayoutProfile::web(400), m, n)
+    };
+    let html = emit(&doc, &map, usize::MAX).unwrap().source;
+    assert!(html.contains(&format!("data:image/jpeg;base64,{payload}")));
+    assert!(emit(&doc, &map, html.len() - 1).is_err());
+    let wrong = parse("## Title {#title}\n\n![Plate](img.png) {#plate}\n").unwrap();
+    map.insert(ImagePath::new("img.png").unwrap(), image());
+    assert!(matches!(
+        emit(&wrong, &map, usize::MAX),
+        Err(EditionError::InvalidResource { .. })
+    ));
+}

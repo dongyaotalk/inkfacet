@@ -969,3 +969,40 @@ impl LocatedSlice for inkfacet_content::Located {
         node.text.get(self.range.start..self.range.end)
     }
 }
+
+#[test]
+fn jpeg_resource_invokes_the_host_policy_on_the_original_snapshot() {
+    use inkfacet_import_typst::jpeg_dimensions;
+    // Original cjpeg grayscale split-field fixture. content itself has no codec dependency.
+    let hex = "ffd8ffe000104a46494600010100000100010000ffdb0043000201010101010201010102020202020403020202020504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affc0000b08000c001801011100ffc4001500010100000000000000000000000000000708ffc40018100100030100000000000000000000000000084584c3ffda0008010100003f0094c6722a9f47219a9819c8aa7d1c866fffd9";
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let path = ImagePath::new("plate.JPEG").unwrap();
+    assert!(EpubResource::png(path.clone(), MARK_PNG.to_vec()).is_err());
+    let image = EpubResource::jpeg(path.clone(), bytes.clone(), jpeg_dimensions).unwrap();
+    assert_eq!(image.media_type(), "image/jpeg");
+    assert_eq!(image.bytes(), bytes);
+    assert!(
+        EpubResource::jpeg(
+            ImagePath::new("plate.png").unwrap(),
+            bytes.clone(),
+            jpeg_dimensions
+        )
+        .is_err()
+    );
+    let mut icc = bytes.clone();
+    icc.splice(
+        2..2,
+        [
+            255, 226, 0, 16, b'I', b'C', b'C', b'_', b'P', b'R', b'O', b'F', b'I', b'L', b'E', 0,
+            1, 1,
+        ],
+    );
+    assert!(EpubResource::jpeg(path, icc, jpeg_dimensions).is_err());
+    let doc = parse("## Title {#title}\n\n![Photo](plate.JPEG) {#photo}\n").unwrap();
+    let epub = emit_epub(&doc, &metadata("jpeg"), &Theme::default(), &[image]).unwrap();
+    assert!(epub.bytes.windows(bytes.len()).any(|b| b == bytes));
+    assert!(epub.bytes.windows(10).any(|b| b == b"image/jpeg"));
+}

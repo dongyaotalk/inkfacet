@@ -222,9 +222,16 @@ def validate_package(path: Path) -> dict[str, object]:
         require(media_by_path[content_target] == "application/xhtml+xml", "content media type is wrong")
         for target, media in media_by_path.items():
             if target not in (nav_target, content_target):
-                require(media == "image/png" and target.startswith("EPUB/images/"),
+                require(media in ("image/png", "image/jpeg") and target.startswith("EPUB/images/"),
                         f"unexpected manifest resource {target} ({media})")
-                require(archive.read(target).startswith(PNG_SIGNATURE), f"{target}: not a PNG file")
+                payload = archive.read(target)
+                if media == "image/jpeg":
+                    require(target.lower().endswith((".jpg", ".jpeg")) and
+                            payload.startswith(b"\xff\xd8\xff") and payload.endswith(b"\xff\xd9"),
+                            f"{target}: JPEG media mismatch")
+                else:
+                    require(not target.lower().endswith((".jpg", ".jpeg")) and payload.startswith(PNG_SIGNATURE),
+                            f"{target}: PNG media mismatch")
 
         spine = package.find(q(OPF_NS, "spine"))
         require(spine is not None, "package is missing spine")
@@ -289,7 +296,7 @@ def validate_package(path: Path) -> dict[str, object]:
                         and ":" not in src, f"unsafe image source {src}")
                 target = posixpath.normpath(posixpath.join("EPUB", src))
                 require(target in manifest_by_path, f"image source is not in manifest: {src}")
-                require(media_by_path[target] == "image/png", f"image source is not PNG: {src}")
+                require(media_by_path[target] in ("image/png", "image/jpeg"), f"invalid image media: {src}")
                 image_sources.add(target)
         manifest_images = {
             target for target in manifest_by_path if target not in (nav_target, content_target)

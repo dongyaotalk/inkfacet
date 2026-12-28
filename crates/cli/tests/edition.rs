@@ -870,7 +870,7 @@ fn rejects_invalid_content_and_missing_or_escaping_assets() {
         );
     }
     p.fail_with(
-        &SOURCE.replace("mark.png", "mark.jpg"),
+        &SOURCE.replace("mark.png", "mark.webp"),
         &[],
         3,
         "expected a .png",
@@ -1555,4 +1555,71 @@ fn epub_delivery_reuses_input_and_resource_budgets() {
         assert_eq!(fs::read(p.0.join("book.md")).unwrap(), SOURCE.as_bytes());
         p.assert_clean();
     }
+}
+
+// The same original split-field card as the import tests, encoded independently by cjpeg.
+#[test]
+fn mixed_media_and_nonselected_jpeg_are_checked_before_publication() {
+    let p = Project::new();
+    let original=STANDARD.decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wgARCAAMABgDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABgf/xAAWAQEBAQAAAAAAAAAAAAAAAAAICQf/2gAMAwEAAhADEAAAAZTlbeMpQ9mUoe6ZNehBlKHsylD3/8QAFhABAQEAAAAAAAAAAAAAAAAABhAA/9oACAEBAAEFAsiqKf/EABkRAAIDAQAAAAAAAAAAAAAAAAcQRYPDAP/aAAgBAwEBPwHjvHW5M7x1uS//xAAZEQACAwEAAAAAAAAAAAAAAAAIEEWDwwD/2gAIAQIBAT8B4eZOnVjzJ06r/8QAGBAAAwEBAAAAAAAAAAAAAAAAAxCCwQD/2gAIAQEABj8C4NYw1i//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAE/IVEf/9oADAMBAAIAAwAAABAAAD//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EFVf/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAgEBPxBGf//EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEAAT8QQj//2Q==").unwrap();
+    let src = "## 第一节 弦长 {#photos}\n\n![弦长与半径](images/Card.JPEG) {#photo}\n\n![弦长与半径](images/mark.png) {#marker}\n";
+    let font = chapter_font_dir();
+    let img = p.0.join("images/Card.JPEG");
+    fs::write(&img, &original).unwrap();
+    p.source(src);
+    let flags = [
+        "--font-dir",
+        font.to_str().unwrap(),
+        "--body-font",
+        "InkFacet Chapter",
+        "--epub",
+        "mixed.epub",
+        "--epub-id",
+        "urn:inkfacet:test:jpeg",
+        "--epub-language",
+        "zh-CN",
+        "--epub-modified",
+        "2026-01-01T00:00:00Z",
+    ];
+    let out = p.edition("mixed.html", "paper.png", &flags);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let html = fs::read_to_string(p.0.join("mixed.html")).unwrap();
+    assert!(
+        html.contains(&format!(
+            "data:image/jpeg;base64,{}",
+            STANDARD.encode(&original)
+        )) && html.contains("data:image/png;base64,")
+    );
+    let epub = fs::read(p.0.join("mixed.epub")).unwrap();
+    assert!(epub.windows(original.len()).any(|w| w == original));
+    assert!(epub.windows(10).any(|w| w == b"image/jpeg"));
+    let multi = format!(
+        "## First {{#first}}\n\n{}{}",
+        (0..100)
+            .map(|i| format!("Paragraph {i}. {{#p-{i}}}\n\n"))
+            .collect::<String>(),
+        src
+    );
+    p.source(&multi);
+    fs::write(&img, &original[..original.len() - 2]).unwrap();
+    let out = p.edition("not.html", "not.png", &["--page", "1"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("JPEG"));
+    assert!(!p.0.join("not.html").exists());
+    fs::write(&img, include_bytes!("../../../examples/mark.png")).unwrap();
+    p.fail_with(src, &[], 3, "JPEG signature");
+    fs::write(p.0.join("images/mark.png"), &original).unwrap();
+    p.fail_with(SOURCE, &[], 3, "PNG signature");
+    fs::write(&img, &original).unwrap();
+    let only = "## First {#first}\n\n![A](images/Card.JPEG) {#a}\n\n![B](images/Card.JPEG) {#b}\n";
+    p.fail_with(
+        only,
+        &["--max-resource-bytes", "1151"],
+        3,
+        "JPEG resource bytes",
+    );
 }

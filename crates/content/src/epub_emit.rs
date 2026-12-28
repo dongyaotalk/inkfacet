@@ -29,7 +29,7 @@ pub struct EpubMetadata {
     pub modified: String,
 }
 
-/// A validated, controlled static PNG resource for an EPUB package.
+/// A controlled static image resource for an EPUB package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EpubResource {
     path: ImagePath,
@@ -40,15 +40,22 @@ pub struct EpubResource {
 impl EpubResource {
     /// Construct a controlled static PNG resource with an explicit media type.
     ///
-    /// Only `image/png` is supported in this edition. The bytes are validated as
+    /// This backwards-compatible constructor is PNG-only; use `jpeg` with the host validator for JPEG. The bytes are validated as
     /// a complete static PNG with valid chunk CRCs before this constructor
-    /// succeeds; JPEG support is outside this task.
+    /// succeeds.
     pub fn new(path: ImagePath, media_type: &str, bytes: Vec<u8>) -> Result<Self, EditionError> {
         if media_type != "image/png" {
             return Err(EditionError::InvalidResource {
                 path,
-                message: "only image/png resources are supported",
+                message: "PNG constructor requires image/png; pass verified JPEGs to EpubResource::jpeg",
             });
+        }
+        // Preserve the legacy PNG API, but never package PNG bytes under a
+        // recognized JPEG filename. Media detection is not extension-only.
+        if path.as_str().rsplit_once('.').is_some_and(|(_, suffix)| {
+            suffix.eq_ignore_ascii_case("jpg") || suffix.eq_ignore_ascii_case("jpeg")
+        }) {
+            return Err(invalid_resource(&path, "PNG bytes under a JPEG filename"));
         }
         validate_png(&path, &bytes)?;
         Ok(Self {
@@ -61,6 +68,33 @@ impl EpubResource {
     /// Construct a validated static PNG resource.
     pub fn png(path: ImagePath, bytes: Vec<u8>) -> Result<Self, EditionError> {
         Self::new(path, "image/png", bytes)
+    }
+
+    /// Construct a JPEG from the same original bytes the host has decoded.
+    /// The callback must verify the supported marker/frame/profile policy
+    /// against this actual slice (not a filename or a separately opened file).
+    /// This content-only crate deliberately does not depend on an image decoder.
+    pub fn jpeg(
+        path: ImagePath,
+        bytes: Vec<u8>,
+        inspect: impl FnOnce(&[u8]) -> Result<(u32, u32), &'static str>,
+    ) -> Result<Self, EditionError> {
+        let suffix = path.as_str().rsplit('.').next().unwrap_or_default();
+        if !(suffix.eq_ignore_ascii_case("jpg") || suffix.eq_ignore_ascii_case("jpeg"))
+            || !bytes.starts_with(&[0xff, 0xd8, 0xff])
+            || !bytes.ends_with(&[0xff, 0xd9])
+        {
+            return Err(invalid_resource(&path, "JPEG name or envelope mismatch"));
+        }
+        let (w, h) = inspect(&bytes).map_err(|msg| invalid_resource(&path, msg))?;
+        if w == 0 || h == 0 {
+            return Err(invalid_resource(&path, "zero JPEG dimensions"));
+        }
+        Ok(Self {
+            path,
+            media_type: "image/jpeg",
+            bytes,
+        })
     }
 
     pub fn path(&self) -> &ImagePath {
@@ -85,7 +119,7 @@ pub struct EpubEdition {
 
 /// Emit a deterministic reflowable EPUB 3.3 package from a validated document.
 ///
-/// `resources` must contain exactly the referenced static PNG resources. Every
+/// `resources` must contain exactly the referenced static image resources. Every
 /// referenced path must be present once, every supplied path must be referenced
 /// by a figure, and conflicting or malformed resources are rejected.
 pub fn emit_epub(
