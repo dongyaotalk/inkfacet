@@ -182,6 +182,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 - [render-cpu](crates/render-cpu/src/lib.rs) 负责预准备页面、路径转换、裁剪、静态轮廓、图片采样、栅格像素、PNG 字节、协作式取消和带代次守卫的阅读会话；排版与字形塑形留在外部。
 - [import-typst](crates/import-typst/src/lib.rs) 负责可信本地工程策略、Typst 编译、物理页选择、场景转换，以及可选的页面文字索引与查询。
 - [content](crates/content/src/lib.rs) 负责受限显式 ID 中文内容模型、有界公式 AST、纸面 Typst、语义 HTML 与 EPUB 3.3 导出器、`LayoutMap` 数据和 `Bookmark` 定位器；浏览器排版与 EPUB 阅读不在其中。
+- [edition-input](crates/edition-input/src/lib.rs) 是尚未发布的零依赖库，用于有界读取章节输入：严格 JSON 信封、仅限 `Data.Data.Content` 内原始 LF/CRLF 的可选兼容模式（规范为 LF，并报告次数与首处区间告警）以及显式原始 UTF-8 HTML 片段；紧凑 `SourceMap` 将解码后的 HTML 字节映射回源字节，类型化错误只报告字节位置而不回显正文。当前尚未发布 CLI 选项、HTML 结构解析器或共享模型，`inkfacet edition` 仍只读 Markdown。
 - [cli](crates/cli/src/main.rs) 负责命令选择、参数与退出状态、内置演示场景、版式资产、可选 EPUB 交付、整篇纸面版管线、流式 PNG 输出和文件发布。
 
 [阅读示例](examples/viewer/README.md)是建立在这些公共 crate 之上的独立可选 Rust 示例，拥有自己的锁文件和 `desktop` 特性，不是渲染器或 CLI 的核心依赖。根工作区检查不运行该示例；其 Linux 工作流会构建桌面特性并在不打开原生窗口的情况下检查两种模式。
@@ -200,6 +201,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 | 保存范围书签 | 用 `Bookmark::from_range` 和 `resolve_strict` 按稳定 ID、资源和修订恢复书签。标记段落使用 `emit_typst_indexed`，先[核对整段文字](crates/content/tests/text_locations.rs)再绘制高亮。行内数学的可访问名称只能整体定位。 |
 | 用 `inkfacet-content` 生成纸面、Web 与 EPUB 版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst、语义 HTML 或确定性的 [EPUB 3.3 包](docs/decisions/0019-epub3-edition.md)，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号、版式和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版与 EPUB 阅读仍不属于该 crate。 |
 | 验证移动端版式 | 在可选 Playwright 环境中运行 [check-mobile.py](scripts/check-mobile.py)，用 Chromium 和 WebKit 测量 320～430 CSS 像素、100%/150%/200% 网页字号下的版式；见[移动端浏览器验证](docs/mobile-validation.md)。 |
+| 在 Rust 中读取章节输入 | 尚未发布的 [inkfacet-edition-input](crates/edition-input/src/lib.rs) 提供 `decode` 与 `decode_with_limits`，支持 `InputFormat::JsonStrict`、`InputFormat::JsonContentNewlines` 和 `InputFormat::HtmlFragment`。默认限制为源 64 MiB、解码正文 16 MiB、跨度映射 32 MiB、JSON 深度 32；重复键会被拒绝，未知元数据按预算跳过，`DecodeError` 只报告类型化原因和字节位置而不回显输入。当前没有 CLI 命令暴露该库。 |
 
 **只画局部能省多少内存？** 一张 16,384 × 16,384 的 RGBA8 整页需要 1 GiB，而 [512 × 512 的视口](crates/render-cpu/tests/raster.rs)只需 1 MiB 输出缓冲。临时分块、遮罩、源数据与编码另计，详见[实测与限制](docs/decisions/0005-phase-b.md)。
 
@@ -218,6 +220,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 - 可信 Typst 工程支持静态轮廓文字、原生公式、实色路径、有界虚线/点线描边、解析线性/径向形状填充、变换、裁剪、透明 PNG 和无 ICC 静态 JPEG；受限中文源支持带显式 ID 的节、段落、注释、受控相对 PNG/JPEG 插图、行内/独立公式 AST 及文内节引用。系统字体与远程包已禁用。不受支持的渐变类型/混色空间、不受支持的虚线模式、彩色或可变字体、SVG 和嵌入 PDF 会报错，详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
 - 桌面阅读器是诊断式阅读示例和可选集成，不是通用编辑器。其 **Bridge editions** 入口只接受内置无图桥课夹具，不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
 - 当前不支持 PDF 或 EPUB 导入、通用 LaTeX 导入、GPU 绘制、库内通用浏览器排版引擎、可变字体和彩色字形。EPUB 输出仅接受受控静态 PNG 或受支持的 JPEG 资源；CLI 多文件发布不保证崩溃原子性，Rust 接口仍处于实验阶段。
+- 当前主线包含尚未发布的 `inkfacet-edition-input` 库，用于有界读取章节 JSON 信封与原始 HTML 片段输入；它尚未接入 `inkfacet` 命令行选项或 Markdown 管线，也还没有 HTML 结构解析器或共享内容模型使用它。
 - 编译和阅读器都面向可信本地输入：Typst 编译没有沙箱或硬内存上限，阅读器不应打开不受信任的文件。墨棱不是未受信文档服务。
 - 浏览器验证运行的是真实 Chromium 和 WebKit 引擎，在窄屏与多个 Web 字号下进行视口模拟，不代表已在真实 iPhone 或 Android 设备上验证；见[移动端浏览器验证](docs/mobile-validation.md)。
 
