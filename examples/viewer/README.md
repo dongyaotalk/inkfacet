@@ -2,6 +2,16 @@
 
 Preview the [five-page chapter](../chapter/README.md) or the [chord diagram](../chord.typ). Both modes use the public import, scene and CPU crates. Neither writes a page file. The default build has no window toolkit.
 
+## Showcase
+
+![The real release-profile viewer on the bundled five-page Chinese bridge lesson at page 1 of 5 and 125% zoom, with 半径 in the Find field, 0 / 13 hits on 5 scanned pages with partial mapping, and real glyph highlights on the page.](../../docs/images/inkfacet-playground.png)
+
+The actual viewer on the bundled five-page Chinese bridge lesson: page `1 / 5` at `125%`, `Find` set to `半径`, status `0 / 13 hits on 5 scanned pages | partial mapping`, and matching glyph clusters highlighted in place. No Copy action was used.
+
+![Two separate captures of the viewer's Bridge editions mode: single-column print is 5 pages and two-column print is 4 pages, with the same quote 把半径记成 r highlighted at its projected page position in each layout.](../../docs/images/inkfacet-editions.png)
+
+Two separate states of the embedded bridge lesson: `Print: 1 column` (five pages) and `Print: 2 columns` (four pages), with the same verified quote `把半径记成 r` highlighted at its projected position in each layout. The comparison is assembled from two independent captures, not a native dual-preview window; `Copy`, `Copy path`, `Export HTML` and `Open browser` were not invoked for these captures. The [showcase provenance](../../docs/showcase.md) records source hashes, UI states, exact processing and the real-browser capture of the portable Web edition.
+
 ## Run from the repository root
 
 ```sh

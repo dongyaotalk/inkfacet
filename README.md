@@ -1,19 +1,56 @@
 # InkFacet · 墨棱
 
-[简体中文](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Contribute](CONTRIBUTING.md)
+**One source, multiple editions.**
+An open-source document rendering engine written in Rust.
+
+[简体中文](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Desktop viewer](examples/viewer/README.md) · [Showcase](docs/showcase.md) · [Roadmap](docs/roadmap.md) · [Release checklist](docs/release.md) · [Contribute](CONTRIBUTING.md)
 
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
+> **Developer preview:** InkFacet is at version `0.1.0-dev` and has not been officially released. The Rust interfaces, CLI and output are experimental, and the limitations below still apply.
+
+## Real desktop viewer
+
+![InkFacet desktop viewer showing page 1 of 5 of the Chinese bridge lesson at 125% zoom, with 半径 in the Find field, 0 / 13 hits on 5 scanned pages with partial mapping, and real glyph highlights on the page.](docs/images/inkfacet-playground.png)
+
+This is the actual release-profile build of the [standalone desktop viewer](examples/viewer/README.md), not a mockup. It shows page `1 / 5` of the bundled original Chinese bridge lesson at `125%`, with `半径` entered in `Find`, the real status `0 / 13 hits on 5 scanned pages | partial mapping`, and matching glyph clusters highlighted on the page. The full window, page controls, search controls and diagnostics entry remain visible. No Copy action was used. Capture conditions, hashes and processing are recorded in [docs/showcase.md](docs/showcase.md).
+
+## What InkFacet is
+
 **InkFacet turns a Typst page into a PNG and lets readers draw just the visible part of a page.** Use the CLI for a preview, illustration or exporting both a semantic HTML page and a print PNG from one restricted Markdown source. Use the Rust library to keep the layout and redraw a region as the reader pans or zooms.
+
+The current implementation is an experimental document rendering engine, not only a Typst-to-PNG converter:
+
+- **Standalone CPU rendering core.** It validates scenes, clips painted items, rasterizes static outlines, solid paths and images on the CPU, and supports prepared snapshots, bounded region redraws, a bounded glyph coverage cache, generation-guarded reader sessions and cooperative cancellation at tile boundaries.
+- **Faithful Typst pages within a documented subset.** Trusted local Typst projects are compiled and imported as real positioned text, native math, solid paths, transforms, clips and ordinary transparent PNGs, then rendered directly to a PNG with no intermediate PDF.
+- **Two editions from one restricted Chinese source.** `inkfacet edition` parses one explicit-ID Markdown document into a shared content tree and emits a print Typst edition (PNG) and a semantic, offline-readable HTML edition (including MathML and embedded static figures). Changing the column count or Web text size does not load a different source document.
+- **Whole-document publication with explicit budgets.** Single-compilation `--book-dir` export writes an HTML index, fixed-width page PNGs and a final completion manifest under page-count and cumulative-byte limits, with input, resource, pixel and working-memory budgets enforced before work expands.
+- **Reader text interactions.** Physical pages expose verified glyph clusters for literal find, bounded hit navigation, point and rectangle selection, geometry diagnostics and content-level bookmarks that are recovered across print-layout and Web-type changes without silently jumping to a lookalike.
+
+### A Typst page rendered directly to PNG
 
 InkFacet rendered this image directly from [a short geometry lesson](examples/chord.typ). Typst positions the text and math. InkFacet draws the glyphs, paths and images on the CPU. A reader can zoom in on the square root without moving the diagram or generating an intermediate PDF.
 
 ![Circle and chord. A Chinese explanation and the chord length formula appear beside a circle, radius and chord.](examples/chord.png)
 
-## Export your first page
+## One source, multiple editions
 
-Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads and compiles Typst and other dependencies. Sample fonts are bundled.
+One explicit-ID document is parsed once. Its print edition and Web edition come from the same content tree: switching print columns changes layout rather than the source, and changing Web type resizes the same semantic document.
+
+![Side-by-side comparison of two separate InkFacet Viewer states of the public bridge lesson in Bridge editions: single-column print is 5 pages and two-column print is 4 pages, with the quote 把半径记成 r highlighted at two different page positions while the quote range stays [126..143].](docs/images/inkfacet-editions.png)
+
+The **Bridge editions** view in the desktop example demonstrates this on the bundled image-free [bridge lesson](examples/edition/bridge.md). The verified print edition has six sections, 35 author IDs, 18 inline formulas and five display formulas. `Print: 1 column` compiles to five physical pages; `Print: 2 columns` compiles to four. The active quote keeps the same text and range `把半径记成 r` (`[126..143]`, node `p-triangle`) and resolves strictly on the new layout, while its projected page geometry moves from `(192.0, 494.2)` to `(241.0, 416.4)` with two fragments in each layout. The image compares two separate viewer states, not a native dual-preview window.
+
+![Three real Chromium 390 by 844 CSS pixel viewport captures of offline HTML from bridge.md: Web type at 100% and 150% with readable Chinese text and MathML, plus the same 150% page with a long formula scrolled inside its own container while the page width stays 390 CSS pixels.](docs/images/inkfacet-mobile-web.png)
+
+The portable Web edition is also generated from the same source. `Web 100%`, `Web 150%` and `Web 200%` switch among precomputed offline HTML editions without recompiling the print layout or changing the source content. The real-browser captures above use Chromium `161.0.8219.4` at a `390 × 844` CSS-pixel viewport: 100% and 150% Web type show the semantic page and readable MathML, and the right panel shows a long formula scrolling inside its own 347-pixel container (367 pixels of content at 150%) while the page stays 390 CSS pixels wide. This is browser viewport emulation, not a physical-phone test; see [mobile browser validation](docs/mobile-validation.md) and [showcase provenance](docs/showcase.md).
+
+## Quick start
+
+Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads and compiles Typst and other dependencies. Sample fonts are bundled. The CLI needs no window toolkit. The optional desktop viewer is built from source and needs a graphical session with OpenGL support; no prebuilt `.app` or DMG is distributed or implied.
+
+### Build and render from the CLI
 
 ```sh
 git clone https://github.com/dongyaotalk/inkfacet.git
@@ -24,7 +61,7 @@ cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
 
 Open the two PNGs in the current directory. At the default 2 pixels per point the 400 × 200 pt page gives the 800 × 400 image above. The second command produces 1600 × 800 pixels. Use an output directory on a filesystem that supports hard links. Choose new filenames for repeat runs. Existing files are protected.
 
-### Try your own document
+#### Try your own document
 
 Replace `examples/chord.typ` with a trusted local entry file. Its parent directory is the project root. InkFacet compiles the document and exports one physical page without bleed.
 
@@ -59,6 +96,8 @@ Add `--book-dir NEWDIR` to export every physical print page and the portable HTM
 - `--max-output-bytes N` bounds the cumulative bytes of `index.html`, all page PNGs and `manifest.tsv` in bytes. The default is 268435456 (256 MiB). The manifest reservation is counted before writing, streaming stops when a page would exceed the limit, and the run fails with exit status 4.
 - `manifest.tsv` is a UTF-8, tab-separated version 1 manifest with `format_version`, `page_count`, `index_file`, `index_bytes`, the column header `page`, `file`, `width_px`, `height_px`, `scale`, `bytes` and one row per physical page recording actual dimensions, scale and written bytes. It is published last without overwriting an existing file and is the completion marker: a directory without a valid manifest is incomplete.
 - Exit status 2 reports invalid or conflicting arguments, 3 input, content, asset, compile, page-limit or import failures, 4 render or output-byte budget failures and 5 output or filesystem failures, including an existing directory, file or symlink. On failure the CLI removes only files still matching this run's open handles, preserves and reports foreign entries, and removes the directory only when it is empty. A forced exit can leave a directory without `manifest.tsv`; treat it as incomplete, inspect it, move or delete it yourself and rerun into a new directory. Multi-file publication is not crash-atomic. See [complete edition delivery](docs/decisions/0018-complete-edition.md).
+
+#### Formulas, inline math and IDs
 
 Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).
 
@@ -97,7 +136,7 @@ target/mobile-venv/bin/python scripts/check-mobile.py
 
 The [mobile validation report](docs/mobile-validation.md) records the environment, full matrix, actual glyph/fallback evidence, DOM range results and the boundary that WebKit simulation is not a physical iPhone test. Use `--help` for options such as `--engine` and `--keep-artifacts`.
 
-### Try the viewer
+### Launch the optional desktop viewer
 
 The [standalone Rust example](examples/viewer/README.md) uses the same CPU renderer in two modes. The first command prints ten bounded views of the five-page chapter without opening a window. The second opens the chapter in a native egui window. Turn to page 4, try 125% and 200%, then drag and zoom around a point. Switch to 圆与弦 for the diagram. Glow presents the pixels. The CLI has no window dependencies. Search in the native Find field, step through bounded hits, then choose Text or Box to select verified clusters and explicitly Copy. Geometry is a diagnostic overlay; the example does not perform OCR. The desktop window also has a fixed **Bridge editions** showcase for the bundled bridge lesson: switch one/two-column print layouts (five/four pages), recover the quote through a strict range bookmark and inspect its projected page geometry, choose 100/150/200% offline Web type, and explicitly export a bounded new HTML file, copy its local path or hand it to the default browser without a shell. It accepts only the embedded image-free fixture, not arbitrary Markdown or images; use the CLI `--book-dir` mode for files such as `chord-note.md`.
 
@@ -106,7 +145,21 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
 ```
 
-## Choose an entry point
+Use a graphical session with OpenGL support for the desktop command; the optional `desktop` feature selects eframe, egui and Glow and enables the platform clipboard feature. The [viewer README](examples/viewer/README.md) documents the full controls, search and selection limits, bounded cancellation and geometry diagnostics.
+
+## Architecture and entry points
+
+[Architecture](docs/architecture.md) describes the page/scene boundary, Typst import, CPU rendering and edition pipeline. The workspace keeps each responsibility in a small crate:
+
+- [scene](crates/scene/src/lib.rs) owns geometry, paint order, typed resource slots, target checks and errors; it contains no backends, UI or document compiler types.
+- [render-cpu](crates/render-cpu/src/lib.rs) owns prepared pages, path conversion, clipping, static outlines, image sampling, raster pixels, PNG bytes, cooperative cancellation and generation-guarded reader sessions; layout and shaping stay outside it.
+- [import-typst](crates/import-typst/src/lib.rs) owns trusted local project policy, Typst compilation, physical page selection, scene conversion and the optional page text index and queries.
+- [content](crates/content/src/lib.rs) owns the restricted explicit-ID Chinese content model, bounded formula ASTs, print-Typst and semantic-HTML emitters, `LayoutMap` data and `Bookmark` locators; browser layout stays outside it.
+- [cli](crates/cli/src/main.rs) owns command selection, arguments and exit status, the built-in demo scene, edition assets, the complete-edition book pipeline, streaming PNG output and file publication.
+
+The [viewer](examples/viewer/README.md) is a separate, optional Rust example built on these public crates, with its own lockfile and `desktop` feature; it is not a core dependency of the renderer or CLI. Root workspace checks do not run the example; its Linux workflow builds the desktop feature and exercises both modes without opening a native window.
+
+### Choose an entry point
 
 | Goal | Start here |
 | --- | --- |
@@ -123,13 +176,29 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 
 **Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
 
-The Rust interfaces are experimental. Use trusted inputs. PDF and EPUB import, browser reflow, GPU drawing, variable fonts and color glyphs are outside the current scope.
+## Performance and validation
+
+Only measurements with a recorded baseline, platform and method are quoted here. The CPU warm-frame numbers below measure repeated renderer drawing on one stated machine; they are not application startup time and do not establish that InkFacet is generally faster than Typst.
 
 [Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page.
 
 [Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
 
-## Contribute with or without AI
+The [release checklist](docs/release.md) records the v0.1 developer-candidate clean-tree rehearsal, its Linux/macOS/Reference evidence and the publication gates that remain. [Mobile browser validation](docs/mobile-validation.md) records real Chromium and WebKit measurements and their emulation boundary; [showcase provenance](docs/showcase.md) records how the README captures were produced.
+
+## Current capabilities and limitations
+
+- Supported document features are static outlines, native math, solid paths, transforms, clips and ordinary transparent PNGs for trusted Typst projects; supported Chinese sources are restricted explicit-ID Markdown with sections, paragraphs, notes, controlled relative PNG figures, inline/display formula ASTs and intra-document section references. System fonts and remote packages are disabled. Gradients, dashed strokes, color or variable fonts, SVG and embedded PDF are rejected with errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
+- The desktop viewer is a diagnostic viewer and an optional integration example, not a general editor. Its **Bridge editions** entry accepts only the embedded image-free bridge fixture, not arbitrary Markdown or images; use CLI `--book-dir` for files such as `chord-note.md`.
+- PDF and EPUB import, general LaTeX import, GPU rendering, a general browser layout engine inside the library and variable or color fonts are outside the current scope. The Rust interfaces remain experimental.
+- Compilation and the viewer operate on trusted local inputs: Typst compilation has no sandbox or hard memory ceiling, and the viewer must not open untrusted files. InkFacet is not a service for untrusted documents.
+- Browser validation runs real Chromium and WebKit engines under viewport emulation at narrow widths and several Web type sizes. It does not claim verification on a physical iPhone or Android device; see [mobile validation](docs/mobile-validation.md).
+
+## Roadmap, contributing, license and security
+
+See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and remaining publication gates. Version `0.1.0-dev` remains a developer preview; cutting a tag, publishing a Release or distributing binaries requires separate maintainer authorization.
+
+### Contribute with or without AI
 
 **Building, rendering and testing require no model account.** For coding assistance, choose a client and configure the model and credentials in that client. The repository supplies shared instructions and an optional DeepSeek launcher.
 
@@ -149,6 +218,6 @@ cargo test --workspace --locked
 bash scripts/check.sh
 ```
 
-## License and security
+### License and security
 
-Original work is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The [sample font](examples/fonts/README.md) uses SIL OFL 1.1. See [third-party notices](THIRD_PARTY.md) and [security reporting](SECURITY.md).
+Original work is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The [sample font](examples/fonts/README.md) uses SIL OFL 1.1. See [third-party notices](THIRD_PARTY.md), [security reporting](SECURITY.md) and the [release checklist](docs/release.md).
