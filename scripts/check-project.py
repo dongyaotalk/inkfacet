@@ -19,6 +19,14 @@ FIXTURES = {
     "examples/circle-and-chord.png": "29b3dbdeecee9c94b2ff9c302064adb69f6db4000661c367cd5cdef248342356",
     "examples/fonts/InkFacetSample.otf": "fdc80abd0cefbaa74f1dd411bad7d853a75e6a129d5f5a395a45b79e39997eeb",
     "examples/fonts/OFL.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+    "examples/edition/chapter-html/chapter.html": "475770f5ba69aade2f5090cbd66d96ed2a986fac4b4163a210d8575c14105e84",
+    "examples/edition/chapter-html/chapter.json": "5f4048c26711794e49171cff2657fd3db634885a19d3c4aeade432f1e3b17020",
+    "examples/edition/chapter-html/expected.json": "ae3acaabc42da620cc5c367b9d220dd0fb923e1f0e680117737d24c2aa11acbc",
+    "examples/edition/chapter-html/multiline.txt": "6c7fa339be49a1f142abff48810e25b7d8890abc2a8ceb0009b6b06b40bc5e0d",
+    "examples/edition/chapter-html/tables/a.png": "197b70a24aa3f3784d8e230b61dfa819635444138091dfb59455d6ad619b1b84",
+    "examples/edition/chapter-html/tables/b1.jpg": "88810067d18ba63e9164eddeb2968d663455fac88854ee46d0457aef29471f2c",
+    "examples/edition/chapter-html/tables/b2.jpg": "6898b1481c384c10ee6564f8dbb38b1eb4f8f5c739e0175df99f7e69713bcf91",
+    "examples/edition/chapter-html/tables/c.png": "a309c97d34116dd3be1f98411d17253c9067a02e42816e4f11f57d31e1f70dc7",
 }
 
 
