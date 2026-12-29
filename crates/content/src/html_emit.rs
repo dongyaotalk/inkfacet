@@ -6,8 +6,8 @@
 
 use crate::formula::Position;
 use crate::{
-    BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, ImagePath,
-    Inline, LayoutMap, LayoutProfile, Theme,
+    BinaryOp, Block, ChapterBlock, ChapterDocument, ChapterImageTable, Document, EditionError,
+    EditionKind, FormulaExpr, GroupDelimiter, ImagePath, Inline, LayoutMap, LayoutProfile, Theme,
 };
 use std::{
     collections::HashMap,
@@ -172,6 +172,285 @@ pub fn emit_html_with_images(
         Some(Images::Mixed(images)),
         max_bytes,
     )
+}
+
+const CHAPTER_TOC_ID: &str = "_if_chapter_toc";
+const CHAPTER_HEADING_PREFIX: &str = "_if_chapter_heading_";
+const CHAPTER_TABLE_DESCRIPTION: &str = "表格图像，不能传达图内单元格。";
+
+/// Emit a portable semantic HTML edition from a validated chapter tree.
+///
+/// The outline is rendered as nested `section` landmarks, matching `h1`–`h3`
+/// headings and a nested navigable table of contents. Every image part comes
+/// from the caller-supplied validated [`EmbeddedImage`] map and is charged in
+/// full for every occurrence against `max_bytes`, including repeated paths.
+/// No input roles, classes, events, styles or raw markup are copied.
+pub fn emit_chapter_html(
+    chapter: &ChapterDocument,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    images: &HashMap<ImagePath, EmbeddedImage>,
+    max_bytes: usize,
+) -> Result<HtmlEdition, EditionError> {
+    theme.validate()?;
+    let viewport_width_px = profile.validate_web()?;
+    let title = chapter
+        .sections()
+        .first()
+        .map_or("InkFacet", |section| section.title());
+
+    let mut source = HtmlBuffer {
+        text: String::new(),
+        limit: max_bytes,
+    };
+    writeln!(source, "<!doctype html>")?;
+    writeln!(source, "<html lang=\"zh-CN\">")?;
+    writeln!(source, "<head>")?;
+    writeln!(source, "<meta charset=\"utf-8\">")?;
+    writeln!(
+        source,
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+    )?;
+    writeln!(source, "<title>{}</title>", escape_html(title))?;
+    writeln!(source, "<style>")?;
+    writeln!(
+        source,
+        "html {{ color: {}; background: {}; }}",
+        theme.text_color.css_hex(),
+        theme.background.css_hex()
+    )?;
+    writeln!(
+        source,
+        "body {{ margin: 0; background: {}; color: {}; font-family: {}; font-size: {}pt; line-height: 1.75; }}",
+        theme.background.css_hex(),
+        theme.text_color.css_hex(),
+        css_font_family(&theme.body_family, "serif"),
+        number(theme.body_size_pt)
+    )?;
+    writeln!(
+        source,
+        "main {{ box-sizing: border-box; width: 100%; max-width: {viewport_width_px}px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }}"
+    )?;
+    writeln!(
+        source,
+        "nav {{ margin: 0 0 2rem; padding: 0.75rem 1rem; border: 1px solid {}; border-radius: 0.35rem; background: {}; overflow-wrap: anywhere; }}",
+        theme.muted_color.css_hex(),
+        theme.background.css_hex()
+    )?;
+    writeln!(
+        source,
+        "nav ol {{ margin: 0.35rem 0 0; padding-left: 1.25rem; }}"
+    )?;
+    writeln!(
+        source,
+        "nav > ol {{ margin: 0; padding-left: 0; list-style: none; }}"
+    )?;
+    writeln!(source, "nav li {{ margin: 0.2rem 0; }}")?;
+    writeln!(
+        source,
+        "nav a {{ color: {}; }}",
+        theme.accent_color.css_hex()
+    )?;
+    writeln!(source, "section {{ margin-block: 2.5rem; }}")?;
+    writeln!(source, "section section {{ margin-block: 1.75rem 0; }}")?;
+    writeln!(
+        source,
+        "h1, h2, h3 {{ margin: 0 0 1rem; color: {}; font-family: {}; line-height: 1.3; overflow-wrap: anywhere; }}",
+        theme.accent_color.css_hex(),
+        css_font_family(&theme.heading_family, "serif")
+    )?;
+    writeln!(
+        source,
+        "h1 {{ font-size: {}pt; }}",
+        number(theme.heading_size_pt)
+    )?;
+    writeln!(
+        source,
+        "h2 {{ font-size: {}pt; }}",
+        number(theme.heading_size_pt * 0.8)
+    )?;
+    writeln!(
+        source,
+        "h3 {{ font-size: {}pt; }}",
+        number(theme.heading_size_pt * 0.68)
+    )?;
+    writeln!(
+        source,
+        "p {{ margin: 0 0 1rem; overflow-wrap: anywhere; overflow-x: auto; }}"
+    )?;
+    writeln!(source, "a {{ color: {}; }}", theme.accent_color.css_hex())?;
+    writeln!(source, "figure {{ margin: 1.5rem 0; }}")?;
+    writeln!(
+        source,
+        "figcaption {{ margin: 0 0 0.6rem; color: {}; font-size: {}pt; overflow-wrap: anywhere; }}",
+        theme.muted_color.css_hex(),
+        number(theme.note_size_pt)
+    )?;
+    writeln!(
+        source,
+        "figure img {{ display: block; max-width: 100%; height: auto; margin: 0.5rem 0 0; }}"
+    )?;
+    writeln!(source, "</style>")?;
+    writeln!(source, "</head>")?;
+    writeln!(source, "<body>")?;
+    writeln!(source, "<main>")?;
+
+    write_chapter_outline(&mut source, chapter)?;
+
+    let embedded = Images::Mixed(images);
+    let mut open_sections = Vec::new();
+    for (index, section) in chapter.sections().iter().enumerate() {
+        let parent = section.parent();
+        while open_sections.last().copied() != parent {
+            let Some(_) = open_sections.pop() else {
+                return Err(EditionError::InvalidConfig {
+                    field: "chapter hierarchy",
+                    message: "section parent is not open in outline order",
+                });
+            };
+            writeln!(source, "</section>")?;
+        }
+
+        let id = escape_attr(section.id().as_str());
+        let heading_id_value = chapter_heading_id(section);
+        let heading_id = escape_attr(&heading_id_value);
+        let heading = match section.level() {
+            1 => "h1",
+            2 => "h2",
+            3 => "h3",
+            _ => {
+                return Err(EditionError::InvalidConfig {
+                    field: "chapter heading level",
+                    message: "section level must be 1, 2 or 3",
+                });
+            }
+        };
+        writeln!(
+            source,
+            "<section id=\"{id}\" data-content-id=\"{id}\" aria-labelledby=\"{heading_id}\">"
+        )?;
+        writeln!(
+            source,
+            "<{heading} id=\"{heading_id}\">{}</{heading}>",
+            escape_html(section.title())
+        )?;
+
+        for block in section.blocks() {
+            match block {
+                ChapterBlock::Paragraph(paragraph) => {
+                    let id = escape_attr(paragraph.id().as_str());
+                    let content = inline_html(paragraph.content());
+                    writeln!(
+                        source,
+                        "<p id=\"{id}\" data-content-id=\"{id}\">{content}</p>"
+                    )?;
+                }
+                ChapterBlock::ImageTable(table) => {
+                    write_chapter_table(&mut source, table, &embedded)?;
+                }
+            }
+        }
+        open_sections.push(index);
+    }
+    while open_sections.pop().is_some() {
+        writeln!(source, "</section>")?;
+    }
+
+    writeln!(source, "</main>")?;
+    writeln!(source, "</body>")?;
+    writeln!(source, "</html>")?;
+
+    Ok(HtmlEdition {
+        source: source.text,
+        layout: LayoutMap::from_chapter(chapter, EditionKind::SemanticHtml, theme, *profile),
+    })
+}
+
+fn chapter_heading_id(section: &crate::ChapterSection) -> String {
+    format!("{CHAPTER_HEADING_PREFIX}{}", section.id().as_str())
+}
+
+fn write_chapter_outline(
+    source: &mut HtmlBuffer,
+    chapter: &ChapterDocument,
+) -> Result<(), EditionError> {
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); chapter.sections().len()];
+    let mut roots = Vec::new();
+    for (index, section) in chapter.sections().iter().enumerate() {
+        match section.parent() {
+            Some(parent) if parent < chapter.sections().len() => children[parent].push(index),
+            Some(_) => {
+                return Err(EditionError::InvalidConfig {
+                    field: "chapter hierarchy",
+                    message: "section parent index is out of range",
+                });
+            }
+            None => roots.push(index),
+        }
+    }
+    writeln!(source, "<nav id=\"{CHAPTER_TOC_ID}\" aria-label=\"目录\">")?;
+    write_chapter_outline_level(source, chapter, &roots, &children)?;
+    writeln!(source, "</nav>")?;
+    Ok(())
+}
+
+fn write_chapter_outline_level(
+    source: &mut HtmlBuffer,
+    chapter: &ChapterDocument,
+    indices: &[usize],
+    children: &[Vec<usize>],
+) -> Result<(), EditionError> {
+    writeln!(source, "<ol>")?;
+    for &index in indices {
+        let section = &chapter.sections()[index];
+        writeln!(
+            source,
+            "<li><a href=\"#{}\">{}</a>",
+            escape_attr(section.id().as_str()),
+            escape_html(section.title())
+        )?;
+        if !children[index].is_empty() {
+            write_chapter_outline_level(source, chapter, &children[index], children)?;
+        }
+        writeln!(source, "</li>")?;
+    }
+    writeln!(source, "</ol>")?;
+    Ok(())
+}
+
+fn write_chapter_table(
+    source: &mut HtmlBuffer,
+    table: &ChapterImageTable,
+    images: &Images<'_>,
+) -> Result<(), EditionError> {
+    let id = escape_attr(table.id().as_str());
+    writeln!(
+        source,
+        "<figure id=\"{id}\" data-content-id=\"{id}\" data-source-kind=\"table\">"
+    )?;
+    writeln!(
+        source,
+        "<figcaption>{}</figcaption>",
+        escape_html(table.caption())
+    )?;
+    let multiple = table.parts().len() > 1;
+    for (index, part) in table.parts().iter().enumerate() {
+        let ordinal = index + 1;
+        let (prefix, payload) = images.get(part.path())?;
+        let alt = if multiple {
+            format!("{} 第 {ordinal} 片", table.caption())
+        } else {
+            table.caption().to_string()
+        };
+        let path = escape_attr(part.path().as_str());
+        let alt = escape_attr(&alt);
+        writeln!(
+            source,
+            "<img src=\"{prefix}{payload}\" alt=\"{alt}\" data-source-kind=\"table\" data-source-path=\"{path}\" aria-description=\"{CHAPTER_TABLE_DESCRIPTION}\">"
+        )?;
+    }
+    writeln!(source, "</figure>")?;
+    Ok(())
 }
 
 fn emit(
