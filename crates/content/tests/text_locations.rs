@@ -648,3 +648,170 @@ fn chapter_print_labels_resolve_bookmarks_with_the_same_anchors() {
         );
     }
 }
+
+#[test]
+fn layout_map_keeps_logical_parts_and_captures_layout_ranges() {
+    let bridge = parse(BRIDGE).unwrap();
+    let edition = layout(&bridge, false);
+    for id in ["p-measure", "p-triangle", "p-question"] {
+        let logical = bridge.logical_text(id).unwrap();
+        let node = edition.layout.node(id).unwrap();
+        assert_eq!(node.parts, logical.parts);
+        assert_eq!(edition.layout.logical_text(id).unwrap(), logical);
+    }
+    assert!(
+        edition
+            .layout
+            .node("p-triangle")
+            .unwrap()
+            .parts
+            .iter()
+            .any(|part| part.kind == PartKind::Math)
+    );
+    let doc = parse(REPEATED).unwrap();
+    let edition = layout(&doc, false);
+    let logical = edition.layout.logical_text("p-close").unwrap();
+    let range = last(&logical.text, QUOTE);
+    let from_layout = Bookmark::from_layout_range(
+        &edition.layout,
+        "p-close",
+        TextRange::new(range.start, range.end),
+    )
+    .unwrap();
+    let from_document =
+        Bookmark::from_range(&doc, "p-close", TextRange::new(range.start, range.end)).unwrap();
+    assert_eq!(from_layout, from_document);
+    assert_eq!(
+        Bookmark::from_layout_range(&edition.layout, "missing", TextRange::new(0, 1)),
+        Err(RangeError::Missing)
+    );
+    assert_eq!(
+        Bookmark::from_layout_range(
+            &edition.layout,
+            "p-close",
+            TextRange::new(range.start, range.start)
+        ),
+        Err(RangeError::InvalidRange)
+    );
+    for two in [false, true] {
+        let current = layout(&doc, two);
+        let located = from_layout
+            .resolve_strict(&current.layout, (7, 1), (7, 1))
+            .unwrap();
+        assert_eq!(located.range, TextRange::new(range.start, range.end));
+        assert_eq!(located.node_id.as_str(), "p-close");
+    }
+}
+
+#[test]
+fn chapter_layout_image_table_is_one_whole_group_anchor() {
+    use inkfacet_content::{
+        ChapterBlock, ChapterDocument, ChapterImageGeometry, ChapterImagePart, ChapterImageTable,
+        ChapterSection, LayoutProfile, NodeKind, Theme, emit_chapter_typst,
+    };
+    use std::collections::HashMap;
+
+    let title = "1 表";
+    let mut cursor = 0usize;
+    let section_start = cursor;
+    let _ = chapter_span(&mut cursor, title);
+    let caption = "表 1 两张图";
+    let caption_span = chapter_span(&mut cursor, caption);
+    let first_path = inkfacet_content::ImagePath::new("tables/a.png").unwrap();
+    let first_span = chapter_span(&mut cursor, "a");
+    let second_path = inkfacet_content::ImagePath::new("tables/b.png").unwrap();
+    let second_span = chapter_span(&mut cursor, "b");
+    let table = ChapterImageTable::new(
+        "table",
+        inkfacet_content::SourceSpan::new(caption_span.start, cursor).unwrap(),
+        caption,
+        caption_span,
+        vec![
+            ChapterImagePart::new(first_path, first_span),
+            ChapterImagePart::new(second_path, second_span),
+        ],
+    )
+    .unwrap();
+    let section = ChapterSection::new(
+        "sec",
+        1,
+        None,
+        title,
+        inkfacet_content::SourceSpan::new(section_start, cursor).unwrap(),
+        vec![ChapterBlock::ImageTable(table)],
+    )
+    .unwrap();
+    let chapter = ChapterDocument::new(
+        inkfacet_content::SourceSpan::new(0, cursor).unwrap(),
+        vec![section],
+    )
+    .unwrap();
+    let theme = Theme {
+        body_family: "InkFacet Chapter".into(),
+        heading_family: "InkFacet Chapter".into(),
+        ..Theme::default()
+    };
+    let mut geometry: HashMap<inkfacet_content::ImagePath, ChapterImageGeometry> = HashMap::new();
+    for path in ["tables/a.png", "tables/b.png"] {
+        geometry.insert(
+            inkfacet_content::ImagePath::new(path).unwrap(),
+            ChapterImageGeometry {
+                width_px: 800,
+                height_px: 600,
+            },
+        );
+    }
+    let edition = emit_chapter_typst(
+        &chapter,
+        &theme,
+        &LayoutProfile::print_one_column(),
+        &geometry,
+    )
+    .unwrap();
+    assert_eq!(edition.layout.nodes.len(), 2);
+    let table_node = edition
+        .layout
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::Figure)
+        .unwrap();
+    assert_eq!(
+        edition
+            .layout
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Figure)
+            .count(),
+        1
+    );
+    assert_eq!(table_node.text, caption);
+    assert_eq!(table_node.anchor, table_node.id.as_str());
+    assert_eq!(table_node.parts.len(), 1);
+    assert_eq!(table_node.parts[0].kind, PartKind::Text);
+    assert_eq!(
+        &table_node.text[table_node.parts[0].range.start..table_node.parts[0].range.end],
+        caption
+    );
+    assert_eq!(
+        edition
+            .layout
+            .logical_text(table_node.id.as_str())
+            .unwrap()
+            .text,
+        caption
+    );
+    assert!(
+        !edition
+            .layout
+            .nodes
+            .iter()
+            .any(|node| node.text == "a" || node.text == "b")
+    );
+    let bookmark = Bookmark::from_layout_range(
+        &edition.layout,
+        table_node.id.as_str(),
+        TextRange::new(0, caption.len()),
+    )
+    .unwrap();
+    assert_eq!(bookmark.quote, caption);
+}

@@ -6,6 +6,8 @@ mod host;
 #[cfg(feature = "desktop")]
 mod interaction;
 #[cfg(feature = "desktop")]
+mod location;
+#[cfg(feature = "desktop")]
 mod project;
 #[cfg(feature = "desktop")]
 mod texture;

@@ -46,6 +46,8 @@ pub struct LayoutNode {
     pub source_span: SourceSpan,
     pub anchor: String,
     pub text: String,
+    /// Logical inline parts covering `text` for projection verification.
+    pub parts: Vec<LogicalPart>,
     pub page_location: Option<PageLocation>,
 }
 
@@ -61,6 +63,15 @@ pub struct LayoutMap {
 impl LayoutMap {
     pub fn node(&self, id: &str) -> Option<&LayoutNode> {
         self.nodes.iter().find(|node| node.id.as_str() == id)
+    }
+
+    /// Logical text and inline parts for one layout node.
+    pub fn logical_text(&self, id: &str) -> Option<LogicalText> {
+        let node = self.node(id)?;
+        Some(LogicalText {
+            text: node.text.clone(),
+            parts: node.parts.clone(),
+        })
     }
 
     /// Return a copy with physical locations attached to matching anchors.
@@ -123,19 +134,35 @@ impl LayoutMap {
     ) -> Self {
         let mut nodes = Vec::new();
         for node in chapter.walk() {
-            let (kind, text) = match node.kind() {
-                ChapterNodeKind::Section => (NodeKind::Section, node.section().title().to_string()),
+            let (kind, logical) = match node.kind() {
+                ChapterNodeKind::Section => {
+                    let text = node.section().title();
+                    (
+                        NodeKind::Section,
+                        LogicalText {
+                            text: text.to_string(),
+                            parts: single_part(text),
+                        },
+                    )
+                }
                 ChapterNodeKind::Paragraph => {
                     let paragraph = node
                         .as_paragraph()
                         .expect("paragraph kind always carries a paragraph");
-                    (NodeKind::Paragraph, paragraph.logical_text().text)
+                    (NodeKind::Paragraph, paragraph.logical_text())
                 }
                 ChapterNodeKind::ImageTable => {
                     let table = node
                         .as_image_table()
                         .expect("image table kind always carries a table");
-                    (NodeKind::Figure, table.caption().to_string())
+                    let text = table.caption();
+                    (
+                        NodeKind::Figure,
+                        LogicalText {
+                            text: text.to_string(),
+                            parts: single_part(text),
+                        },
+                    )
                 }
             };
             let id = node.id().clone();
@@ -149,7 +176,8 @@ impl LayoutMap {
                 kind,
                 source_span: node.span(),
                 anchor,
-                text,
+                text: logical.text,
+                parts: logical.parts,
                 page_location: None,
             });
         }
@@ -171,35 +199,49 @@ pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
             source_span: section.span,
             anchor: section.id.to_string(),
             text: section.title.clone(),
+            parts: single_part(&section.title),
             page_location: None,
         });
         for block in &section.blocks {
-            let (id, kind, span, text) = match block {
+            let (id, kind, span, logical) = match block {
                 Block::Paragraph(block) => (
                     &block.id,
                     NodeKind::Paragraph,
                     block.span,
-                    inline_text(&block.content),
+                    logical_text_from_inlines(&block.content),
                 ),
                 Block::Note(block) => (
                     &block.id,
                     NodeKind::Note,
                     block.span,
-                    inline_text(&block.content),
+                    logical_text_from_inlines(&block.content),
                 ),
-                Block::Figure(block) => {
-                    (&block.id, NodeKind::Figure, block.span, block.alt.clone())
-                }
-                Block::Formula(block) => {
-                    (&block.id, NodeKind::Formula, block.span, block.alt.clone())
-                }
+                Block::Figure(block) => (
+                    &block.id,
+                    NodeKind::Figure,
+                    block.span,
+                    LogicalText {
+                        text: block.alt.clone(),
+                        parts: single_part(&block.alt),
+                    },
+                ),
+                Block::Formula(block) => (
+                    &block.id,
+                    NodeKind::Formula,
+                    block.span,
+                    LogicalText {
+                        text: block.alt.clone(),
+                        parts: single_part(&block.alt),
+                    },
+                ),
             };
             nodes.push(LayoutNode {
                 id: id.clone(),
                 kind,
                 source_span: span,
                 anchor: id.to_string(),
-                text,
+                text: logical.text,
+                parts: logical.parts,
                 page_location: None,
             });
         }
@@ -232,8 +274,15 @@ fn display(inline: &Inline) -> (&str, PartKind) {
         Inline::Math { alt, .. } => (alt, PartKind::Math),
     }
 }
-pub(crate) fn inline_text(content: &[Inline]) -> String {
-    content.iter().map(|i| display(i).0).collect()
+pub(crate) fn single_part(text: &str) -> Vec<LogicalPart> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![LogicalPart {
+            range: TextRange::new(0, text.len()),
+            kind: PartKind::Text,
+        }]
+    }
 }
 
 /// Build visible logical text and its per-inline byte ranges.
@@ -345,6 +394,20 @@ impl Bookmark {
         let node = chapter.node(node_id).ok_or(RangeError::Missing)?;
         let logical = chapter.logical_text(node_id).ok_or(RangeError::Missing)?;
         bookmark_from_range(node.id().clone(), &logical.text, range)
+    }
+
+    /// Capture the selected logical-byte range inside one layout node.
+    ///
+    /// This uses the same text, UTF-8 boundary and bounded-context rules as
+    /// [`Bookmark::from_range`] and [`Bookmark::from_chapter_range`] for hosts
+    /// that retain only the semantic [`LayoutMap`].
+    pub fn from_layout_range(
+        map: &LayoutMap,
+        node_id: &str,
+        range: TextRange,
+    ) -> Result<Self, RangeError> {
+        let node = map.node(node_id).ok_or(RangeError::Missing)?;
+        bookmark_from_range(node.id.clone(), &node.text, range)
     }
 
     /// Supply the saved and current (resource, logical revision) keys.
