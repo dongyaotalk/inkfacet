@@ -1,12 +1,12 @@
 # 0022 · Chapter HTML input profile and original fixtures (proposal)
 
-**Status** · Proposed (T32 fixtures and acceptance truth frozen; T33 implements the bounded `inkfacet-edition-input` reader for strict JSON envelopes, opt-in Content-only raw newlines and raw HTML fragments with an exact source map; no HTML structure parser, shared model or CLI flag is implemented or advertised)
+**Status** · Proposed (T32 fixtures and acceptance truth frozen; T33 implements the bounded `inkfacet-edition-input` reader for strict JSON envelopes, opt-in Content-only raw newlines and raw HTML fragments with an exact source map; T34 adds the shared `ChapterDocument` model in decision 0023; T35 adds the restricted chapter HTML reader; no CLI flag, chapter emitter or published support claim is implemented)
 
 ## Problem and constraints
 
 `inkfacet edition` currently reads one restricted Markdown document with explicit IDs. An offline chapter source can arrive as an HTML fragment, as a JSON envelope carrying the same fragment, or as a JSON envelope whose content string contains physical newlines. Those three carriers need one immutable, independently authored reference before a parser, shared content model or CLI path is chosen. Without it, a parser could silently depend on a browser HTML tree, normalize sparse keys, discard the second half of a table figure or let the legacy Markdown grammar define the new truth by accident.
 
-This proposal preserves the existing Markdown grammar, CLI defaults, budgets, outputs and the published v0.1.0 tag. It adds no third-party Cargo dependency, no HTML structure parser, no CLI flag and no public support claim; T33 registers the dependency-free `inkfacet-edition-input` workspace library described in its implementation note below. The fixtures in [examples/edition/chapter-html](../../examples/edition/chapter-html/README.md) are inputs and hand-checked expectations only; the legacy CLI still rejects them with exit 3.
+This proposal preserves the existing Markdown grammar, CLI defaults, budgets, outputs and the published v0.1.0 tag. It adds no third-party Cargo dependency, no CLI flag and no public support claim; T33 registers the `inkfacet-edition-input` workspace library (no third-party dependencies, later depending only on workspace `inkfacet-content`) described in its implementation note below, and T34/T35 add the shared model and restricted HTML reader without a CLI path or emitter. The fixtures in [examples/edition/chapter-html](../../examples/edition/chapter-html/README.md) are inputs and hand-checked expectations only; the legacy CLI still rejects them with exit 3.
 
 The essential constraints are:
 
@@ -146,4 +146,28 @@ python3 -m unittest discover -s scripts/tests -p test_chapter_fixture.py
 python3 scripts/check-project.py
 ```
 
-The legacy baseline commands above are reproducible only before the new parser is implemented; they are recorded as baseline evidence, not as regression tests.
+The legacy baseline commands above remain reproducible while the CLI stays Markdown-only; they are recorded as baseline evidence, not as regression tests.
+### T35 implementation note (2026-12-29)
+
+T35 adds the restricted chapter HTML reader in [html.rs](../../crates/edition-input/src/html.rs) and one-pass entity normalization in [normalize.rs](../../crates/edition-input/src/normalize.rs). It depends only on the workspace [inkfacet-content](../../crates/content/src/chapter.rs) package and introduces no third-party production or test dependency (`Cargo.lock` records only that workspace edge). `parse_chapter`, `parse_chapter_with_limits`, `parse_decoded_chapter` and `parse_decoded_chapter_with_limits` accept `HtmlFragment`, `JsonStrict` and `JsonContentNewlines` decoded content and construct one shared `ChapterDocument`:
+
+- **Bounded tokenizer and restricted tree.** A streaming tokenizer rejects raw control characters (except tab/LF/CR), comments/declarations/processing instructions, invalid tokens and unclosed elements; it enforces `HtmlLimits` before growth for tokens (100,000), depth (16), attributes per element (16), attribute value bytes (4,096), cumulative text bytes (16 MiB), sections (4,096), blocks (50,000), key bytes (128), parts per group (32) and image references (4,096). No browser DOM, generic HTML repair, regular-expression tag stripping or third-party parser is used.
+- **Elements and attributes.** Only `div`, `h1`, `h2`, `h3`, `h4`, `p` and `img` are accepted in the documented positions. `ChapterWrap Content` matches class tokens in any order and preserves `data-id`; `h1`–`h3` with class token `Chapter` are the first child heading, require one root `h1`, reject another `h1` and reject skipped heading levels; `p` requires non-empty `id` and empty `anchor`; figure groups require `role="section"`, class tokens `section figure-center`, non-empty `id` and empty `anchor`; caption and placeholder `h4` require `role="figure"` and class tokens `figure tc`, with the caption non-empty and followed by exactly one empty placeholder in self-closing or explicit empty form. `data-image="true"` wrappers require exactly one `img`; `img` requires `type="table"` and only `src`, `data-src`, `type`, `display`, `placement` attributes, with optional `display`/`placement` present-but-empty only. Empty elements may not self-close except `img` and the empty placeholder `h4`; all element spans cover their complete start-to-end range.
+- **Text and image sources.** Only predefined (`amp`, `lt`, `gt`, `quot`, `apos`) and valid numeric decimal/hex character references are decoded, exactly once; unknown entities, invalid code points, empty/unclosed references and raw controls are errors. Paragraph text preserves inner whitespace and line breaks (never interpreted as Markdown or Typst), ignores inter-element indentation, and maps decoded-HTML byte spans to variable-length logical UTF-8 ranges during normalization (`NormalizedText`). `src` and `data-src` are valid when exactly one is non-empty or both are non-empty and byte-identical; both empty or conflicting values fail; relative paths use the existing `ImagePath` validation.
+- **Errors and carriers.** `HtmlError` exposes a typed `HtmlErrorKind` plus decoded HTML and raw-input `SourceSpan`s; HTML spans map through the decode `SourceMap` (including JSON escapes and normalized newlines) and errors never echo input bodies. Active markup (`script`/`style`/embedded/SVG/math), event/style/external-link attributes, duplicate attributes, unknown visible elements, misplaced captions/placeholders, orphan images, duplicate section/block keys, malformed nesting and all limit overruns return typed locations. `HtmlFragment` uses an identity map.
+
+[Chapter HTML tests](../../crates/edition-input/tests/chapter_html.rs) verify the frozen fixture across all three carriers (identical 39-node document: 7 sections in order `04,12,02,17,031,08,25`, 29 keyed paragraphs, 3 figure groups with keys `06,024,91`, captions and four ordered image paths), exact spans, all empty-placeholder spellings, entity decoding and error mapping, unsafe/active/malformed inputs, JSON raw-span mapping and every limit boundary at exact and one-over values. `inkfacet edition` remains Markdown-only; no CLI flag, `inspect` command or chapter emitter is implemented.
+
+
+Local verification on 2026-12-29 with pinned `rustc 1.100.1` / `cargo 1.100.1` (rustup proxy first on `PATH`, not Homebrew `rustc 1.101.0`):
+
+```sh
+cargo test --locked -p inkfacet-edition-input --test chapter_html
+cargo test --locked -p inkfacet-edition-input --test envelope
+cargo test --locked -p inkfacet-content --test chapter_model
+cargo tree --locked -p inkfacet-edition-input -e features
+bash scripts/check.sh
+CARGO_TARGET_DIR="$PWD/target/reference" cargo test --locked --manifest-path tools/reference/Cargo.toml
+```
+
+`chapter_html` passed 10 tests, `envelope` 17 tests and `chapter_model` 8 tests; `cargo tree --locked -p inkfacet-edition-input -e features` showed only the workspace `inkfacet-content` edge; `bash scripts/check.sh` passed its 23 script tests, workspace formatting/Clippy/full test/release build, CLI smoke, EPUB/book checks, 806 local link checks, fixture digests and README command parity; the isolated reference suite passed 10 tests. `cargo fmt --all -- --check` and `cargo clippy --locked -p inkfacet-edition-input --all-targets -- -D warnings` also passed. No workflow changed (`actionlint` not required); the viewer was unaffected because it has no `inkfacet-edition-input` dependency or API use. These are local results; remote CI had not yet run when this note was written.

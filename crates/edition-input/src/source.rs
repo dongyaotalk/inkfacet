@@ -155,6 +155,58 @@ impl SourceMap {
             .saturating_mul(MapSegment::ACCOUNTED_BYTES)
     }
 
+    /// Map a decoded byte point (including the end of the map) to raw input.
+    ///
+    /// A point inside a literal segment maps one-to-one. Boundaries between
+    /// segments map to the start of the following segment, and the end of the
+    /// decoded content maps to the end of the last decoded segment. A point
+    /// strictly inside an escape or normalized-CRLF segment returns
+    /// [`MapRangeError::SplitsSegment`].
+    pub fn source_point(&self, decoded_offset: usize) -> Result<usize, MapRangeError> {
+        if decoded_offset > self.decoded_len {
+            return Err(MapRangeError::OutOfBounds {
+                offset: decoded_offset,
+            });
+        }
+        let index = self
+            .segments
+            .partition_point(|segment| segment.decoded().end() <= decoded_offset);
+        let Some(segment) = self.segments.get(index) else {
+            return Ok(self
+                .segments
+                .last()
+                .map_or(0, |segment| segment.source().end()));
+        };
+        let decoded = segment.decoded();
+        if decoded_offset == decoded.start() {
+            return Ok(segment.source().start());
+        }
+        match segment.kind {
+            SegmentKind::Literal => {
+                Ok(segment.source().start() + (decoded_offset - decoded.start()))
+            }
+            SegmentKind::Escape | SegmentKind::NormalizedCrlf => {
+                Err(MapRangeError::SplitsSegment {
+                    offset: decoded_offset,
+                })
+            }
+        }
+    }
+
+    /// Map a decoded range to raw input, preserving empty diagnostic points.
+    ///
+    /// Non-empty ranges follow [`SourceMap::source_span`]; an empty range
+    /// maps to a corresponding empty raw span using [`SourceMap::source_point`].
+    pub fn source_span_or_point(&self, decoded: SourceSpan) -> Result<SourceSpan, MapRangeError> {
+        if !decoded.is_empty() {
+            return self.source_span(decoded);
+        }
+        let point = self.source_point(decoded.start())?;
+        SourceSpan::new(point, point).ok_or(MapRangeError::OutOfBounds {
+            offset: decoded.start(),
+        })
+    }
+
     /// Map a non-empty decoded byte range to its exact raw input range.
     ///
     /// A range may cover several segments. Literal segments may be split at
