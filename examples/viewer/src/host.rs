@@ -1,6 +1,6 @@
 //! The worker owns compilation and rendering. Only owned results cross threads.
 use crate::viewport::{Viewport, physical};
-use inkfacet_import_typst::{Options, compile};
+use inkfacet_import_typst::{Document as CompiledDocument, Options, compile};
 use inkfacet_render_cpu::{PreparedPage, Raster, Session, Ticket};
 use inkfacet_scene::Region;
 use std::{
@@ -26,6 +26,10 @@ enum Source {
         file: Arc<crate::edition::GeneratedTypst>,
         fonts: Option<PathBuf>,
     },
+    #[cfg(feature = "desktop")]
+    Local {
+        prepared: Arc<crate::project::PreparedLocalLayout>,
+    },
 }
 
 impl Source {
@@ -34,14 +38,18 @@ impl Source {
             Self::File { path, .. } => path,
             #[cfg(feature = "desktop")]
             Self::Generated { file, .. } => file.path_buf(),
+            #[cfg(feature = "desktop")]
+            Self::Local { prepared } => prepared.path_buf(),
         }
     }
 
-    fn fonts(&self) -> &Option<PathBuf> {
+    fn fonts(&self) -> Option<PathBuf> {
         match self {
-            Self::File { fonts, .. } => fonts,
+            Self::File { fonts, .. } => fonts.clone(),
             #[cfg(feature = "desktop")]
-            Self::Generated { fonts, .. } => fonts,
+            Self::Generated { fonts, .. } => fonts.clone(),
+            #[cfg(feature = "desktop")]
+            Self::Local { prepared } => Some(prepared.font_dir().to_path_buf()),
         }
     }
 }
@@ -76,12 +84,29 @@ impl Project {
         }
     }
 
+    #[cfg(feature = "desktop")]
+    pub(crate) fn local(prepared: Arc<crate::project::PreparedLocalLayout>) -> Self {
+        Self {
+            source: Arc::new(Source::Local { prepared }),
+            revision: 0,
+            layout: 0,
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    fn local_prepared(&self) -> Option<&Arc<crate::project::PreparedLocalLayout>> {
+        match self.source.as_ref() {
+            Source::Local { prepared } => Some(prepared),
+            _ => None,
+        }
+    }
+
     pub fn path(&self) -> &std::path::Path {
         self.source.path()
     }
 
     pub fn font_dir(&self) -> Option<PathBuf> {
-        self.source.fonts().clone()
+        self.source.fonts()
     }
 }
 
@@ -103,6 +128,10 @@ impl PartialEq for Project {
                     fonts: right_fonts,
                 },
             ) => Arc::ptr_eq(left, right) && left_fonts == right_fonts,
+            #[cfg(feature = "desktop")]
+            (Source::Local { prepared: left }, Source::Local { prepared: right }) => {
+                Arc::ptr_eq(left, right)
+            }
             #[cfg(feature = "desktop")]
             _ => false,
         }
@@ -510,6 +539,30 @@ enum Stage {
     TextReady,
 }
 
+enum Compiled {
+    Owned(CompiledDocument),
+    #[cfg(feature = "desktop")]
+    Local(Arc<crate::project::PreparedLocalLayout>),
+}
+
+impl Compiled {
+    fn document(&self) -> &CompiledDocument {
+        match self {
+            Self::Owned(document) => document,
+            #[cfg(feature = "desktop")]
+            Self::Local(prepared) => &prepared.document,
+        }
+    }
+
+    fn warnings(&self) -> Arc<[String]> {
+        match self {
+            Self::Owned(document) => document.warnings.clone().into(),
+            #[cfg(feature = "desktop")]
+            Self::Local(prepared) => prepared.warnings.clone(),
+        }
+    }
+}
+
 fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
     // Text is accepted only after the first delivered raster.
     let Some(Work::Render(mut job)) = queue.next() else {
@@ -521,13 +574,25 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
             font_dir: project.font_dir(),
             ..Default::default()
         };
-        let document = compile(project.path(), &options).map_err(|e| e.to_string());
+        #[cfg(feature = "desktop")]
+        let document: Result<Compiled, String> =
+            if let Some(prepared) = project.local_prepared().cloned() {
+                Ok(Compiled::Local(prepared))
+            } else {
+                compile(project.path(), &options)
+                    .map(Compiled::Owned)
+                    .map_err(|e| e.to_string())
+            };
+        #[cfg(not(feature = "desktop"))]
+        let document: Result<Compiled, String> = compile(project.path(), &options)
+            .map(Compiled::Owned)
+            .map_err(|e| e.to_string());
         // This cache belongs to this worker, open instance, revision and layout.
         #[cfg(feature = "desktop")]
         let mut cache = TextCache::default();
         let warnings: Arc<[String]> = document
             .as_ref()
-            .map(|doc| doc.warnings.clone().into())
+            .map(Compiled::warnings)
             .unwrap_or_default();
         'page: loop {
             let physical = job.key.physical;
@@ -536,11 +601,12 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
                     return Err("superseded during compilation".into());
                 }
                 let scene = doc
+                    .document()
                     .import(physical, Default::default())
                     .map_err(|e| e.to_string())?
                     .scene;
                 let page = PreparedPage::new(&scene).map_err(|e| e.to_string())?;
-                Ok((page, scene.size, doc.pages()))
+                Ok((page, scene.size, doc.document().pages()))
             });
             let mut session = prepared.as_ref().map(|(page, size, count)| {
                 (
@@ -569,7 +635,7 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
                             if project != key.project || physical != key.physical {
                                 return Err("Layout changed".into());
                             }
-                            cache.read(doc, physical, query.as_deref(), current)
+                            cache.read(doc.document(), physical, query.as_deref(), current)
                         });
                         hook(Stage::TextReady);
                         let mut s = queue.slots.lock().unwrap();

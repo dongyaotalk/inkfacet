@@ -200,6 +200,19 @@ impl Interaction {
         self.index.is_some()
     }
     #[cfg(test)]
+    pub(crate) fn test_has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_query_is_empty(&self) -> bool {
+        self.query.is_empty()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_set_query(&mut self, query: &str) {
+        self.query = query.to_string();
+        self.dirty = true;
+    }
+    #[cfg(test)]
     pub(crate) fn test_select_first(&mut self) {
         let index = self.index.as_ref().expect("text ready");
         let c = index
@@ -228,6 +241,9 @@ impl Interaction {
         self.error = None;
         self.note.clear();
         self.reveal = None;
+    }
+    pub fn reset_for_new_edition(&mut self) {
+        *self = Self::default();
     }
     fn edit(&mut self, host: &Host) {
         host.cancel_text();

@@ -182,11 +182,13 @@ target/mobile-venv/bin/python scripts/check-mobile.py
 
 ### 启动可选的桌面阅读器
 
-[独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。桌面窗口还提供固定的 **Bridge editions** 演示，只读取编译时嵌入的无图桥课：在单栏/双栏两种纸面版式（五页/四页）间切换，用严格范围书签恢复同一引文并查看投影后的真实页面几何，选择 100%/150%/200% 离线 Web 字号，并在明确操作后把预算受控的新 HTML 文件导出、复制本地路径或交给默认浏览器（均不经过 shell）。该入口不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
+[独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。桌面窗口还提供固定的 **Bridge editions** 演示，只读取编译时嵌入的无图桥课：在单栏/双栏两种纸面版式（五页/四页）间切换，用严格范围书签恢复同一引文并查看投影后的真实页面几何，选择 100%/150%/200% 离线 Web 字号，并在明确操作后把预算受控的新 HTML 文件导出、复制本地路径或交给默认浏览器（均不经过 shell）。固定桥课入口仍只接受内置无图夹具；可信本地章节 HTML/JSON 与受限 Markdown（例如带图片和显式静态字体的 `chapter.json`、`chord-note.md`）则通过可选 `desktop` 构建的同一入口及与 CLI 共享的准备库打开。其 **Local** 页签提供真实目录树跳转、复用已检查图片快照的单双栏切换及失败时保留旧布局、不重编纸面的 Web 100/150/200%、带文件身份校验的显式离线 HTML 导出与复制路径/浏览器交接、旧帧/文字索引/选区失效、四类内存上界以及显式中文 UI 字体诊断。旧 `.typ` 路径保持不变。
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml -- --headless
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
+CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml --features desktop -- --headless examples/edition/chapter-html/chapter.json --input-format chapter-json --font-dir examples/chapter --body-font "InkFacet Chapter"
+CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml --features desktop -- examples/edition/chord-note.md --input-format markdown --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
 桌面命令需要支持 OpenGL 的图形会话；可选 `desktop` 特性启用 eframe、egui 和 Glow，并启用平台剪贴板功能。[阅读示例说明](examples/viewer/README.md)记录了完整控件、查找与选区限制、有界取消及几何诊断。
@@ -202,7 +204,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 - [edition-input](crates/edition-input/src/lib.rs) 是尚未发布的库，用于有界读取章节输入与宿主资源：严格 JSON 信封、仅限 `Data.Data.Content` 内原始 LF/CRLF 的可选兼容模式（规范为 LF，并报告次数与首处区间告警）、显式原始 UTF-8 HTML 片段、通过单次实体解码生成共享 `ChapterDocument` 的受限章节 HTML 词法/语法读取器、共享的 `load_chapter_file`/`AssetLoader` 宿主辅助（受控根下的静态 PNG/JPEG 快照与预算，复用已锁定的 `png 0.18.1`、`skrifa 0.50.0`、`zune-core 0.5.5` 与 `zune-jpeg 0.5.17`）、不启用系统回退的显式静态字体 `cmap` 覆盖预检（`check_font_coverage`），以及分阶段章节纸面编译（`compile_chapter_print`）：校验几何、通过固定版本的 `inkfacet-import-typst` 路径与显式字体目录编译、清理临时工程并附加物理 `PageLocation`。紧凑 `SourceMap` 将解码后的 HTML 字节映射回源字节，类型化错误报告解码 HTML 与原始输入的字节位置而不回显正文。`inkfacet inspect` 只读使用这些辅助；内容 crate 的章节 HTML 发射器通过 `emit_chapter_html` 使用共享模型与已校验快照，章节纸面通过 `emit_chapter_typst` 与共享快照的 `compile_chapter_print_from_snapshots` 使用它们。`inkfacet edition` 提供显式 `--input-format markdown|chapter-html|chapter-json`（默认 `markdown`），并以同一章节管线交付单页与整篇。
 - [cli](crates/cli/src/main.rs) 负责命令选择、参数与退出状态、内置演示场景、版式资产、只读章节 `inspect` 预检、可选 EPUB 交付、整篇纸面版管线、流式 PNG 输出和文件发布。
 
-[阅读示例](examples/viewer/README.md)是建立在这些公共 crate 之上的独立可选 Rust 示例，拥有自己的锁文件和 `desktop` 特性，不是渲染器或 CLI 的核心依赖。根工作区检查不运行该示例；其 Linux 工作流会构建桌面特性并在不打开原生窗口的情况下检查两种模式。
+[阅读示例](examples/viewer/README.md)是建立在这些公共 crate 之上的独立可选 Rust 示例，拥有自己的锁文件和 `desktop` 特性，不是渲染器或 CLI 的核心依赖。启用 `desktop` 后还使用共享的 `inkfacet-edition-input` 准备库打开可信本地章节 HTML/JSON 与受限 Markdown，包括已检查图片、字体、纸面布局和缓存的离线 Web 版本。根工作区检查不运行该示例；其 Linux 工作流会构建桌面特性，在不打开原生窗口的情况下检查两种模式，运行本地 chapter-json、chapter-html 与 Markdown 无窗口入口，并监听共享 edition-input 与公开版式夹具路径。
 
 ### 按用途选择入口
 
@@ -239,7 +241,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-pa
 ## 当前能力与限制
 
 - 可信 Typst 工程支持静态轮廓文字、原生公式、实色路径、有界虚线/点线描边、解析线性/径向形状填充、变换、裁剪、透明 PNG 和无 ICC 静态 JPEG；受限中文源支持带显式 ID 的节、段落、注释、受控相对 PNG/JPEG 插图、行内/独立公式 AST 及文内节引用。系统字体与远程包已禁用。不受支持的渐变类型/混色空间、不受支持的虚线模式、彩色或可变字体、SVG 和嵌入 PDF 会报错，详见[支持范围和错误码](docs/decisions/0008-phase-c.md)。
-- 桌面阅读器是诊断式阅读示例和可选集成，不是通用编辑器。其 **Bridge editions** 入口只接受内置无图桥课夹具，不接受任意 Markdown 或图片；`chord-note.md` 等文件请使用 CLI 的 `--book-dir` 模式。
+- 桌面阅读器是诊断式阅读示例和可选集成，不是通用编辑器或 WebView。固定 **Bridge editions** 演示只接受内置无图桥课夹具；可信本地章节 HTML/JSON 与受限 Markdown（如 `chord-note.md`）通过共享准备库显式打开，要求成对静态字体和已检查资源。阅读器自身不解析 HTML，也不应打开不受信任的文件。
 - 当前不支持 PDF 或 EPUB 导入、通用 LaTeX 导入、GPU 绘制、库内通用浏览器排版引擎、可变字体和彩色字形。EPUB 输出仅接受受控静态 PNG 或受支持的 JPEG 资源；CLI 多文件发布不保证崩溃原子性，Rust 接口仍处于实验阶段。
 - 当前主线包含尚未发布的 `inkfacet-edition-input` 库，用于有界读取章节 JSON 信封与原始 HTML 片段输入及其受限章节 HTML 读取器、受控根资源与字体宿主辅助，`inkfacet-content` 中的共享 `ChapterDocument` 模型、其离线章节 HTML 发射器（`emit_chapter_html`，支持嵌套目录、单题注分片图像表、内嵌已校验图片与 `LayoutMap` 锚点）、章节纸面排版路径（`emit_chapter_typst` 与共享快照的 `compile_chapter_print_from_snapshots`，保留原始编号标题、绑定表题、安全续片分页、显式几何错误与已附加位置的 `LayoutMap` 锚点）以及章节 EPUB 发射器（`emit_chapter_epub`）；`inkfacet inspect` 与 `inkfacet edition --input-format chapter-html|chapter-json` 使用这些章节辅助交付单页与整篇。
 - 编译和阅读器都面向可信本地输入：Typst 编译没有沙箱或硬内存上限，阅读器不应打开不受信任的文件。墨棱不是未受信文档服务。

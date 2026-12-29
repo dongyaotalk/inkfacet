@@ -3,6 +3,7 @@ use crate::{
     Measurement, VIEW_PIXELS, chapter,
     edition::{Columns, DEFAULT_QUOTE, EditionShowcase, ExportedHtml, WebScale},
     host::{Host, Key, Project},
+    project::{LocalEdition, LocalEditionOptions, MemoryReport},
     texture::{MAX_PIXELS, Texture},
     viewport::{Camera, Viewport},
 };
@@ -24,6 +25,20 @@ enum EditionAction {
     Export,
     CopyPath,
     OpenBrowser,
+}
+
+enum LocalAction {
+    Columns(Columns),
+    WebScale(WebScale),
+    Jump(usize),
+    Export,
+    CopyPath,
+    OpenBrowser,
+}
+
+pub enum OpenInput {
+    Typst { project: Project, local: bool },
+    Local(LocalEditionOptions),
 }
 
 fn queue_copy_path(ctx: &Context, export: &ExportedHtml) -> Result<(), String> {
@@ -72,8 +87,23 @@ fn configure(ctx: &Context) {
     });
 }
 
-pub fn open(input: Project, local: bool, timing: bool) -> Result<(), String> {
+pub fn open(input: OpenInput, timing: bool) -> Result<(), String> {
     let launch = Instant::now();
+    let (project, local, local_edition, window_title) = match input {
+        OpenInput::Typst { project, local } => (project, local, None, "InkFacet".to_string()),
+        OpenInput::Local(options) => {
+            let edition = LocalEdition::new(options)?;
+            let title = edition.title().to_string();
+            let project = edition.project();
+            (project, false, Some(edition), title)
+        }
+    };
+    let document_title = local_edition
+        .as_ref()
+        .map(|edition| edition.title().to_string())
+        .unwrap_or_else(|| window_title.clone());
+    let ui_font_error =
+        crate::project::check_ui_font_coverage_at(&chapter(), &document_title).err();
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
@@ -84,19 +114,21 @@ pub fn open(input: Project, local: bool, timing: bool) -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "InkFacet",
+        &window_title,
         options,
         Box::new(move |cc| {
             if cc.gl.is_none() {
                 return Err("Glow context unavailable".into());
             }
             configure(&cc.egui_ctx);
-            Ok(Box::new(Reader::new(
+            Ok(Box::new(Reader::from_parts(
                 &cc.egui_ctx,
-                input,
+                project,
                 local,
                 timing,
                 launch,
+                local_edition,
+                ui_font_error,
             )))
         }),
     )
@@ -122,6 +154,12 @@ struct Reader {
     diagnostics: bool,
     detail: String,
     edition: Option<EditionShowcase>,
+    local_edition: Option<LocalEdition>,
+    local_export_path: String,
+    local_error: Option<String>,
+    tile_retained: u64,
+    document_title: String,
+    ui_font_error: Option<String>,
     export_path: String,
     ui_message: String,
     launch: Instant,
@@ -129,13 +167,46 @@ struct Reader {
 }
 
 impl Reader {
+    #[cfg(test)]
     fn new(ctx: &Context, project: Project, local: bool, timing: bool, launch: Instant) -> Self {
+        Self::from_parts(ctx, project, local, timing, launch, None, None)
+    }
+
+    fn from_parts(
+        ctx: &Context,
+        project: Project,
+        local: bool,
+        timing: bool,
+        launch: Instant,
+        local_edition: Option<LocalEdition>,
+        ui_font_error: Option<String>,
+    ) -> Self {
         let repaint = ctx.clone();
+        let title = if local_edition.is_some() || local {
+            "Local"
+        } else {
+            LESSON
+        };
+        let document_title = local_edition
+            .as_ref()
+            .map_or_else(|| title.to_string(), |edition| edition.title().to_string());
+        let ui_message = local_edition
+            .as_ref()
+            .map(|edition| {
+                format!(
+                    "Local {} edition: {} pages, {}, Web {}",
+                    edition.format().as_str(),
+                    edition.pages(),
+                    edition.columns().label(),
+                    edition.web_scale().label()
+                )
+            })
+            .unwrap_or_default();
         Self {
             host: Host::with_wake(move || repaint.request_repaint()),
-            local: local.then(|| project.clone()),
+            local: (local && local_edition.is_none()).then(|| project.clone()),
             project,
-            title: if local { "Local" } else { LESSON },
+            title,
             index: if timing { 3 } else { 0 },
             pages: 0,
             size: None,
@@ -153,8 +224,14 @@ impl Reader {
             diagnostics: false,
             detail: String::new(),
             edition: None,
+            local_edition,
+            local_export_path: "target/local-edition.html".to_string(),
+            local_error: None,
+            tile_retained: 0,
+            document_title,
+            ui_font_error,
             export_path: "target/bridge-edition.html".to_string(),
-            ui_message: String::new(),
+            ui_message,
             launch,
             measure: timing.then(Measurement::default),
         }
@@ -166,6 +243,7 @@ impl Reader {
         self.pending = None;
         self.requested = None;
         self.texture.handle = None;
+        self.tile_retained = 0;
         self.detail.clear();
         self.error = None;
         self.index = index;
@@ -180,6 +258,16 @@ impl Reader {
             && let Some(edition) = self.edition.as_mut()
         {
             edition.deactivate();
+        }
+        if self.title == "Local" && name != "Local" {
+            if let Some(edition) = self.local_edition.as_mut() {
+                edition.clear_export();
+            }
+            self.local_error = None;
+        }
+        if name == "Local" && self.local_edition.is_some() {
+            self.select_local_edition();
+            return;
         }
         if name == EDITION {
             self.select_edition();
@@ -200,6 +288,35 @@ impl Reader {
         self.camera.zoom = 1.25;
         self.fit = false;
         self.ui_message.clear();
+        self.document_title = name.to_string();
+        self.page(0);
+    }
+
+    fn select_local_edition(&mut self) {
+        let Some(local) = self.local_edition.as_ref() else {
+            return;
+        };
+        let project = local.project();
+        let title = local.title().to_string();
+        let message = format!(
+            "Local {} edition: {} pages, {}, Web {}",
+            local.format().as_str(),
+            local.pages(),
+            local.columns().label(),
+            local.web_scale().label()
+        );
+        let warning = local.warning().map(str::to_string);
+        self.project = project;
+        self.text.reset_for_new_edition();
+        self.title = "Local";
+        self.document_title = title;
+        self.pages = 0;
+        self.camera.zoom = 1.25;
+        self.fit = false;
+        self.local_error = None;
+        self.ui_message = warning.map_or(message.clone(), |warning| {
+            format!("{message}; warning: {warning}")
+        });
         self.page(0);
     }
 
@@ -393,6 +510,342 @@ impl Reader {
         }
     }
 
+    fn local_memory_report(&self) -> Option<MemoryReport> {
+        self.local_edition
+            .as_ref()
+            .map(|edition| edition.memory_report(self.tile_retained))
+    }
+
+    fn switch_local_columns(&mut self, target: Columns) {
+        let outcome = match self.local_edition.as_mut() {
+            Some(edition) => edition.switch_columns(target),
+            None => return,
+        };
+        match outcome {
+            Ok(false) => {
+                self.ui_message = format!("Local layout already {} columns", target.label());
+            }
+            Ok(true) => {
+                let (project, message) = {
+                    let edition = self.local_edition.as_ref().unwrap();
+                    (
+                        edition.project(),
+                        format!(
+                            "Local layout: {}, {} pages, print compiles {}, generation {}; previous texture and selection dropped",
+                            edition.columns().label(),
+                            edition.pages(),
+                            edition.print_compiles(),
+                            edition.layout_generation()
+                        ),
+                    )
+                };
+                self.host.invalidate();
+                self.text = Default::default();
+                self.pending = None;
+                self.requested = None;
+                self.texture.handle = None;
+                self.tile_retained = 0;
+                self.detail.clear();
+                self.error = None;
+                self.pages = 0;
+                self.size = None;
+                self.index = 0;
+                self.center = true;
+                self.camera.offset = [MARGIN; 2];
+                self.project = project;
+                self.local_error = None;
+                self.ui_message = message;
+            }
+            Err(error) => {
+                let message = format!("Layout switch failed: {error}; previous layout kept");
+                self.local_error = Some(message.clone());
+                self.ui_message = message;
+            }
+        }
+    }
+
+    fn set_local_web_scale(&mut self, scale: WebScale) {
+        let outcome = match self.local_edition.as_mut() {
+            Some(edition) => edition.set_web_scale(scale),
+            None => return,
+        };
+        match outcome {
+            Ok(true) => {
+                let (bytes, compiles) = self.local_edition.as_ref().map_or((0, 0), |edition| {
+                    (edition.current_web_bytes(), edition.print_compiles())
+                });
+                self.local_error = None;
+                self.ui_message = format!(
+                    "Web {} ({} bytes); print layout, texture and selection unchanged; print compiles {}; export cleared",
+                    scale.label(),
+                    bytes,
+                    compiles
+                );
+            }
+            Ok(false) => {
+                self.ui_message = format!("Web {} already selected", scale.label());
+            }
+            Err(error) => {
+                let message = format!("Web switch failed: {error}; previous Web kept");
+                self.local_error = Some(message.clone());
+                self.ui_message = message;
+            }
+        }
+    }
+
+    fn local_jump(&mut self, index: usize) {
+        let Some((title, label, location)) = self.local_edition.as_ref().and_then(|edition| {
+            let entry = edition.outline().get(index)?;
+            Some((
+                entry.title.clone(),
+                entry.id.clone(),
+                edition.prepared().label_location(&entry.id),
+            ))
+        }) else {
+            self.local_error = Some("Contents entry has no printed label".into());
+            return;
+        };
+        let Some((page, point)) = location else {
+            let message = format!("Contents entry {label:?} is not placed in the print layout");
+            self.local_error = Some(message.clone());
+            self.ui_message = message;
+            return;
+        };
+        self.local_error = None;
+        self.jump_to_anchor(page, point);
+        self.ui_message = format!(
+            "Jumped to {title:?} on page {page} at ({:.1}, {:.1}) pt",
+            point.0, point.1
+        );
+    }
+
+    fn export_local_html(&mut self, path: &Path) {
+        let outcome = match self.local_edition.as_mut() {
+            Some(edition) => edition.export_html(path),
+            None => return,
+        };
+        match outcome {
+            Ok(export) => {
+                self.local_export_path = export.path().to_string_lossy().into_owned();
+                self.local_error = None;
+                self.ui_message = format!(
+                    "Exported {} bytes (Web {}) to {}",
+                    export.bytes(),
+                    export.web_scale().label(),
+                    export.path().display()
+                );
+            }
+            Err(error) => {
+                let message = format!("Export failed: {error}");
+                self.local_error = Some(message.clone());
+                self.ui_message = message;
+            }
+        }
+    }
+
+    fn copy_local_path(&mut self, ctx: &Context) {
+        let Some(export) = self
+            .local_edition
+            .as_ref()
+            .and_then(|edition| edition.export())
+        else {
+            self.ui_message = "No successful export to copy".into();
+            return;
+        };
+        match queue_copy_path(ctx, export) {
+            Ok(()) => {
+                self.ui_message = format!("Copy path requested: {}", export.copy_text());
+            }
+            Err(error) => {
+                self.ui_message = format!("Copy path refused: {error}");
+            }
+        }
+    }
+
+    fn open_local_browser(&mut self) {
+        let Some(export) = self
+            .local_edition
+            .as_ref()
+            .and_then(|edition| edition.export())
+        else {
+            self.ui_message = "No successful export to open".into();
+            return;
+        };
+        match export.open_in_browser() {
+            Ok(()) => {
+                self.ui_message = format!(
+                    "Requested default browser handoff for {}",
+                    export.path().display()
+                );
+            }
+            Err(error) => {
+                self.ui_message = format!("Browser handoff failed: {error}");
+            }
+        }
+    }
+
+    fn local_edition_toolbar(&mut self, ui: &mut Ui) {
+        if self.title != "Local" {
+            return;
+        }
+        let Some(edition) = self.local_edition.as_ref() else {
+            return;
+        };
+        let columns = edition.columns();
+        let web_scale = edition.web_scale();
+        let pages = edition.pages();
+        let generation = edition.layout_generation();
+        let print_compiles = edition.print_compiles();
+        let parse_count = edition.source().parse_count();
+        let anchors = edition.layout_nodes();
+        let snapshots = edition.source().snapshot_count();
+        let source_bytes = edition.source().source_bytes();
+        let web_bytes = edition.current_web_bytes();
+        let web_summary = format!(
+            "Web {}: {} B / {} B budget",
+            web_scale.label(),
+            web_bytes,
+            crate::edition::HTML_BUDGET_BYTES
+        );
+        let export = edition.export().map(|export| {
+            format!(
+                "export: {} B, Web {} (rev {}.{})",
+                export.bytes(),
+                export.web_scale().label(),
+                export.revision().0,
+                export.revision().1
+            )
+        });
+        let has_export = edition.export().is_some();
+        let outline = edition.outline().to_vec();
+        let warning = edition.warning().map(str::to_string);
+        let title = edition.title().to_string();
+        let format = edition.format().as_str();
+        let memory = edition.memory_report(self.tile_retained).summary();
+        let local_error = self.local_error.clone();
+        let ui_message = self.ui_message.clone();
+        let export_path = &mut self.local_export_path;
+        let mut action = None;
+        egui::Frame::new()
+            .fill(Color32::WHITE)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{title} ({format})")).strong());
+                    ui.label(
+                        RichText::new(format!(
+                            "{} page(s), {source_bytes} source B, {snapshots} images, labels {}",
+                            pages,
+                            outline.len()
+                        ))
+                        .size(13.),
+                    );
+                });
+                if let Some(warning) = &warning {
+                    ui.label(
+                        RichText::new(format!("warning: {warning}"))
+                            .size(13.)
+                            .color(Color32::from_rgb(150, 94, 20)),
+                    );
+                }
+                if let Some(error) = &local_error {
+                    ui.label(
+                        RichText::new(error)
+                            .size(13.)
+                            .color(Color32::from_rgb(143, 47, 22)),
+                    );
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Print:").strong());
+                    for option in Columns::ALL {
+                        let active = columns == option;
+                        let button = Button::new(option.label()).fill(if active {
+                            TEAL
+                        } else {
+                            Color32::from_rgb(238, 243, 243)
+                        });
+                        if ui.add(button).clicked() && !active {
+                            action = Some(LocalAction::Columns(option));
+                        }
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Web:").strong());
+                    for option in WebScale::ALL {
+                        let active = web_scale == option;
+                        let button = Button::new(option.label()).fill(if active {
+                            TEAL
+                        } else {
+                            Color32::from_rgb(238, 243, 243)
+                        });
+                        if ui.add(button).clicked() && !active {
+                            action = Some(LocalAction::WebScale(option));
+                        }
+                    }
+                    ui.label(RichText::new(web_summary).size(13.));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("HTML path:").strong());
+                    ui.add(egui::TextEdit::singleline(export_path).desired_width(280.));
+                    if ui.button("Export HTML").clicked() {
+                        action = Some(LocalAction::Export);
+                    }
+                    if ui
+                        .add_enabled(has_export, Button::new("Copy path"))
+                        .clicked()
+                    {
+                        action = Some(LocalAction::CopyPath);
+                    }
+                    if ui
+                        .add_enabled(has_export, Button::new("Open browser"))
+                        .clicked()
+                    {
+                        action = Some(LocalAction::OpenBrowser);
+                    }
+                    if let Some(export) = &export {
+                        ui.label(RichText::new(export.clone()).size(13.));
+                    }
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "parse {parse_count}, anchors {anchors}, print compiles {print_compiles}, layout generation {generation} | {memory}"
+                    ))
+                    .size(13.)
+                    .color(TEAL),
+                );
+                ui.label(RichText::new(ui_message.clone()).size(13.));
+                ui.label(RichText::new("Contents:").strong());
+                egui::ScrollArea::vertical()
+                    .id_salt("local-contents")
+                    .max_height(120.)
+                    .show(ui, |ui| {
+                        for (index, entry) in outline.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.add_space(
+                                    entry.level.saturating_sub(1) as f32 * 14.,
+                                );
+                                let label = entry.title.clone();
+                                if ui.selectable_label(false, label).clicked() {
+                                    action = Some(LocalAction::Jump(index));
+                                }
+                            });
+                        }
+                    });
+            });
+        match action {
+            Some(LocalAction::Columns(columns)) => self.switch_local_columns(columns),
+            Some(LocalAction::WebScale(scale)) => self.set_local_web_scale(scale),
+            Some(LocalAction::Jump(index)) => self.local_jump(index),
+            Some(LocalAction::Export) => {
+                let path = self.local_export_path.trim().to_string();
+                self.export_local_html(Path::new(&path));
+            }
+            Some(LocalAction::CopyPath) => self.copy_local_path(ui.ctx()),
+            Some(LocalAction::OpenBrowser) => self.open_local_browser(),
+            None => {}
+        }
+    }
+
     fn controls(&mut self, ui: &mut Ui) {
         egui::Frame::new()
             .fill(INK)
@@ -408,7 +861,7 @@ impl Reader {
                     );
                     ui.add_space(12.);
                     for name in [LESSON, CHORD, EDITION, "Local"] {
-                        if name == "Local" && self.local.is_none() {
+                        if name == "Local" && self.local.is_none() && self.local_edition.is_none() {
                             continue;
                         }
                         let active = self.title == name;
@@ -424,6 +877,14 @@ impl Reader {
                             self.select(name);
                         }
                     }
+                    if self.title == "Local" && self.local_edition.is_some() {
+                        ui.add_space(12.);
+                        ui.label(
+                            RichText::new(&self.document_title)
+                                .size(15.)
+                                .color(Color32::WHITE),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(if self.diagnostics {
@@ -438,6 +899,18 @@ impl Reader {
                     });
                 });
             });
+        if let Some(error) = self.ui_font_error.clone() {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(255, 242, 224))
+                .inner_margin(4)
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(error)
+                            .size(13.)
+                            .color(Color32::from_rgb(143, 47, 22)),
+                    );
+                });
+        }
         egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(10)
@@ -498,6 +971,7 @@ impl Reader {
                 });
             });
         self.edition_toolbar(ui);
+        self.local_edition_toolbar(ui);
         let jump = egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(6)
@@ -762,6 +1236,7 @@ impl Reader {
             return Err("Mismatched viewport".into());
         }
         self.pages = frame.pages;
+        self.tile_retained = frame.retained;
         if self.size.replace(frame.size).is_none() && self.measure.is_none() {
             self.position(extent);
             if self
@@ -996,6 +1471,23 @@ impl Reader {
                                 ui.label(format!("Bookmark error: {error}"));
                             }
                         }
+                        if let Some(edition) = &self.local_edition {
+                            ui.label(format!(
+                                "Local {}: {} | pages={} compiles={} gen={} web={} html={} B source={} B assets={} B",
+                                edition.format().as_str(),
+                                edition.columns().label(),
+                                edition.pages(),
+                                edition.print_compiles(),
+                                edition.layout_generation(),
+                                edition.web_scale().label(),
+                                edition.current_web_bytes(),
+                                edition.source().source_bytes(),
+                                edition.source().asset_bytes(),
+                            ));
+                        }
+                        if let Some(report) = self.local_memory_report() {
+                            ui.label(format!("Memory: {}", report.summary()));
+                        }
                     }
                 });
         }
@@ -1018,6 +1510,8 @@ impl eframe::App for Reader {
         self.texture.handle = None;
         let stats = self.host.shutdown();
         self.edition = None;
+        self.local_edition = None;
+        self.tile_retained = 0;
         println!(
             "Close: {} uploads, page handle released, worker joined: {stats:?}",
             self.texture.uploads,
@@ -1092,6 +1586,218 @@ mod tests {
         assert!(reader.texture.handle.is_none());
         wait(&mut reader, 3);
         assert_eq!((reader.index, reader.pages), (0, 1));
+    }
+
+    fn copy_local_fixture(dir: &Path, fonts: &Path) {
+        std::fs::create_dir_all(dir.join("tables")).unwrap();
+        for name in [
+            "chapter.json",
+            "chapter.html",
+            "multiline.txt",
+            "tables/a.png",
+            "tables/b1.jpg",
+            "tables/b2.jpg",
+            "tables/c.png",
+        ] {
+            std::fs::copy(
+                chapter().join("../edition/chapter-html").join(name),
+                dir.join(name),
+            )
+            .unwrap();
+        }
+        std::fs::create_dir_all(fonts).unwrap();
+        for entry in std::fs::read_dir(chapter()).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                std::fs::copy(entry.path(), fonts.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    fn local_options(input: std::path::PathBuf, fonts: std::path::PathBuf) -> LocalEditionOptions {
+        LocalEditionOptions {
+            input,
+            format: crate::project::LocalInputFormat::ChapterJson,
+            font_dir: fonts,
+            body_font: "InkFacet Chapter".into(),
+            assets_dir: None,
+            allow_content_newlines: false,
+        }
+    }
+
+    #[test]
+    fn local_edition_interaction_jumps_scales_exports_fails_and_keeps_previous_layout() {
+        let ctx = Context::default();
+        configure(&ctx);
+        let temp = edition_test_dir();
+        let fixture = temp.join("fixture");
+        let fonts = temp.join("fonts");
+        copy_local_fixture(&fixture, &fonts);
+        let options = local_options(fixture.join("chapter.json"), fonts.clone());
+        let edition = LocalEdition::new(options).unwrap();
+        let project = edition.project();
+        let mut reader = Reader::from_parts(
+            &ctx,
+            project,
+            false,
+            false,
+            Instant::now(),
+            Some(edition),
+            None,
+        );
+        wait_uploads(&ctx, &mut reader, 1);
+        assert_eq!(reader.title, "Local");
+        assert_eq!(reader.document_title, "1 量一块圆石板上的弦");
+        assert_eq!(reader.pages, 5);
+        wait_text_index(&ctx, &mut reader);
+        assert!(reader.text.indexed());
+        reader.text.test_select_first();
+        assert!(reader.text.test_has_selection());
+        reader.text.test_set_query("弦");
+        assert!(!reader.text.test_query_is_empty());
+        let old_handle = reader.texture.handle.as_ref().unwrap().id();
+        let old_uploads = reader.texture.uploads;
+        let outline = reader.local_edition.as_ref().unwrap().outline().to_vec();
+        let target = outline
+            .iter()
+            .position(|entry| entry.title.starts_with("3.3"))
+            .expect("fixture heading");
+        reader.local_jump(target);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        assert!(reader.texture.handle.is_none());
+        assert!(!reader.text.indexed());
+        assert!(!reader.text.test_has_selection());
+        assert_eq!(reader.texture.uploads, old_uploads);
+        assert_eq!(reader.pending, None);
+        assert_eq!(reader.requested, None);
+        wait_uploads(&ctx, &mut reader, old_uploads + 1);
+        assert!(
+            !reader
+                .texture
+                .handle
+                .as_ref()
+                .is_some_and(|handle| handle.id() == old_handle)
+        );
+        wait_text_index(&ctx, &mut reader);
+        let table_start = reader.index;
+        reader.page(reader.index + 1);
+        assert!(reader.texture.handle.is_none());
+        assert!(!reader.text.indexed());
+        wait_uploads(&ctx, &mut reader, old_uploads + 2);
+        assert_eq!(reader.index, table_start + 1);
+        assert_eq!(reader.pages, 5);
+
+        let project_before_web = reader.project.clone();
+        let compiled_before_web = reader.local_edition.as_ref().unwrap().print_compiles();
+        let generation_before_web = reader.local_edition.as_ref().unwrap().layout_generation();
+        let handle_before_web = reader.texture.handle.as_ref().unwrap().id();
+        wait_text_index(&ctx, &mut reader);
+        assert!(reader.text.indexed());
+        reader.text.test_select_first();
+        let export_one = temp.join("local-one.html");
+        reader.local_export_path = export_one.to_string_lossy().into_owned();
+        reader.export_local_html(&export_one);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        assert!(reader.local_edition.as_ref().unwrap().export().is_some());
+        reader.set_local_web_scale(WebScale::Percent150);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().web_scale(),
+            WebScale::Percent150
+        );
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().print_compiles(),
+            compiled_before_web
+        );
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().layout_generation(),
+            generation_before_web
+        );
+        assert_eq!(reader.project, project_before_web);
+        assert_eq!(
+            reader.texture.handle.as_ref().unwrap().id(),
+            handle_before_web
+        );
+        assert!(reader.text.indexed());
+        assert!(reader.text.test_has_selection());
+        assert!(reader.local_edition.as_ref().unwrap().export().is_none());
+        assert!(reader.local_edition.as_ref().unwrap().export().is_none());
+
+        let export_two = temp.join("local-two.html");
+        reader.local_export_path = export_two.to_string_lossy().into_owned();
+        reader.export_local_html(&export_two);
+        assert!(reader.local_edition.as_ref().unwrap().export().is_some());
+        let uploads_before_columns = reader.texture.uploads;
+        let project_one = reader.project.clone();
+        reader.switch_local_columns(Columns::Two);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().columns(),
+            Columns::Two
+        );
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().print_compiles(),
+            compiled_before_web + 1
+        );
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().layout_generation(),
+            generation_before_web + 1
+        );
+        assert_ne!(reader.project, project_one);
+        assert!(reader.texture.handle.is_none());
+        assert!(!reader.text.indexed());
+        assert!(reader.local_edition.as_ref().unwrap().export().is_none());
+        assert_eq!(reader.pages, 0);
+        assert_eq!(reader.texture.uploads, uploads_before_columns);
+        wait_uploads(&ctx, &mut reader, uploads_before_columns + 1);
+        assert_eq!(reader.pages, 3);
+
+        for entry in std::fs::read_dir(&fonts).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext == "otf" || ext == "ttf")
+            {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        let handle = reader.texture.handle.as_ref().unwrap().id();
+        let previous_project = reader.project.clone();
+        reader.switch_local_columns(Columns::One);
+        assert!(
+            reader
+                .local_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Layout switch failed")),
+            "{:?}",
+            reader.local_error
+        );
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().columns(),
+            Columns::Two
+        );
+        assert_eq!(reader.local_edition.as_ref().unwrap().pages(), 3);
+        assert_eq!(reader.project, previous_project);
+        assert_eq!(reader.pages, 3);
+        assert_eq!(reader.texture.handle.as_ref().unwrap().id(), handle);
+        reader.set_local_web_scale(WebScale::Percent200);
+        assert!(reader.local_error.is_none());
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().web_scale(),
+            WebScale::Percent200
+        );
+        assert_eq!(reader.texture.handle.as_ref().unwrap().id(), handle);
+        let export_three = temp.join("local-three.html");
+        reader.export_local_html(&export_three);
+        assert!(reader.local_edition.as_ref().unwrap().export().is_some());
+        reader.local_jump(outline.len() - 1);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        wait_uploads(&ctx, &mut reader, uploads_before_columns + 2);
+        assert!(reader.local_memory_report().is_some());
+        <Reader as eframe::App>::on_exit(&mut reader, None);
+        assert!(reader.local_edition.is_none());
+        assert!(reader.texture.handle.is_none());
+        std::fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]

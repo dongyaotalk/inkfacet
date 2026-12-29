@@ -6,6 +6,8 @@ mod host;
 #[cfg(feature = "desktop")]
 mod interaction;
 #[cfg(feature = "desktop")]
+mod project;
+#[cfg(feature = "desktop")]
 mod texture;
 mod viewport;
 
@@ -18,39 +20,238 @@ use std::{
 };
 use viewport::Viewport;
 
-const USAGE: &str = "usage: inkfacet-viewer [--headless] [INPUT.typ [--font-dir DIR] | --measure]\nWindow mode requires --features desktop";
+const USAGE: &str = "usage: inkfacet-viewer [--headless] [INPUT.typ [--font-dir DIR] | INPUT --input-format markdown|chapter-html|chapter-json --font-dir DIR --body-font FAMILY [--assets-dir DIR] [--allow-content-newlines] | --measure]\nWindow mode requires --features desktop";
 const VIEW_PIXELS: u64 = 512 * 512;
 
 fn chapter() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../chapter")
 }
 
-fn project(mut args: impl Iterator<Item = OsString>) -> Result<Project, String> {
-    let mut file = None;
-    let mut fonts = None;
-    while let Some(arg) = args.next() {
-        if arg == "--font-dir" && fonts.is_none() {
-            let dir = args
-                .next()
-                .filter(|d| !d.is_empty() && !d.to_string_lossy().starts_with("--"))
-                .ok_or(USAGE)?;
-            fonts = Some(PathBuf::from(dir));
-        } else if file.is_none()
-            && !arg.to_string_lossy().starts_with('-')
-            && Path::new(&arg).extension().is_some_and(|ext| ext == "typ")
-        {
-            file = Some(PathBuf::from(arg));
-        } else {
-            return Err(USAGE.into());
+#[derive(Default)]
+struct Cli {
+    headless: bool,
+    timing: bool,
+    input: Option<PathBuf>,
+    font_dir: Option<PathBuf>,
+    body_font: Option<String>,
+    input_format: Option<String>,
+    assets_dir: Option<PathBuf>,
+    allow_content_newlines: bool,
+}
+
+fn required_value(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<OsString, String> {
+    args.next()
+        .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
+        .ok_or_else(|| format!("{flag} requires a value\n{USAGE}"))
+}
+
+fn parse_cli(args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
+    let mut rest = args.peekable();
+    let cli = Cli {
+        headless: rest.next_if(|arg| arg == "--headless").is_some(),
+        ..Default::default()
+    };
+    let mut cli = cli;
+    while let Some(arg) = rest.next() {
+        match arg.to_string_lossy().as_ref() {
+            "--measure" => {
+                if cli.timing {
+                    return Err(USAGE.into());
+                }
+                cli.timing = true;
+            }
+            "--font-dir" => {
+                if cli.font_dir.is_some() {
+                    return Err(USAGE.into());
+                }
+                cli.font_dir = Some(PathBuf::from(required_value(&mut rest, "--font-dir")?));
+            }
+            "--body-font" => {
+                if cli.body_font.is_some() {
+                    return Err(USAGE.into());
+                }
+                let value = required_value(&mut rest, "--body-font")?;
+                cli.body_font = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| format!("--body-font must be UTF-8\n{USAGE}"))?,
+                );
+            }
+            "--input-format" => {
+                if cli.input_format.is_some() {
+                    return Err(USAGE.into());
+                }
+                let value = required_value(&mut rest, "--input-format")?;
+                cli.input_format = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| format!("--input-format must be UTF-8\n{USAGE}"))?,
+                );
+            }
+            "--assets-dir" => {
+                if cli.assets_dir.is_some() {
+                    return Err(USAGE.into());
+                }
+                cli.assets_dir = Some(PathBuf::from(required_value(&mut rest, "--assets-dir")?));
+            }
+            "--allow-content-newlines" => {
+                if cli.allow_content_newlines {
+                    return Err(USAGE.into());
+                }
+                cli.allow_content_newlines = true;
+            }
+            value if value.starts_with('-') => return Err(USAGE.into()),
+            _ => {
+                if cli.input.is_some() {
+                    return Err(USAGE.into());
+                }
+                cli.input = Some(PathBuf::from(arg));
+            }
         }
     }
-    Ok(match file {
-        Some(path) => Project::new(path, fonts),
+    if cli.timing
+        && (cli.input.is_some()
+            || cli.input_format.is_some()
+            || cli.font_dir.is_some()
+            || cli.body_font.is_some()
+            || cli.assets_dir.is_some()
+            || cli.allow_content_newlines)
+    {
+        return Err(USAGE.into());
+    }
+    Ok(cli)
+}
+
+enum ParsedInput {
+    Typst {
+        project: Project,
+        local: bool,
+    },
+    #[cfg(feature = "desktop")]
+    Local(crate::project::LocalEditionOptions),
+}
+
+fn prepare_input(cli: Cli) -> Result<(ParsedInput, bool, bool, bool), String> {
+    let Cli {
+        headless,
+        timing,
+        input,
+        font_dir,
+        body_font,
+        input_format,
+        assets_dir,
+        allow_content_newlines,
+    } = cli;
+    let local = input.is_some() || font_dir.is_some();
+    if let Some(value) = input_format {
+        if input.is_none() {
+            return Err(format!("--input-format requires INPUT\n{USAGE}"));
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            let _ = (
+                font_dir,
+                body_font,
+                assets_dir,
+                allow_content_newlines,
+                value,
+            );
+            return Err("local chapter and Markdown inputs require --features desktop".into());
+        }
+        #[cfg(feature = "desktop")]
+        {
+            use crate::project::{LocalEditionOptions, LocalInputFormat};
+            let format = LocalInputFormat::parse(&value)?;
+            let font_dir = font_dir.ok_or_else(|| {
+                "local edition inputs require paired --font-dir DIR --body-font FAMILY".to_string()
+            })?;
+            let body_font = body_font.ok_or_else(|| {
+                "local edition inputs require paired --font-dir DIR --body-font FAMILY".to_string()
+            })?;
+            if allow_content_newlines && format != LocalInputFormat::ChapterJson {
+                return Err(
+                    "--allow-content-newlines is only valid with --input-format chapter-json"
+                        .into(),
+                );
+            }
+            if assets_dir.is_some() && format == LocalInputFormat::Markdown {
+                return Err(
+                    "--assets-dir is only valid with --input-format chapter-html or chapter-json"
+                        .into(),
+                );
+            }
+            return Ok((
+                ParsedInput::Local(LocalEditionOptions {
+                    input: input.unwrap(),
+                    format,
+                    font_dir,
+                    body_font,
+                    assets_dir,
+                    allow_content_newlines,
+                }),
+                headless,
+                timing,
+                true,
+            ));
+        }
+    }
+    if body_font.is_some() || assets_dir.is_some() || allow_content_newlines {
+        return Err(USAGE.into());
+    }
+    let project = match input {
+        Some(path) if path.extension().is_some_and(|ext| ext == "typ") => {
+            Project::new(path, font_dir)
+        }
+        Some(_) => {
+            return Err(format!(
+                "non-Typst input requires explicit --input-format\n{USAGE}"
+            ));
+        }
         None => Project::new(
             chapter().join("chapter.typ"),
-            Some(fonts.unwrap_or_else(chapter)),
+            Some(font_dir.unwrap_or_else(chapter)),
         ),
-    })
+    };
+    Ok((
+        ParsedInput::Typst { project, local },
+        headless,
+        timing,
+        local,
+    ))
+}
+
+#[cfg(feature = "desktop")]
+fn probe_local(options: crate::project::LocalEditionOptions) -> Result<(), String> {
+    use crate::edition::WebScale;
+    let mut edition = crate::project::LocalEdition::new(options)?;
+    if let Some(warning) = edition.warning() {
+        eprintln!("warning: {warning}");
+    }
+    println!(
+        "Local {} edition: {} | {} pages, {}, {} source bytes, {} image snapshot(s)",
+        edition.format().as_str(),
+        edition.title(),
+        edition.pages(),
+        edition.columns().label(),
+        edition.source().source_bytes(),
+        edition.source().snapshot_count(),
+    );
+    println!("layout anchors: {}", edition.layout_nodes());
+    for scale in WebScale::ALL {
+        edition.set_web_scale(scale)?;
+        println!(
+            "Web {}: {} bytes (print compiles {})",
+            scale.label(),
+            edition.current_web_bytes(),
+            edition.print_compiles()
+        );
+    }
+    edition.set_web_scale(WebScale::Percent100)?;
+    println!("memory: {}", edition.memory_report(0).summary());
+    probe(edition.project())
 }
 
 fn probe(project: Project) -> Result<(), String> {
@@ -178,23 +379,38 @@ fn measure(project: Project) -> Result<(), String> {
 }
 
 fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
-    let mut args = args.peekable();
-    let headless = args.next_if(|a| a == "--headless").is_some();
-    let timing = args.next_if(|a| a == "--measure").is_some();
-    if timing && args.peek().is_some() {
-        return Err(USAGE.into());
-    }
-    let local = args.peek().is_some();
-    let input = project(args)?;
-    if headless {
-        return if timing { measure(input) } else { probe(input) };
-    }
-    #[cfg(feature = "desktop")]
-    return app::open(input, local, timing);
-    #[cfg(not(feature = "desktop"))]
-    {
-        let _ = local;
-        Err(USAGE.into())
+    let cli = parse_cli(args)?;
+    let (input, headless, timing, _local) = prepare_input(cli)?;
+    match input {
+        ParsedInput::Typst { project, local } => {
+            if headless {
+                return if timing {
+                    measure(project)
+                } else {
+                    probe(project)
+                };
+            }
+            #[cfg(feature = "desktop")]
+            return app::open(app::OpenInput::Typst { project, local }, timing);
+            #[cfg(not(feature = "desktop"))]
+            {
+                let _ = local;
+                Err(USAGE.into())
+            }
+        }
+        #[cfg(feature = "desktop")]
+        ParsedInput::Local(options) => {
+            if timing {
+                return Err(
+                    "--measure is only valid for the bundled or local Typst project".into(),
+                );
+            }
+            if headless {
+                probe_local(options)
+            } else {
+                app::open(app::OpenInput::Local(options), false)
+            }
+        }
     }
 }
 
@@ -229,7 +445,10 @@ mod tests {
 
     #[test]
     fn validates_cli_before_opening_a_window() {
-        let parse = |s: &str| project(s.split_whitespace().map(OsString::from));
+        let parse = |s: &str| {
+            let cli = parse_cli(s.split_whitespace().map(OsString::from))?;
+            prepare_input(cli).map(|_| ())
+        };
         assert!(parse("").is_ok());
         assert!(parse("input.typ --font-dir fonts").is_ok());
         #[cfg(not(feature = "desktop"))]
