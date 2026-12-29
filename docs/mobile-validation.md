@@ -290,3 +290,32 @@ Not verified or intentionally bounded:
 - **Scope:** T25's book exporter, the print Typst pipeline, viewer, GUI-04,
   T27 and releases are outside this validation and were not changed or
   reimplemented.
+
+## T43 rerun on 2026-12-30
+
+T43 reran the unchanged mobile baseline against the current release CLI
+(`target/release/inkfacet`, SHA-256
+`9de72f9038db7f7e6cf08a29d0db987df878a25bbd98edbd4630c78089908769`) on the same
+macOS 15.8.5 x86_64 host, Python 3.14.7, Playwright 1.66.1, Chromium
+161.0.8219.4 and WebKit 27.2. Command:
+
+```sh
+CLI="$PWD/target/release/inkfacet"
+target/mobile-venv/bin/python scripts/check-mobile.py --cli "$CLI"
+```
+
+| Group | Cells | Chromium cells/checks | WebKit cells/checks | Result |
+| --- | ---: | --- | --- | --- |
+| base (chord-note + bridge) | 48 | 24 / 650 | 24 / 650 | all PASS |
+| desktop | 12 | 6 / 162 | 6 / 162 | all PASS |
+| nofont | 8 | 4 / 108 | 4 / 108 | all PASS |
+| long long-formula | 4 | 2 / 36 | 2 / 36 | all PASS |
+| **Total** | **72** | **36 / 956** | **36 / 956** | **72/72 cells, 1912/1912 assertions, exit 0** |
+
+T25 book-dir regression remains PASS (`bridge@150%` `index.html` 15937 bytes,
+SHA-256 prefix `37cda6c3311c`, equals single-page HTML `True`, 4 pages). The
+historical T26/T41 measurements above are preserved as the earlier baseline;
+the new T43 chapter browser matrix is reported separately in [chapter
+validation](chapter-validation.md). Physical devices, real pinch zoom and
+non-macOS fonts remain unverified as listed above; this rerun does not change
+those limits.

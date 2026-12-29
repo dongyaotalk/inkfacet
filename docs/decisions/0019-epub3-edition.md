@@ -128,3 +128,38 @@ CARGO_TARGET_DIR="$PWD/target/reference" cargo test --locked --manifest-path too
 ```
 
 Observed with `CARGO_BUILD_JOBS=1` and low-priority serial execution: content EPUB 3 passed (legacy EPUB 8 passed), edition-input chapter delivery 4 passed, checker unit tests 8 passed, and `--help` exited 0. The `inkfacet-edition-input` fixture test generated the 7-section chapter package twice with fixed metadata; the files were byte-identical (`cmp` exit 0), and the standard-library checker reported `PASS ...: 13788 bytes, 9 entries, 7 sections, 4 images, 0 inline / 0 block MathML` with 3 table groups and 4 ordered parts; SHA-256 `176cee0be8752f88bb3911bad276ab21c0dca20c30b5f0fd34fc52a491de13d0`. The fixture test also changed Web type size and print-column profiles for their respective HTML/print editions and verified unchanged EPUB bytes under fixed metadata. Full local completion checks passed: `scripts/check.sh` ran 31 Python tests, workspace formatting, warning-denied workspace Clippy, all workspace test targets plus one doctest, the release build, CLI smoke checks and `check-project.py` (887 local links, 20 fixture digests and README command parity); fixed reference tests passed 10/10; viewer workflow commands in the independent `target/viewer` directory passed formatting, warning-denied Clippy, the desktop-feature build, 33 all-features tests, 17 default-feature tests and `--headless` (10 delivered frames). External EPUBCheck v5.4.0 and a reading system were **not** rerun for this chapter entry; the T27/T28 EPUBCheck records above apply only to their legacy `emit_epub` samples. Formal chapter CLI delivery and full external EPUBCheck/reading-system revalidation remain for T40/T43. This step adds no CLI flag, Cargo dependency, lockfile change, tag or release.
+
+## T43 addendum: external chapter validation and real reading-system smoke
+
+T43 reran external EPUBCheck and a real reading system against the chapter edition
+without changing the emitter, archive layout, manifest, navigation or content rules.
+
+- **External validator:** EPUBCheck v5.4.0 under OpenJDK 27.0.1.1 validated seven
+  chapter packages emitted by the T43 checks: the carrier EPUB (13796 bytes),
+  all four print column/scale EPUBs (byte-identical 13796 bytes), the repeated-asset
+  EPUB (12788 bytes) and the long-chapter EPUB (36599 bytes). All exited 0 with
+  `Validating using EPUB version 3.4 rules.`, `No errors or warnings detected.` and
+  `Messages: 0 fatals / 0 errors / 0 warnings / 0 infos`. The extracted
+  `epubcheck-5.4.0/epubcheck.jar` SHA-256 is
+  `2146665a124998dc6c908010ffe0d09dc4f4c8014f2c8fd6a1aa11f64c40ac93`; the
+  distribution ZIP hash recorded in the T27 record above is
+  `33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c`.
+- **Independent structure checks:** `scripts/check-epub.py` and the independent
+  zip/XML/semantic parser in `scripts/check-chapter.py` passed the same packages:
+  9 entries for the standard package (7 entries repeated), 7/25 sections, 4/4/2
+  unique images for carrier/repeated/long, nested TOC order matching section hierarchy,
+  caption/part order, relative image references and matching body semantics. These
+  checks are separate from EPUBCheck and remain available without Java.
+- **Real reading system:** Thorium Reader 3.5.1 on macOS imported and opened a fresh
+  2-column 1.25× chapter EPUB. The nested navigation pane exposed the seven section
+  entries; activating `3.3 核对三组表图` jumped to `content.xhtml#s3038` (progress
+  60%). The next page showed the table 2 caption and both continuation parts in order:
+  orange corner/red band (`tables/b1.jpg`) followed by purple corner/teal band
+  (`tables/b2.jpg`), with no missing-image placeholder; the table 3 caption and image
+  followed. This is a desktop Thorium smoke test only, not a claim about all reading
+  systems or mobile devices.
+- **Commands and report:** the external checks are part of `scripts/check-chapter.py`
+  full mode; deterministic structure checks run in `scripts/check.sh` without
+  Playwright, Java or EPUBCheck. Full environment, package hashes, outputs and
+  separated measurements are recorded in [chapter validation](../chapter-validation.md).
+  No dependency, lockfile, release, tag or protection rule changes are included.

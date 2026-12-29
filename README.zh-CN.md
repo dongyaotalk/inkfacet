@@ -118,7 +118,7 @@ python3 scripts/check-epub.py target/chapter-book/publication.epub
 
 #### 生成可重排的 EPUB 3.3 版式
 
-内容 crate 通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包，`inkfacet edition --epub OUTPUT.epub` 可直接从 CLI 交付同一个包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及与另外两种输出共享的、经过校验的静态 PNG/JPEG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。内容 crate 还导出面向已验证 `ChapterDocument` 的 `emit_chapter_epub`：它保留单个 spine `content.xhtml`，把父子章节镜像为嵌套的 `nav.xhtml` 目录列表与 `h1`–`h3` 标题，并为每个图片表组输出一个带唯一题名的 figure，其有序分片使用相对 `images/<path>` 链接、按类型声明的 PNG/JPEG 媒体、题名或 `第 N 片` 替代名，重复路径只保留一个归档条目。独立检查器校验嵌套导航深度/顺序/标签、标题级别、唯一 ID/片段、清单闭包、MIME/CRC 与表组分片数量和顺序，同时继续接受旧扁平包。章节 CLI 已通过上文的 `inkfacet edition --input-format chapter-html|chapter-json` 交付；新的外部 EPUBCheck 或阅读系统验证仍留待后续。SVG、远程图片、APNG 和 ICC 配置会被拒绝。不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
+内容 crate 通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包，`inkfacet edition --epub OUTPUT.epub` 可直接从 CLI 交付同一个包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及与另外两种输出共享的、经过校验的静态 PNG/JPEG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。内容 crate 还导出面向已验证 `ChapterDocument` 的 `emit_chapter_epub`：它保留单个 spine `content.xhtml`，把父子章节镜像为嵌套的 `nav.xhtml` 目录列表与 `h1`–`h3` 标题，并为每个图片表组输出一个带唯一题名的 figure，其有序分片使用相对 `images/<path>` 链接、按类型声明的 PNG/JPEG 媒体、题名或 `第 N 片` 替代名，重复路径只保留一个归档条目。独立检查器校验嵌套导航深度/顺序/标签、标题级别、唯一 ID/片段、清单闭包、MIME/CRC 与表组分片数量和顺序，同时继续接受旧扁平包。章节 CLI 已通过上文的 `inkfacet edition --input-format chapter-html|chapter-json` 交付；T43 章节验收报告记录了新的外部 EPUBCheck v5.4.0 结果与真实 Thorium 阅读系统冒烟，其他阅读器与设备仍未验证。SVG、远程图片、APNG 和 ICC 配置会被拒绝。不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
 
 ```sh
 cargo run --locked -p inkfacet-content --example epub -- \
@@ -179,6 +179,18 @@ target/mobile-venv/bin/python scripts/check-mobile.py
 ```
 
 [移动端浏览器验证报告](docs/mobile-validation.md)记录了环境、完整矩阵、实际字形与字体回退证据、DOM Range 结果，以及“WebKit 模拟不等于真实 iPhone 测试”的边界。`--help` 可查看 `--engine` 与 `--keep-artifacts` 等选项。
+
+#### 跨版式与阅读系统验证章节交付
+
+可选的 [check-chapter.py](scripts/check-chapter.py) 接受 `--cli PATH`，不进入生产依赖。确定性模式检查公开章节夹具的三载体、39 个锚点、目录、正文、表题/分片顺序、内嵌图片、独立 EPUB 结构、单双栏 × 1.25×/2× 四种纸面、重复资源、生成的长章节、刚好/超过输入、页数和输出预算、缺失续片失败及受保护目标；`scripts/check.sh` 会在无网络、无浏览器与无 Java 环境下运行这一模式。完整模式另行增加真实 Chromium/WebKit 24 格（320/375/390/430 CSS 像素 × 100%/150%/200% 网页字号）、断网资源加载、重排、图片像素、键盘与 DOM Range、可用时的外部 EPUBCheck、viewer headless 测量/RSS/取消，以及单独记录的真实 Thorium 阅读系统冒烟；缺少运行时会按缺口退出 2，而不是记为通过。
+
+```sh
+CLI="$PWD/target/release/inkfacet"
+python3 scripts/check-chapter.py --deterministic --cli "$CLI"
+target/mobile-venv/bin/python scripts/check-chapter.py --cli "$CLI"
+```
+
+[章节跨端验收报告](docs/chapter-validation.md)将结构、浏览器模拟、桌面 viewer、外部校验器和真实阅读系统证据分层记录，并给出可重演的缺图/超限失败与明确的未验证边界。
 
 ### 启动可选的桌面阅读器
 

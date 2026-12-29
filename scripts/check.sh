@@ -306,4 +306,9 @@ fi
 grep -Fq 'already exists' "$scratch/error"
 test "$(book_snapshot "$scratch/chapter-book")" = "$before"
 
+# Independent offline chapter delivery checks (no network, browser or external
+# validator): structure, three carriers, print columns/scales, repeated
+# assets, long chapter, near/over budgets and protected destinations.
+python3 scripts/check-chapter.py --deterministic --cli "${CARGO_TARGET_DIR:-$PWD/target}/release/inkfacet"
+
 python3 scripts/check-project.py
