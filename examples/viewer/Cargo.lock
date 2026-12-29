@@ -1696,11 +1696,11 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-content"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "inkfacet-edition-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inkfacet-content",
  "inkfacet-import-typst",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-import-typst"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inkfacet-scene",
  "skrifa 0.50.0",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-render-cpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inkfacet-scene",
  "skrifa 0.50.0",
@@ -1733,11 +1733,11 @@ dependencies = [
 
 [[package]]
 name = "inkfacet-scene"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "inkfacet-viewer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "eframe",
