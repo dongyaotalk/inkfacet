@@ -332,3 +332,88 @@ published archive:
   recorded above; T44 performed no new desktop GUI interaction and adds no
   claim about it. `cargo-deny` is still absent locally, so the dependency-policy
   check is left to CI; no workflow changed, so actionlint is not applicable.
+
+## T45 v0.2.0 source-only release-candidate rehearsal (unreleased, 2026-12-30)
+
+T45 prepares the source-only v0.2.0 release candidate on baseline
+`f0b28573d4367b880c10b679a29ad9f3c359b855` without publishing it. All changes
+stay inside the 15 paths declared by issue #143. The workspace crates and
+optional `inkfacet-viewer` are versioned `0.2.0`; independent
+`inkfacet-reference` keeps its tool version `0.1.0`. Only local package version
+references changed in the three lockfiles — no third-party version, feature,
+Git revision, toolchain, `publish = false` setting, historical tag or v0.1.0
+date/measurement was rewritten. No production crate, CLI flag, workflow,
+protection rule or fixture changed. The candidate adds no `v0.2.0` tag, source
+archive, binary, registry package, release or prefilled date/SHA/URL/checksum.
+The v0.1.0 sections above remain the evidence for the last published version.
+
+### Candidate scope and boundary
+
+- Both READMEs now distinguish the published v0.1.0 Developer Preview
+  (2026-12-28) from this unreleased v0.2.0 source candidate, preserve the old
+  archive entry, and cover the four required `sh` groups: `inspect` on all
+  three carriers; one command producing HTML, PNG and EPUB; `--page 2` single
+  page selection; and the optional desktop viewer opening a local chapter.
+- `CHANGELOG.md` aggregates the shipped changes since v0.1.0, including the
+  chapter edition, EPUB, static JPEG, bounded dashes and analytic gradients,
+  Base64 handling and the reader features tested above. `SECURITY.md`,
+  `THIRD_PARTY.md`, `docs/architecture.md`, `docs/roadmap.md`,
+  `examples/viewer/README.md` and the standalone bilingual
+  [v0.2.0 release notes](release-notes-0.2.0.md) state the same candidate
+  boundary. T46 remains the separate freeze/release task.
+
+### Local validation (working tree candidate, Intel macOS x86_64)
+
+Host: macOS 15.8.5 (24H350) x86_64, Intel Core i7-8700B, 8 GiB RAM. An
+independent shell placed the rustup proxy ahead of Homebrew Rust:
+`rustup show active-toolchain` = `1.100.1-x86_64-apple-darwin (overridden by
+repo rust-toolchain.toml)`, `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo
+1.100.1 (3acc79c0c 2026-11-05)`.
+
+- `cargo metadata --format-version 1 --no-deps --locked` passed for the root,
+  `examples/viewer/Cargo.toml` and `tools/reference/Cargo.toml`: workspace
+  crates `0.2.0`, `inkfacet-viewer` `0.2.0`, `inkfacet-reference` `0.1.0`, all
+  `publish = []`. `cargo tree --locked -p inkfacet-cli -e normal` completed.
+- `cargo run --locked --release -p inkfacet-cli -- --version` printed
+  `inkfacet 0.2.0`.
+- `python3 scripts/check-project.py` passed with 1007 local links, 24 fixture
+  digests and README command parity. `git diff --check` was clean.
+- `bash scripts/check.sh` exited 0: 51 Python tests, 342 Rust tests reported
+  across workspace test binaries, deterministic chapter check `PASS` with
+  `failures: []`, 1007 local links, 24 fixture digests and README parity.
+- `CARGO_TARGET_DIR="$PWD/target/reference" cargo test --locked
+  --manifest-path tools/reference/Cargo.toml`: 10 passed, 0 failed.
+- Independent viewer shell (`CARGO_TARGET_DIR="$PWD/target/viewer"`):
+  `cargo fmt --all -- --check` exit 0; warning-denied `cargo clippy --locked
+  --all-targets --all-features` exit 0; `cargo build --locked --features
+  desktop` exit 0; `cargo test --locked --all-features` 47 passed; `cargo test
+  --locked` 17 passed; `cargo run --locked -- --headless` delivered 10 frames
+  and exited 0; the desktop-feature headless local chapter command from the
+  README exited 0.
+- Viewer dependency policy: `examples/viewer/deny.toml` differs from root
+  `deny.toml` only by the three documented exceptions (`libloading@0.8.9` ISC,
+  `clipboard-win@5.5.1` BSL-1.0, `error-code@3.4.1` BSL-1.0). `cargo-deny` is
+  not installed on this host, so the local `cargo-deny` run is skipped and left
+  to the `Viewer dependency policy` and `Licenses, sources and advisories` CI
+  jobs. No workflow changed, so `actionlint` is not applicable. Desktop window
+  interaction was not re-exercised; headless commands above are the local
+  viewer evidence, while CI covers Linux desktop build and Windows tests.
+- README public commands in a clean copy: see the candidate PR verification
+  record. Because an unpacked source archive has no `.git`, the
+  repository-only `git diff --check` line is checked on the checkout and noted
+  as not applicable in the archive; all other commands, including `--help`,
+  `--version`, `check-project.py`, `check.sh` and the deterministic chapter
+  check, are rerun from the unpacked archive.
+
+### Handoff, authorization and rollback
+
+The exact candidate commit SHA and post-merge `main` SHA are recorded in the
+combined task handoff and PR evidence for this change; this committed text does
+not invent them or claim publication. After merge, the clean-source and
+`git archive` rehearsals are bound to that real `main` commit, and the separate
+T46 freeze decides whether any release artifact is produced. Publication still
+requires explicit maintainer approval after the checklist at the top of this
+file; this task creates no tag, archive, draft, upload or registry change. If a
+published candidate later needs correction, document the affected version and
+issue a corrective patch or minor release without rewriting tags or published
+history.
