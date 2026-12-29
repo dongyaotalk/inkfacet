@@ -2,9 +2,10 @@
 //! Bounded reading of InkFacet chapter inputs.
 //!
 //! `inkfacet-edition-input` is the library layer for reading the restricted
-//! chapter HTML input profile. It has no external third-party dependencies; its
-//! only production dependency is the workspace `inkfacet-content` chapter
-//! model. It accepts bounded bytes plus an explicit [`InputFormat`]:
+//! chapter HTML input profile and its host-side static resource policy. It
+//! depends only on the workspace `inkfacet-content` chapter model plus the
+//! already locked PNG/JPEG decoders and `skrifa` font parser. It accepts
+//! bounded bytes plus an explicit [`InputFormat`]:
 //!
 //! * [`InputFormat::JsonStrict`] reads one strict UTF-8 JSON envelope.
 //! * [`InputFormat::JsonContentNewlines`] additionally accepts raw LF or CRLF
@@ -23,8 +24,13 @@
 //! [`inkfacet_content::ChapterDocument`]. Text entities are decoded once with
 //! a variable-length logical mapping in [`NormalizedText`]. Errors are typed
 //! and report decoded HTML and raw-input byte spans without echoing input
-//! bodies. No filesystem, network, layout or rendering work happens in this
-//! crate.
+//! bodies. Host helpers in the same crate provide bounded local reads
+//! ([`read_limited`]), validated PNG/JPEG snapshots under a controlled root
+//! ([`AssetLoader`]), explicit chapter file loading
+//! ([`load_chapter_file`]) and cmap-only static-font coverage preflight
+//! ([`check_font_coverage`]). No network, layout or rendering work happens in
+//! this crate; filesystem access is restricted to explicitly supplied local
+//! input, asset and font paths.
 //!
 //! ```
 //! use inkfacet_edition_input::{InputFormat, decode};
@@ -35,15 +41,28 @@
 //! # Ok::<(), inkfacet_edition_input::DecodeError>(())
 //! ```
 
+mod assets;
 mod envelope;
+mod fonts;
 mod html;
 mod normalize;
+mod project;
 mod source;
 
+pub use assets::{
+    AssetError, AssetErrorKind, AssetLimits, AssetLoader, AssetMetadata, AssetSnapshot,
+    MAX_HTML_BYTES, Media, STAGING_ENTRY, charge_payload, encoded_payload_len, jpeg_dimensions,
+    validate_jpeg, validate_png, validate_relative_image_path,
+};
 pub use envelope::{
     DEFAULT_MAX_CONTENT_BYTES, DEFAULT_MAX_JSON_DEPTH, DEFAULT_MAX_SOURCE_BYTES,
     DEFAULT_MAX_SPAN_MAP_BYTES, DecodeError, DecodedChapter, EnvelopeMetadata, ErrorKind, Field,
     InputFormat, LimitKind, Limits, NewlineWarning, decode, decode_with_limits,
+};
+pub use fonts::{
+    DEFAULT_MAX_FONT_DIR_ENTRIES, DEFAULT_MAX_FONT_FACES, DEFAULT_MAX_FONT_FILES, FontCheckError,
+    FontCheckErrorKind, FontCoverageLimits, FontCoverageReport, MissingChar, VisibleNode,
+    check_font_coverage, collect_visible_nodes,
 };
 pub use html::{
     ChapterImportError, DEFAULT_MAX_CHAPTER_IMAGE_REFERENCES, DEFAULT_MAX_CHAPTER_KEY_BYTES,
@@ -55,5 +74,9 @@ pub use html::{
 pub use normalize::{
     LogicalRange, NormalizeError, NormalizeErrorKind, NormalizedText, TextSegment, TextSegmentKind,
     normalize_text,
+};
+pub use project::{
+    ChapterFormat, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_RESOURCE_BYTES, LoadedChapter,
+    MAX_DIAGNOSTICS, load_chapter_file, read_limited, read_snapshot,
 };
 pub use source::{MapRangeError, MapSegment, SegmentKind, SourceMap, SourceSpan};

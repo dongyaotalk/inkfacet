@@ -1016,6 +1016,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "inkfacet-content",
+ "inkfacet-edition-input",
  "inkfacet-import-typst",
  "inkfacet-render-cpu",
  "inkfacet-scene",
@@ -1023,8 +1024,6 @@ dependencies = [
  "same-file",
  "skrifa 0.50.0",
  "tiny-skia",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1041,6 +1040,10 @@ name = "inkfacet-edition-input"
 version = "0.1.0"
 dependencies = [
  "inkfacet-content",
+ "png",
+ "skrifa 0.50.0",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

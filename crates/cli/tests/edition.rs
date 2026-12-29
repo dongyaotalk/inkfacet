@@ -936,6 +936,54 @@ fn rejects_symlinked_images() {
 }
 
 #[test]
+fn legacy_markdown_image_paths_and_source_length_budgets_are_unchanged() {
+    let p = Project::new();
+    for path in [
+        "//example.org/mark.png",
+        r"images\mark.png",
+        "images/./mark.png",
+        "images/../images/mark.png",
+        "images/%2e%2e/mark.png",
+        "./images/mark.png",
+    ] {
+        p.fail_with(
+            &SOURCE.replace("images/mark.png", path),
+            &[],
+            3,
+            "unsafe image path",
+        );
+    }
+    let source = "## 第一节 弦长 {#sec-intro}\n\n弦长 {#p}\n";
+    let font = chapter_font_dir();
+    let base = font_args(font.to_str().unwrap());
+    let exact = source.len() as u64
+        + fs::metadata(font.join("InkFacetChapter.otf"))
+            .unwrap()
+            .len();
+    let short = (exact - 1).to_string();
+    p.fail_with(
+        source,
+        &[&base[..], &["--max-input-bytes", &short]].concat(),
+        3,
+        "input needs",
+    );
+    let exact = exact.to_string();
+    let out = p.edition(
+        "out.html",
+        "out.png",
+        &[&base[..], &["--max-input-bytes", &exact]].concat(),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(p.0.join("out.html").is_file());
+    assert!(p.0.join("out.png").is_file());
+    p.assert_clean();
+}
+
+#[test]
 fn repeated_images_share_input_bytes_including_the_font_budget() {
     let p = Project::new();
     let source = format!("{SOURCE}\n![弦长与半径](images/mark.png) {{#repeat}}\n");
