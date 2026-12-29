@@ -27,6 +27,8 @@ FIXTURES = {
     "examples/edition/chapter-html/tables/b1.jpg": "88810067d18ba63e9164eddeb2968d663455fac88854ee46d0457aef29471f2c",
     "examples/edition/chapter-html/tables/b2.jpg": "6898b1481c384c10ee6564f8dbb38b1eb4f8f5c739e0175df99f7e69713bcf91",
     "examples/edition/chapter-html/tables/c.png": "a309c97d34116dd3be1f98411d17253c9067a02e42816e4f11f57d31e1f70dc7",
+    "docs/images/inkfacet-chapter-print.png": "a76abf6715891e047570b16621991fa5e533f4fab26e7974445b0f668f5400f8",
+    "docs/images/inkfacet-chapter-web.png": "926cf15e0c0f00c47078edf187c41b263b6ad4fbcf6e9322e7aec5e0e9ec4915",
 }
 
 

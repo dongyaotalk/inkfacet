@@ -305,3 +305,59 @@ mobile baseline rerun passed 72/72 cells (1912 assertions) and is recorded separ
 [mobile validation](mobile-validation.md). Full test/build results for this change are
 also listed in [release notes](release.md); real-device and unverified-reader gaps
 remain as stated above.
+
+## T44 documentation capture verification
+
+On 2026-12-30 (CST) the documentation pass was checked on code baseline
+`9388619929ca13bbf90157dcef7aa5998aac76f3` (T44 changes only READMEs, docs,
+example notes, two images and `scripts/check-project.py`). The release CLI used
+for the negative and capture checks was 47,495,896 bytes with SHA-256
+`9de72f9038db7f7e6cf08a29d0db987df878a25bbd98edbd4630c78089908769`; the
+browser capture used Playwright 1.66.1 Chromium 161.0.8219.4. Full commands,
+hashes and crop geometry are in [showcase provenance](showcase.md).
+
+- **Title and first image.** Parsing the generated offline HTML for the public
+  fixture gives `h1` = `1 量一块圆石板上的弦`; the first `figcaption` is
+  `表 1 测点与弦线`, matching the first image `alt` (`表 1 测点与弦线`) with
+  `data-source-kind="table"` and `data-source-path="tables/a.png"`. The 2×
+  `page-0001.png` contains the expected green/blue table marker colors
+  (`#1E8E3E`: 2,916 pixels; `#1A73E8`: 13,360 pixels), and visual inspection
+  confirms the image precedes its accompanying paragraph.
+- **Caption and continuation.** The print comparison is cropped from real
+  `--columns 2` output at 1.25× and 2×: page 2 shows `表 2 上下片的复核图` once,
+  followed by the first part `b1.jpg` (orange corner/red band, sampled
+  `srgba(242,153,0,1)` and `srgba(179,38,29,1)`) and the continuation
+  `b2.jpg` (purple corner/teal band, sampled `srgba(122,31,162,1)`) with the
+  same caption not repeated, then the following paragraph. No image is missing
+  or reordered in either scale.
+- **Narrow-screen reflow.** Offline HTML generated at `--web-scale 1.5` was
+  opened from `file://` in real Chromium at 390 × 844 CSS px, DPR 2, locale
+  `zh-CN`. Measured `scrollWidth=390`, `scrollHeight=5253`, body
+  `font-size=24px`, figure width `350px`, caption box height `35px`, first
+  image `128 × 80` CSS px and continuation image `128 × 96` CSS px; the capture
+  is browser viewport emulation, not a physical mobile device.
+- **Illegal input.** Injecting `<script>alert(1)</script>` after the public
+  HTML fragment and running `inspect --input-format chapter-html
+  --structure-only` exits 3 with
+  `inkfacet: content …: active or embedded markup is forbidden`; passing
+  `--allow-content-newlines` with `--input-format chapter-html` exits 2 with
+  `--allow-content-newlines is only valid with --input-format chapter-json`;
+  `inspect` on `multiline.txt` as strict `chapter-json` exits 3 with
+  `raw line break is not accepted in this JSON string at byte 177`. No output
+  files are created for any of these failures.
+- **Missing continuation image.** Copying only `a.png`, `b1.jpg` and `c.png`
+  into a controlled `--assets-dir` leaves `tables/b2.jpg` absent. Full
+  `inspect` exits 3 and reports
+  `missing: group="024" part=2 path="tables/b2.jpg"` with
+  `diagnostics: total=1 missing=1 shown=1 omitted=0`; `edition` exits 3 with
+  `inkfacet: figure image "tables/b2.jpg": No such file or directory (os error 2)`
+  and leaves the new output directory empty. Structure-only `inspect` still
+  exits 0 by design because it skips assets.
+- **Fresh README checkout.** A fresh copy without `target/` was staged from the
+  working tree and every `sh` block in `README.md` was executed from its root
+  with bash `-euo pipefail`. The exact block results are recorded in the
+  verification section of [release rehearsal](release.md#t44-documentation-rehearsal):
+  inspect, HTML, JSON, book/EPUB, Typst, Markdown, headless viewer, deterministic
+  chapter check and the full `scripts/check.sh` block all exit 0; HTML/PNG
+  carrier outputs compare byte-identical and the generated outputs have the
+  hashes recorded below.

@@ -1,6 +1,6 @@
-# 章节 HTML/JSON 输入夹具（T40 CLI 交付）
+# 章节 HTML/JSON 输入夹具（当前主分支 CLI 交付）
 
-本目录是 [决策 0022](../../../docs/decisions/0022-chapter-input.md) 的夹具，T40 已通过 `inkfacet edition` 接入三端交付。`--input-format` 接受 `markdown`（默认）、`chapter-html` 与 `chapter-json`；本目录三个载体分别验证严格 HTML、严格 JSON 与仅在 `Data.Data.Content` 内允许裸 LF/CRLF 的兼容 JSON（必须显式 `--allow-content-newlines`）。章节模式要求成对 `--font-dir examples/chapter --body-font "InkFacet Chapter"`；默认图片根为输入文件父目录，也可用 `--assets-dir DIR` 指定受控目录。默认不猜测输入格式，也不在解析失败后自动换通道；参数冲突退出 2，输入/资源/编译/页数/导入错误退出 3，绘制与输出预算退出 4，目标与文件系统发布错误退出 5。输入缺第二片或任何失败都不会创建成品。
+本目录是 [决策 0022](../../../docs/decisions/0022-chapter-input.md) 的公开原创夹具，当前未发布主分支已通过 `inkfacet inspect` 与 `inkfacet edition` 接入三端交付。v0.1.0 源码归档没有这些章节载体、`inspect`、`--input-format` 或 EPUB 能力，且当前主分支的 `--version` 仍打印 `0.1.0`；请以本目录命令与 `--help` 为准。`--input-format` 接受 `markdown`（默认）、`chapter-html` 与 `chapter-json`；本目录三个载体分别验证严格 HTML、严格 JSON 与仅在 `Data.Data.Content` 内允许裸 LF/CRLF 的兼容 JSON（必须显式 `--allow-content-newlines`）。章节模式要求成对 `--font-dir examples/chapter --body-font "InkFacet Chapter"`；默认图片根为输入文件父目录，也可用 `--assets-dir DIR` 指定受控目录。默认不猜测输入格式，也不在解析失败后自动换通道；参数冲突退出 2，输入/资源/编译/页数/导入错误退出 3，绘制与输出预算退出 4，目标与文件系统发布错误退出 5。输入缺第二片或任何失败都不会创建成品。
 
 ## 来源与许可
 
@@ -33,7 +33,7 @@
 
 固定结构真值：层级 `1/2/2/3/3/3/2`，父索引 `null/0/0/2/2/2/0`，段落分布 `1/4/3/6/6/4/5`（29 段），3 个图组（`06`、`024`、`91`）分片 `1/2/1`（4 张图），3 个非空表题与 3 个空 `<h4 …/>` 占位成对（共 6 个 `h4`），7 个节键加 32 个块键共 39 个逻辑锚点。键保留前导零，`07` 与 `7` 是不同段落；重复句 `先记下读数，再复核一次。` 恰出现两次（段落 `026`、`15`）；实体 `&amp;` 与 `&#x5F26;` 各解码一次；行内英文 `chord`、`span`、`check` 与中文标点 `，。、？` 保留。每张图都满足 `src=""` 且 `data-src` 有效；`display`/`placement` 覆盖同时空、仅 `display` 空、仅 `placement` 空、两者都省略四种写法，`anchor` 始终出现且只允许为空。
 
-## 当前重现命令（T40）
+## 当前重现命令
 
 以下命令都使用全新的输出目录；`target/t40-*` 是项目忽略的临时输出路径。先创建一个新目录（若已存在请换新路径，CLI 会以退出 5 保护已有目标）：
 
@@ -114,6 +114,10 @@ cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json
 ```
 
 缺第二片时把 `tables/a.png`、`tables/b1.jpg`、`tables/c.png` 复制到新目录并传入 `--assets-dir DIR`，在退出 3 前不会创建单页或整篇目标。
+
+## 双语首页示例图
+
+双语首页（[English](../../../README.md) / [中文](../../../README.zh-CN.md)）的 `docs/images/inkfacet-chapter-print.png` 与 `docs/images/inkfacet-chapter-web.png` 都只使用本目录的 `chapter.json` 与四张原创表图：前者是 `--columns 2`、1.25× 与 2× 两次真实纸面输出的第 2 页右栏裁剪合成（题名「表 2 上下片的复核图」、第一片 `b1.jpg` 与续片 `b2.jpg`），后者是 `--web-scale 1.5` 离线 HTML 在真实 Chromium 390 × 844 CSS px 视口的截屏。两份图不是原始书籍、原生跨页或实体手机；命令、裁剪、几何与摘要见[示例图来源](../../../docs/showcase.md)。首图、题名、续片、非法输入与缺片核验记录在[章节验收报告](../../../docs/chapter-validation.md)。
 
 ## T43 跨端验收脚本
 

@@ -1,8 +1,12 @@
-# 圆形木板上的弦
+# InkFacet 版式示例
+
+本目录包含当前主分支的受限 Markdown 版式示例。首次使用建议先看双语首页的[章节工作流](../../README.md#start-with-a-chapter)，或直接阅读[章节 HTML/JSON 夹具说明](chapter-html/README.md)：那里有 `inspect`、章节 HTML、严格 JSON、整篇书籍与 EPUB 的最短命令。v0.1.0 源码归档早于章节输入、`inspect`、EPUB 和下列部分选项；请用当前主分支源码构建运行。下面的 Markdown 命令、`--book-dir`、可选 `--epub` 预算和失败边界在未发布主分支上均可用，旧 Markdown 输出与 v0.1.0 保持逐字节一致。
+
+## 圆形木板上的弦
 
 半径 5 厘米的木板上，一条弦离圆心 3 厘米。这条弦有多长？[两节短课](chord-note.md)先画出弦的中点，再用勾股定理求得半弦长 4 厘米、弦长 8 厘米。同一目录还提供完整的[《从一段旧拱桥量出半径》受限源](bridge.md)，见下文。
 
-## 从仓库根目录运行
+### 从仓库根目录运行
 
 ```sh
 cargo run --locked -- edition examples/edition/chord-note.md --html target/chord-note.html --png target/chord-note.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
@@ -65,11 +69,19 @@ cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridg
 
 浏览器检查使用仓库外的独立 Playwright 环境和隔离临时目录，不加入 Cargo 生产依赖，也不上传讲义。完成环境准备后，从仓库根目录运行 `target/mobile-venv/bin/python scripts/check-mobile.py`（`--help` 可查看选项）；它会用真实 CLI 生成两份样例的三档字号，在 Chromium 与 WebKit 中顺序检查 320、375、390、430 CSS 像素宽度，并附桌面、无字体和长公式对照，同时回归 T25 的 `--book-dir` 输出。环境、完整命令、72 格结果、缺字排查和未验证的实机项见[移动端浏览器验证](../../docs/mobile-validation.md)。
 
-## 章节 HTML 输入提案夹具（尚未支持）
+## 章节 HTML/JSON 夹具（当前主分支支持）
 
-[`chapter-html/`](chapter-html/README.md) 提供决策 [0022](../../docs/decisions/0022-chapter-input.md) 的原创提案夹具：同一篇七节、二十九段、三题四片表图的短章分别写成 HTML 片段、严格 JSON 封套和只在 Content 字符串内混入物理换行的 `.txt`，以及独立的 `expected.json` 和四张原创表图。它们用于冻结章节、段落、表题、分片顺序、键前导零、字体覆盖、图像像素和换行真值，方便 T33–T40 逐项验证。
+[`chapter-html/`](chapter-html/README.md) 提供决策 [0022](../../docs/decisions/0022-chapter-input.md) 的原创公开夹具：同一篇七节、二十九段、三题四片表图的短章分别写成 HTML 片段、严格 JSON 封套和只在 Content 字符串内混入物理换行的 `.txt`，以及独立的 `expected.json` 和四张原创表图。当前主分支的 `inkfacet inspect --input-format chapter-html|chapter-json` 与 `inkfacet edition --input-format chapter-html|chapter-json` 已支持这三种载体导出语义 HTML、纸面 PNG、整篇书籍与 EPUB；命令和退出码见[夹具说明](chapter-html/README.md)，跨端证据见[章节验收报告](../../docs/chapter-validation.md)。历史 T32 的“旧 CLI 退出 3”基线保留在夹具说明末尾，仅代表当时状态，不再是当前行为。夹具用 `python3 -m unittest discover -s scripts/tests -p test_chapter_fixture.py` 和 `python3 scripts/check-project.py` 核验；来源、许可、尺寸、字体与摘要见[夹具说明](chapter-html/README.md)。
 
-当前 `inkfacet edition` 仍只接受显式 ID 的 Markdown；把这些新输入交给现有 `edition … --book-dir` 会以退出码 3 失败且不创建目录（基线记录在夹具 README）。本仓库现在既没有新解析器，也没有新 CLI 选项，根目录 README 与 `--help` 不宣称支持这些格式。夹具用 `python3 -m unittest discover -s scripts/tests -p test_chapter_fixture.py` 和 `python3 scripts/check-project.py` 核验；来源、许可、尺寸、字体与摘要见[夹具说明](chapter-html/README.md)。
+## 从网页到阅读器的边界
+
+- 纸面图来自真实 CLI 输出，不是 PDF 或整页截图替代排版；Web/EPUB 由同一 `ChapterDocument` 和已验证图片快照生成。
+- 示例字体 `InkFacet Chapter` 是 Noto Serif CJK SC Regular 2.003 的有限子集；新文字可能需要自有静态字体。HTML 不内嵌字体，纸面与章节预检只使用显式 `--font-dir`。
+- 不提交私人文档、文件名、路径或截图；本目录的夹具、表图和[示例图说明](../../docs/showcase.md)全部来自公开原创素材。不发布二进制、标签或新版本；`docs/release.md` 记录人工发布检查清单。
+
+## 可选阅读器入口
+
+当前主分支的[可选桌面阅读器](../viewer/README.md)在同一可执行文件中提供固定 Bridge editions、Local 章节 HTML/JSON 与受限 Markdown 版式、缓存 Web 字号和显式保存/加载位置；无窗口环境可用 `--headless`。阅读器仍只处理受信本地输入，不提供通用 Markdown 编辑器或不可信文档服务。
 
 ## 来源与许可
 

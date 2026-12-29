@@ -3,265 +3,200 @@
 **One source, multiple editions.**
 An open-source document rendering engine written in Rust.
 
-[简体中文](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Desktop viewer](examples/viewer/README.md) · [Showcase](docs/showcase.md) · [Roadmap](docs/roadmap.md) · [Release checklist](docs/release.md) · [Contribute](CONTRIBUTING.md)
+[简体中文](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Chapter validation](docs/chapter-validation.md) · [Desktop viewer](examples/viewer/README.md) · [Showcase provenance](docs/showcase.md) · [Roadmap](docs/roadmap.md) · [Release checklist](docs/release.md) · [Contribute](CONTRIBUTING.md)
 
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-> **Developer preview:** InkFacet `0.1.0` is the first source-only developer preview. The Rust interfaces, CLI and output remain experimental; APIs are not stable and the limitations below still apply. No prebuilt binaries or registry packages are published.
+> **Release status.** The published release is the source-only **v0.1.0 Developer Preview (2026-12-28)**. It predates chapter HTML/JSON delivery, `inspect`, EPUB output, static JPEG input, bounded dashed strokes and analytic shape gradients, and the desktop viewer's local-edition and saved-location features.
+>
+> **Current main (unreleased).** This checkout contains those post-v0.1.0 features and is the subject of the commands and captures below. It is not the v0.1.0 source archive. No new tag, version bump, prebuilt binary or registry package has been published; `--version` still prints `inkfacet 0.1.0` here, so distinguish this tree from the archive by Git commit and `--help`. See [Published v0.1.0 versus current main](#published-v010-versus-current-main).
 
-## Real desktop viewer
+Clone the repository and run every shell block below from the checkout root. The first `cargo run` builds the pinned Rust toolchain, Typst and other dependencies; sample fonts are bundled. The CLI needs no window toolkit. Every output path below is a new path: the CLI refuses to overwrite existing files or directories, so choose fresh names on repeat runs.
 
-![InkFacet desktop viewer showing page 1 of 5 of the Chinese bridge lesson at 125% zoom, with 半径 in the Find field, 0 / 13 hits on 5 scanned pages with partial mapping, and real glyph highlights on the page.](docs/images/inkfacet-playground.png)
+## Start with a chapter
 
-This is the actual release-profile build of the [standalone desktop viewer](examples/viewer/README.md), not a mockup. It shows page `1 / 5` of the bundled original Chinese bridge lesson at `125%`, with `半径` entered in `Find`, the real status `0 / 13 hits on 5 scanned pages | partial mapping`, and matching glyph clusters highlighted on the page. The full window, page controls, search controls and diagnostics entry remain visible. No Copy action was used. Capture conditions, hashes and processing are recorded in [docs/showcase.md](docs/showcase.md).
+The shortest path through current main takes one trusted chapter from an explicit HTML fragment or JSON envelope to three deliverables: a read-only structure check, a semantic offline HTML edition and print PNGs, and an optional EPUB 3.3 package. The public seven-section fixture in [examples/edition/chapter-html](examples/edition/chapter-html/README.md) is original project content under MIT OR Apache-2.0. It has 39 semantic anchors, three captioned tables and four image parts across three carriers.
 
-## What InkFacet is
+![Two real 2-column InkFacet CLI renders of the public chapter.json fixture at 1.25x and 2x print scales. Each crop shows the same page-2 caption 表 2 上下片的复核图, the orange/red first part and the purple/teal continuation part, followed by their explanatory paragraph.](docs/images/inkfacet-chapter-print.png)
 
-**InkFacet turns a Typst page into a PNG and lets readers draw just the visible part of a page.** Use the CLI for a preview, illustration or exporting both a semantic HTML page and a print PNG from one restricted Markdown source. Use the Rust library to keep the layout and redraw a region as the reader pans or zooms.
+Both panels are crops of separate real CLI renders of `chapter.json` with `--columns 2`: the left at `--scale 1.25` (525 × 744 px pages) and the right at `--scale 2` (840 × 1190 px pages). The crop shows the page-2 right column with the table 2 caption, first part `b1.jpg` (orange corner/red band), continuation part `b2.jpg` (purple corner/teal band, no repeated caption) and the following paragraph. It is a comparison of two separate outputs, not a native book spread. Commands, crop offsets and hashes are recorded in [docs/showcase.md](docs/showcase.md).
 
-The current implementation is an experimental document rendering engine, not only a Typst-to-PNG converter:
+![A real Chromium viewport at 390 by 844 CSS pixels with 150% Web type, showing the offline chapter HTML reflowed on a narrow screen: section 3.3 heading, two wrapped paragraphs, the caption 表 2 上下片的复核图, the orange/red first image, the purple/teal continuation image and the following paragraph.](docs/images/inkfacet-chapter-web.png)
 
-- **Standalone CPU rendering core.** It validates scenes, clips painted items, rasterizes static outlines, solid paths, bounded dashed/dotted strokes, analytic linear/radial shape fills and images on the CPU, and supports prepared snapshots, bounded region redraws, a bounded glyph coverage cache, generation-guarded reader sessions and cooperative cancellation at tile boundaries.
-- **Faithful Typst pages within a documented subset.** Trusted local Typst projects are compiled and imported as real positioned text, native math, solid paths, bounded dashed/dotted strokes, analytic linear/radial shape fills, transforms, clips, transparent PNGs and unprofiled static JPEGs, then rendered directly to a PNG with no intermediate PDF.
-- **Three delivery formats from one restricted Chinese source.** `inkfacet edition` parses one explicit-ID Markdown document by default, or one validated chapter HTML/JSON document when `--input-format chapter-html|chapter-json` is given, into a shared content tree and emits a print Typst edition (PNG), a semantic, offline-readable HTML edition (including MathML or embedded chapter figures) and, optionally, a deterministic reflowable EPUB 3.3 package from the same verified assets. Changing the column count or Web text size does not load a different source document.
-- **Whole-document publication with explicit budgets.** Single-compilation `--book-dir` export writes an HTML index, fixed-width page PNGs, an optional `publication.epub` and a final completion manifest under page-count and cumulative-byte limits, with input, resource, pixel and working-memory budgets enforced before work expands.
-- **Reader text interactions.** Physical pages expose verified glyph clusters for literal find, bounded hit navigation, point and rectangle selection, geometry diagnostics and content-level bookmarks that are recovered across print-layout and Web-type changes without silently jumping to a lookalike.
+The same public fixture in a real Chromium `161.0.8219.4` viewport at `390 × 844` CSS pixels, device scale factor 2, `150%` Web type (`24 px` body text). The page width stays `390` CSS pixels and the text reflows beside the caption and both ordered images. This is browser viewport emulation, not a physical phone. Provenance and measured geometry are in [docs/showcase.md](docs/showcase.md); the full browser, print, budget and reading-system matrix is in [docs/chapter-validation.md](docs/chapter-validation.md).
 
-### A Typst page rendered directly to PNG
-
-InkFacet rendered this image directly from [a short geometry lesson](examples/chord.typ). Typst positions the text and math. InkFacet draws the glyphs, paths and images on the CPU. A reader can zoom in on the square root without moving the diagram or generating an intermediate PDF.
-
-![Circle and chord. A Chinese explanation and the chord length formula appear beside a circle, radius and chord.](examples/chord.png)
-
-## One source, multiple editions
-
-One explicit-ID document is parsed once. Its print edition and Web edition come from the same content tree: switching print columns changes layout rather than the source, and changing Web type resizes the same semantic document.
-
-![Side-by-side comparison of two separate InkFacet Viewer states of the public bridge lesson in Bridge editions: single-column print is 5 pages and two-column print is 4 pages, with the quote 把半径记成 r highlighted at two different page positions while the quote range stays [126..143].](docs/images/inkfacet-editions.png)
-
-The **Bridge editions** view in the desktop example demonstrates this on the bundled image-free [bridge lesson](examples/edition/bridge.md). The verified print edition has six sections, 35 author IDs, 18 inline formulas and five display formulas. `Print: 1 column` compiles to five physical pages; `Print: 2 columns` compiles to four. The active quote keeps the same text and range `把半径记成 r` (`[126..143]`, node `p-triangle`) and resolves strictly on the new layout, while its projected page geometry moves from `(192.0, 494.2)` to `(241.0, 416.4)` with two fragments in each layout. The image compares two separate viewer states, not a native dual-preview window.
-
-![Three real Chromium 390 by 844 CSS pixel viewport captures of offline HTML from bridge.md: Web type at 100% and 150% with readable Chinese text and MathML, plus the same 150% page with a long formula scrolled inside its own container while the page width stays 390 CSS pixels.](docs/images/inkfacet-mobile-web.png)
-
-The portable Web edition is also generated from the same source. `Web 100%`, `Web 150%` and `Web 200%` switch among precomputed offline HTML editions without recompiling the print layout or changing the source content. The real-browser captures above use Chromium `161.0.8219.4` at a `390 × 844` CSS-pixel viewport: 100% and 150% Web type show the semantic page and readable MathML, and the right panel shows a long formula scrolling inside its own 347-pixel container (367 pixels of content at 150%) while the page stays 390 CSS pixels wide. This is browser viewport emulation, not a physical-phone test; see [mobile browser validation](docs/mobile-validation.md) and [showcase provenance](docs/showcase.md).
-
-## Quick start
-
-Install [Rust](https://rustup.rs/) and a native linker. The [toolchain](rust-toolchain.toml) is pinned. The first build downloads and compiles Typst and other dependencies. Sample fonts are bundled. The CLI needs no window toolkit. The optional desktop viewer is built from source and needs a graphical session with OpenGL support; no prebuilt `.app` or DMG is distributed or implied.
-
-To build from the v0.1.0 source release, download `inkfacet-0.1.0-20261228-src.tar.gz` and `SHA256SUMS.txt` from the [GitHub Release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0), verify the archive with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c SHA256SUMS.txt` on macOS), extract its single `inkfacet-0.1.0/` directory and run the commands below from that directory. This is a source-only Developer Preview; no prebuilt application, installer or registry package is published.
-
-### Build and render from the CLI
-
-```sh
-git clone https://github.com/dongyaotalk/inkfacet.git
-cd inkfacet
-cargo run --locked -- render examples/chord.typ chord.png
-cargo run --locked -- render examples/chord.typ chord-4x.png --page 1 --scale 4
-```
-
-Open the two PNGs in the current directory. At the default 2 pixels per point the 400 × 200 pt page gives the 800 × 400 image above. The second command produces 1600 × 800 pixels. Use an output directory on a filesystem that supports hard links. Choose new filenames for repeat runs. Existing files are protected.
-
-#### Try your own document
-
-Replace `examples/chord.typ` with a trusted local entry file. Its parent directory is the project root. InkFacet compiles the document and exports one physical page without bleed.
-
-| Option | Meaning and defaults |
-| --- | --- |
-| `--page`, `--scale` | Start at physical page 1 regardless of printed numbering. Fractional scales work. The default scale is 2 for `render` and `edition`, and 1 for `demo`. |
-| `--font-dir` | Add static fonts from one directory. The Chinese sample font has very limited coverage. For your own text, supply fonts and set the family in the source. |
-| `--max-input-bytes`, `--max-resource-bytes` | Project files and extra fonts share 64 MiB (67108864 bytes) by default. Imported font and image copies share 128 MiB (134217728 bytes). Pass both limits in bytes. |
-| `--max-pixels`, `--max-work-bytes` | Defaults are 16777216 pixels and 128 MiB (134217728 bytes) of working buffers, with a fixed 64 MiB per surface. Compilation and decoding have separate costs. |
-
-The importer handles static outlines, native math, solid paths, bounded dashed/dotted strokes, analytic linear/radial shape fills, transforms, clips, transparent PNGs and unprofiled static JPEGs. Ordinary PNGs use bilinear enlargement and area reduction along aligned axes. Select `scaling: "pixelated"` in Typst for nearest-neighbor sampling. System fonts and remote packages are disabled. Unsupported gradient types/mixing spaces, unsupported dash patterns, color or variable fonts, SVG and embedded PDF return errors. See [support and exit codes](docs/decisions/0008-phase-c.md). Bounded shape dashes on current main support odd/even intervals, signed phase, round/square dots and caps/joins (see [decision 0020](docs/decisions/0020-dashed-strokes.md)); invalid or excessive geometry returns an error before allocating a target. This is post-v0.1.0 work. Current main also supports self/parent-relative continuous shape fills with linear and verified radial geometry, sRGB and bounded Oklab conversion, including transparent stops. Rendering is analytic within each viewport, not a container texture. Conic, sharp/discontinuous, resolved spot-color, text/stroke/background gradients and offset radial focal disks in Typst remain errors; see [decision 0021](docs/decisions/0021-shape-gradients.md).
-
-[Try a five-page Chinese chapter](examples/chapter/README.md) with fractions, radicals and sums. Open page four with `cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4`.
-
-### Export both editions from one source
-
-`inkfacet edition` exports reflowable HTML and a PNG of one physical page from restricted Chinese Markdown by default, and also accepts validated chapter HTML or JSON with an explicit `--input-format chapter-html|chapter-json`. It can add a deterministic EPUB 3.3 package from the same parse and verified image set. Use `--columns 1|2` for print, `--web-scale` for Web type and `--body-font` with `--font-dir` for both. Page, scale, pixel and working-buffer options match `render`. `--input-format markdown` selects the default explicitly; chapter inputs require paired `--font-dir DIR --body-font FAMILY`, accept `--assets-dir DIR` for a controlled image root (default: the input parent), and allow `--allow-content-newlines` only with `chapter-json`. Chapter exports use one parse, one checked asset snapshot and one print compilation, then deliver standalone HTML with embedded figures, print PNG(s) and an optional chapter EPUB. Input format is never guessed and parse failure never switches carriers; exit status 2 is invalid/conflicting arguments, 3 input, resource, font, compile, page-limit or import failures, 4 render/output budgets and 5 protected targets or filesystem failures.
-
-`--html OUTPUT.html` and `--png OUTPUT.png` are required and must be distinct new `.html` and `.png` files; `--columns` accepts only `1` or `2`, and every numeric option must be positive. `--web-scale` scales Web type; when matching fonts are supplied with `--font-dir`, `--body-font` overrides both print and Web body and heading families. Add `--epub OUTPUT.epub` with `--epub-id ID`, `--epub-language LANG` and `--epub-modified YYYY-MM-DDThh:mm:ssZ` to request the third output; `--epub-title TITLE` is optional and otherwise uses the first verified section title. The EPUB destination must be a new `.epub` file distinct from the input and other outputs, and metadata is validated before compilation. Without `--epub`, commands, exit codes and outputs remain unchanged; supplying EPUB metadata without `--epub` is rejected.
-
-Keep figures such as `images/mark.png` under the source directory. The CLI checks every referenced static PNG or JPEG, including those outside the selected print page. It rejects symlinks, URLs, animations and embedded ICC profiles. You can move the HTML alone and still see the figures offline. The original image bytes, including metadata, travel with it. Fonts remain separate. JPEG input accepts 8-bit baseline or progressive grayscale and three-component RGB/YCbCr (.jpg/.jpeg); CMYK/YCCK, ICC, multi-picture and unsupported frames are rejected. The CLI preflights dimensions before decoding each distinct asset. Resource limits bound image copies, not total Typst or decoder memory.
-
-- The Markdown file, distinct image paths and extra fonts share `--max-input-bytes`. The CLI checks the sum of width × height × 4 per distinct path against `--max-resource-bytes`. Importing the selected page still has its own check against that limit.
-- The complete HTML is capped at 128 MiB. Each reference adds its full Base64 payload again.
-- Choose two or three new paths on filesystems that support hard links. The CLI syncs every requested temporary file, then links HTML, PNG and the optional EPUB in that order. If a later link fails, it removes earlier outputs only after verifying they still match the original open handles, preserving and reporting any replacement or cleanup failure. Other writers, forced exit or power loss can leave partial results; multi-file publication is not crash-atomic. See [edition delivery](docs/decisions/0015-edition-delivery.md) and [EPUB editions](docs/decisions/0019-epub3-edition.md).
-
-#### Export every print page
-
-Add `--book-dir NEWDIR` to export every physical print page and the portable HTML from one compilation. It cannot be combined with `--html`, `--png` or an explicit `--page`; `--columns`, `--web-scale`, `--body-font`, `--font-dir`, `--scale` and the shared budgets keep their meaning. `NEWDIR` must be a new directory without `..` or a trailing path separator. The CLI parses and compiles the source once, then imports, renders and streams physical pages 1, 2, … in order, releasing each page before the next. It writes `index.html` (the same HTML as single-page mode), fixed-width `page-0001.png` … files, an optional `publication.epub` when `--epub publication.epub` is requested with the same metadata flags, and finally `manifest.tsv`.
-
-- `--max-pages N` bounds the physical page count. The default is 256 and the accepted range is 1 to 9999, matching four-digit fixed-width names that sort in page order. Exceeding the limit fails with exit status 3 before creating `NEWDIR`.
-- `--max-output-bytes N` bounds the cumulative bytes of `index.html`, all page PNGs, an optional `publication.epub` and `manifest.tsv` in bytes. The default is 268435456 (256 MiB). The manifest reservation is counted before writing, streaming stops when a page would exceed the limit, and the run fails with exit status 4.
-- `manifest.tsv` is a UTF-8, tab-separated version 1 manifest with `format_version`, `page_count`, `index_file`, `index_bytes`, optional `epub_file publication.epub` and `epub_bytes` lines when EPUB output is present, the column header `page`, `file`, `width_px`, `height_px`, `scale`, `bytes` and one row per physical page recording actual dimensions, scale and written bytes. The EPUB is written and verified before the final manifest; the manifest is published last without overwriting an existing file and is the completion marker: a directory without a valid manifest is incomplete.
-- Exit status 2 reports invalid or conflicting arguments, 3 input, content, asset, compile, page-limit or import failures, 4 render or output-byte budget failures and 5 output or filesystem failures, including an existing directory, file or symlink. On failure the CLI removes only files still matching this run's open handles, preserves and reports foreign entries, and removes the directory only when it is empty. A forced exit can leave a directory without `manifest.tsv`; treat it as incomplete, inspect it, move or delete it yourself and rerun into a new directory. Multi-file publication is not crash-atomic. See [complete edition delivery](docs/decisions/0018-complete-edition.md).
-
-#### Inspect chapter HTML or JSON without writing outputs
-
-`inkfacet inspect INPUT --input-format chapter-html|chapter-json` is a read-only preflight for the restricted chapter profile. It prints the outline and structure counts first, then validates every referenced static PNG or JPEG under the input's parent directory (or `--assets-dir DIR`), sharing one snapshot per unique relative path while charging each HTML occurrence against the 128 MiB payload cap. Unsafe paths, symlinks, case conflicts, animations, ICC profiles, media mismatches and over-budget files are rejected before rendering or publication. Missing or invalid assets are listed once with group key, part ordinal and relative path, followed by `diagnostics: total=... missing=... shown=... omitted=...` (at most 64 rows are shown while the total stays visible), and the command exits 3 without creating outputs. `--structure-only` opens no images or fonts and reports `assets=unchecked` and `fonts=unchecked`. Paired `--font-dir DIR --body-font FAMILY` runs an explicit static-font `cmap` coverage preflight with no system fallback; it is not shaping or layout proof and reports missing code points with owning node metadata, exiting 3 when coverage is insufficient. `--allow-content-newlines` is valid only with `chapter-json`, and conflicting flags exit 2. Inspect never fetches network resources, creates files or prints full chapter text; `--max-input-bytes` and `--max-resource-bytes` match the edition budgets. `inkfacet edition` uses the same format values through `--input-format markdown|chapter-html|chapter-json` (default `markdown`) and the same checked snapshots for its three carriers; see the next section.
+### 1. Inspect the HTML carrier without writing files
 
 ```sh
 cargo run --locked -- inspect examples/edition/chapter-html/chapter.html --input-format chapter-html --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-#### Deliver chapter HTML or JSON through edition
+`inspect` prints `structure: ok`, `input_format: chapter-html`, `levels: 3`, `sections: 7`, `nodes: 39`, `paragraphs: 29`, `groups: 3`, `references: 4`, `unique_resources: 4`, the seven-entry outline and the font summary `unique_chars=220 missing_chars=0` for the bundled static `InkFacet Chapter` face. It creates no output files, fetches no network resources and prints no full chapter text. `--structure-only` opens no images or fonts and reports `assets=unchecked` and `fonts=unchecked`; missing or invalid assets are listed with group key, part ordinal and relative path.
 
-`inkfacet edition INPUT --input-format chapter-html|chapter-json` reuses the shared chapter reader, controlled asset snapshots and font preflight, then delivers the same three carriers in single-page mode (`--html OUTPUT.html`, `--png OUTPUT.png`, optional `--epub OUTPUT.epub`) or complete-book mode (`--book-dir NEWDIR`, optional `--epub publication.epub`, final `manifest.tsv`). One parse, one checked asset snapshot and one print compilation serve every output; missing later assets are rejected before compilation or publication. HTML embeds every figure and remains readable when moved alone. Strict JSON, opt-in Content-only raw newlines (`--allow-content-newlines`, chapter-json only) and raw HTML are explicit carriers, never guessed. The `--font-dir`/`--body-font` pair is required for chapter modes; `--assets-dir DIR` replaces the default input-parent image root; conflicting flags or output paths exit 2, source/resource/font/compile/page/import failures exit 3, render/output budgets exit 4 and protected targets or filesystem publication failures exit 5. See [the chapter fixture commands and error examples](examples/edition/chapter-html/README.md).
+### 2. Export the HTML carrier
+
+```sh
+cargo run --locked -- edition examples/edition/chapter-html/chapter.html --input-format chapter-html --html target/chapter-html.html --png target/chapter-html.png --columns 2 --scale 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+### 3. Export the strict JSON carrier
+
+```sh
+cargo run --locked -- edition examples/edition/chapter-html/chapter.json --input-format chapter-json --html target/chapter-json.html --png target/chapter-json.png --columns 2 --scale 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+The HTML and strict JSON commands produce byte-identical HTML files, data-URL image payloads and first-page PNGs for this fixture (`cmp target/chapter-html.html target/chapter-json.html` and the same for the PNGs both exit 0). The HTML is self-contained for images: every table part is embedded as a data URL, so moving the HTML alone keeps the figures offline. Fonts are not embedded; browser typography depends on the device font stack when the bundled face is unavailable. The PNGs are 840 × 1190 at the default `--scale 2`; `--scale 1.25` produces 525 × 744 pages. The single-page command writes one selected physical page (page 1 by default).
+
+### 4. Export the complete book and EPUB
 
 ```sh
 cargo run --locked -- edition examples/edition/chapter-html/chapter.json --input-format chapter-json --book-dir target/chapter-book --epub publication.epub --epub-id urn:inkfacet:chapter-demo --epub-language zh-CN --epub-modified 2026-01-01T00:00:00Z --columns 2 --scale 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
 python3 scripts/check-epub.py target/chapter-book/publication.epub
 ```
 
-#### Emit a reflowable EPUB 3.3 edition
+`target/chapter-book/` contains `index.html` (identical to the single-page HTML), ordered fixed-width `page-0001.png` through `page-0003.png`, `publication.epub`, and finally `manifest.tsv`, the completion marker. With `--columns 1 --scale 1.25` the same fixture writes five 525 × 744 pages. `--book-dir` must be a new directory and cannot be combined with `--html`, `--png` or `--page`; `--max-pages` defaults to 256 (range 1–9999) and `--max-output-bytes` defaults to 268435456 bytes. `scripts/check-epub.py` is an independent standard-library ZIP/XML/navigation/table-part checker; EPUBCheck v5.4.0 and a Thorium Reader 3.5.1 smoke test are recorded separately in [chapter validation](docs/chapter-validation.md).
 
-The content crate emits deterministic reflowable EPUB 3.3 packages with `emit_epub`, and `inkfacet edition --epub OUTPUT.epub` delivers the same package from the CLI. It uses the same explicit-ID document tree, caller-supplied `EpubMetadata` (identifier, title, BCP 47 language and UTC `dcterms:modified`; the clock is never consulted) and validated static PNG or JPEG `EpubResource` values shared with the other outputs. The package places the exact stored `mimetype` first, fixes ZIP timestamps and metadata, writes `package.opf`, `nav.xhtml` and `content.xhtml` with XHTML5 and MathML (including inline math), preserves author IDs, links, notes and figure alternatives, and adds `EditionKind::Epub3` layout anchors for bookmark recovery. The content crate also exports `emit_chapter_epub` for a validated `ChapterDocument`: it keeps one single-spine `content.xhtml`, mirrors parent-child sections as nested `nav.xhtml` toc lists and `h1`–`h3` headings, and emits one figure with one caption per image-table group whose ordered parts use relative `images/<path>` links, typed PNG/JPEG media, caption or `第 N 片` alternatives and one shared archive entry for repeated paths. The independent checker validates nested navigation depth/order/labels, heading levels, unique IDs/fragments, manifest closure, MIME/CRC and table part count/order while still accepting legacy flat packages. Chapter CLI delivery is available through `inkfacet edition --input-format chapter-html|chapter-json` above; the T43 chapter validation report records fresh external EPUBCheck v5.4.0 results and a real Thorium reading-system smoke test, while other readers and devices remain unverified. SVG, remote images, APNG and ICC profiles are rejected. No EPUB reader or importer is included. See [decision 0019](docs/decisions/0019-epub3-edition.md) and the independent [check-epub.py](scripts/check-epub.py) checker.
+### Chapter input rules: fonts, assets and `data-src`
+
+- **Explicit carrier.** `--input-format chapter-html|chapter-json` is required for chapter mode and is never guessed from a suffix; parse failures never fall back to another carrier. Markdown stays the default when `--input-format` is omitted or `--input-format markdown` is given. `--allow-content-newlines` is valid only with `chapter-json`; conflicting flags exit 2.
+- **Static fonts only.** Chapter modes require paired `--font-dir DIR --body-font FAMILY`. Only static OTF/TTF/TTC/OTC faces in that explicit directory are scanned; system fonts and network packages are disabled. The coverage preflight checks `cmap` membership only, not shaping or layout, and the bundled `InkFacet Chapter` face is a limited subset. Supply your own static fonts for text outside its coverage.
+- **Controlled image root.** Relative image paths resolve under the input file's parent by default, or under `--assets-dir DIR` when supplied. The fixture encodes each table part as an image with `data-src="tables/a.png"` inside an ordered `data-image="true"` wrapper (an empty `src=""` is allowed when `data-src` is non-empty; a conflicting pair or two empty sources fails). Paths must be safe relative spellings: absolute paths, URLs, backslash spellings, empty/dot/percent segments, symlinks, non-regular entries, case conflicts and the reserved `edition.typ` name are rejected. Static PNG and 8-bit baseline/progressive JPEG files are validated to their final chunk/scan; animations, embedded ICC profiles, media-type mismatches and truncated or trailing data fail. Every referenced asset is checked before compilation or publication, even if it is not on the selected print page; missing later parts fail with exit 3 and leave no new outputs.
+- **JSON newlines.** Strict `chapter-json` rejects raw line breaks inside `Data.Data.Content`. `--allow-content-newlines` accepts raw LF or CRLF only inside that JSON string, normalizes each to LF and emits a count/first-interval warning on stderr without changing rendered bytes. The committed `multiline.txt` fixture carries the compatible variant; `--allow-content-newlines` is not valid for `chapter-html`.
+
+The chapter commands share the same parse, checked asset snapshot map and print compilation. Exit status is `2` for invalid or conflicting arguments, `3` for input, content, asset, font, compile, page-limit or import failures, `4` for render or output-byte budgets and `5` for protected targets or filesystem publication failures. See [the chapter fixture guide](examples/edition/chapter-html/README.md) for the three carriers, error examples and provenance.
+
+## Command-line options and exit status
+
+Run `cargo run --locked -- --help` for the authoritative help. The current main options are:
+
+| Group | Options | Meaning and defaults |
+| --- | --- | --- |
+| Commands | `render INPUT.typ OUTPUT.png`, `edition INPUT …`, `inspect INPUT …`, `demo OUTPUT.png`, `--help`, `--version` | Render one Typst page, export an edition, inspect a chapter read-only, draw the built-in demo or print help/version. |
+| Shared | `--page N`, `--scale N`, `--font-dir DIR` | Physical page starting at 1 (default 1; rejected with `--book-dir`); pixels per point (`render`/`edition` default 2, `demo` 1); add static fonts from one directory. |
+| Shared budgets | `--max-input-bytes N`, `--max-resource-bytes N`, `--max-pixels N`, `--max-work-bytes N` | Defaults: 67108864 source/local files/fonts; 134217728 copied fonts and decoded images; 16777216 pixels per page (also 64 MiB per surface); 134217728 live surfaces or target plus PNG buffers. |
+| Edition | `--input-format FORMAT`, `--allow-content-newlines`, `--assets-dir DIR` | `markdown` (default), `chapter-html` or `chapter-json`; raw LF/CRLF inside JSON Content (chapter-json only); controlled chapter image root (default: input parent). |
+| Edition outputs | `--html OUTPUT.html`, `--png OUTPUT.png`, `--columns 1\|2`, `--web-scale N`, `--body-font FAMILY` | Required single-page HTML and print PNG; print columns (default 1); Web type scale (default 1); override body/heading family. `--body-font` with `--font-dir` is required in chapter modes. |
+| EPUB | `--epub OUTPUT.epub`, `--epub-id ID`, `--epub-language LANG`, `--epub-modified UTC`, `--epub-title TITLE` | Optional deterministic EPUB 3.3 output. ID, BCP 47 language and UTC `YYYY-MM-DDThh:mm:ssZ` time are required with `--epub`; title defaults to the first verified section title. |
+| Book | `--book-dir NEWDIR`, `--epub publication.epub`, `--max-pages N`, `--max-output-bytes N` | New directory for `index.html`, ordered `page-NNNN.png`, optional `publication.epub` and final `manifest.tsv`. Page limit 1–9999 (default 256); cumulative output default 268435456 bytes. |
+| Inspect | `--input-format chapter-html\|chapter-json`, `--allow-content-newlines`, `--assets-dir DIR`, `--structure-only`, `--font-dir DIR`, `--body-font FAMILY` | Read-only structure/assets/font preflight; no files, network or full-text output. `--structure-only` skips images and fonts; font flags are paired. |
+| Exit | `0`, `2`, `3`, `4`, `5` | Success; invalid/conflicting arguments; input/content/asset/compile/page-limit/import failure; render or output-byte budget failure; output/filesystem failure. |
+
+Supported chapter and Markdown content is deliberately restricted: chapter HTML uses sibling `section` landmarks (`h1`–`h3`), keyed paragraphs, figure groups with one caption `h4`, one empty placeholder `h4` and ordered `data-image="true"` wrappers; unknown visible elements, active markup, scripts, styles, event attributes, external links and unsafe asset paths are rejected. The exact profile and budgets are in [decision 0022](docs/decisions/0022-chapter-input.md), [decision 0024](docs/decisions/0024-chapter-assets.md) and [decision 0025](docs/decisions/0025-chapter-print.md). Typst import covers trusted static local projects within the documented subset; PDF, EPUB, LaTeX and arbitrary HTML/Markdown input, a general browser layout engine, GPU drawing and untrusted-document isolation are outside scope.
+
+## Verify this checkout
 
 ```sh
-cargo run --locked -p inkfacet-content --example epub -- \
-  examples/edition/chord-note.md target/chord-note.epub \
-  --identifier urn:inkfacet:example:chord-note \
-  --title "弦课：弦的中点与弦长" \
-  --language zh-CN \
-  --modified 2026-12-28T00:00:00Z
+cargo run --locked -- --help
+cargo run --locked -- --version
+python3 scripts/check-project.py
+git diff --check
+bash scripts/check.sh
 ```
 
-The CLI can write print PNG, Web HTML and EPUB together from one parse; choose new output filenames for every run:
+`--version` prints `inkfacet 0.1.0` for this unreleased main as well as the v0.1.0 archive; compare `--help` and the Git commit to tell them apart. `check.sh` runs deterministic offline checks (including the chapter fixture, captured text/print layout and mobile/EPUB script tests) after dependencies are available. Browser and reading-system checks are optional and separate:
 
 ```sh
-cargo run --locked -- edition examples/edition/chord-note.md --html target/triple.html --png target/triple.png --epub target/triple.epub --epub-id urn:inkfacet:example:chord-note --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p inkfacet-cli
+CLI="$PWD/target/release/inkfacet"
+python3 scripts/check-chapter.py --deterministic --cli "$CLI"
 ```
 
-In `--book-dir` mode, pass `--epub publication.epub` with the same metadata flags to add the EPUB inside the new directory; it is validated and recorded in `manifest.tsv` before the manifest is published. The example and library writer remain useful directly from Rust, and `python3 scripts/check-epub.py target/triple.epub` independently checks the package without adding a Cargo dependency.
+The full `scripts/check-chapter.py` run needs Playwright and its Chromium/WebKit browsers in `target/mobile-venv`, and optionally EPUBCheck (`INKFACET_EPUBCHECK` or the documented local path); missing runtimes exit 2 as reported gaps. The old mobile baseline is `scripts/check-mobile.py` with the same optional Playwright environment. Exact setup, results and unverified physical-device limits are in [mobile validation](docs/mobile-validation.md) and [chapter validation](docs/chapter-validation.md).
 
-#### Formulas, inline math and IDs
+## Other working entry points
 
-Write a display formula as `$$ a / {b + c} $$ {#ratio alt="a divided by the sum of b and c"}`. Both editions show the full sum below a fraction bar. Parentheses stay visible. Braces group terms, so `{a + b}^2` prints as `(a + b)²`. Each trimmed expression accepts up to 16 KiB of ASCII, 1,024 syntax tree nodes and 32 edges from root to leaf. See the [formula rules and examples](docs/decisions/0013-m1-editions.md).
+### Typst pages and the hand-built demo
 
-Write inline math inside a paragraph or note with single dollars, for example `把弦长记成 $L$，把弓高记成 $h$。`. Typst receives native inline math while HTML receives `<math display="inline">` with an escaped accessible name. References are recognized first, so `$` inside a link label stays text; `\$` writes a literal dollar, and ordinary amounts such as `$5 与 $10 元` stay text. Double-dollar math remains block-only. Simple expressions use normalized names such as `x_i` and `x_i^2`, while complex expressions use an AST-derived Chinese reading such as `r 减 h`. Inline math adds no global IDs; bookmark logical text includes the accessible names and stays stable across single/two-column print, 100%/150% Web type and inserted paragraphs. The grammar also supports same-operator relation chains (such as `0 < e < h`), explicit application `apply(y, x)`, bounded summation `sum(i, 1, n, ...)` and point sequences `points(O, M, B)`; multiplication must be explicit `*`, while mixed relations, arbitrary functions and LaTeX/Typst passthrough are rejected. Try the complete [six-section bridge lesson](examples/edition/bridge.md), which preserves the original 18 inline expressions and five display equations. See [inline math rules](docs/decisions/0016-inline-math.md).
+```sh
+cargo run --locked -- render examples/chord.typ target/chord.png
+cargo run --locked -- render examples/chapter/chapter.typ target/lesson.png --font-dir examples/chapter --page 4
+```
 
-Use a unique ID starting with an ASCII letter for each section and block. Links point to section IDs. HTML keeps author IDs such as `intro` and `intro-title` unchanged and reserves `_if_heading_` for generated heading IDs.
+InkFacet compiles trusted local Typst projects, imports one physical page and draws it on the CPU with no intermediate PDF. The default `--scale 2` makes the 400 × 200 pt chord page 800 × 400; the five-page Chinese chapter page 4 is 833 × 1089 at 2×. `cargo run --locked -- demo target/demo.png` draws the original hand-built chord lesson. Outputs require new paths and a filesystem that supports hard links. Static outlines, native math, solid paths, bounded dashed/dotted strokes, analytic linear/radial shape fills, transforms, clips, transparent PNGs and unprofiled static 8-bit JPEGs are supported; system fonts and remote packages are disabled. See [Typst support and exit codes](docs/decisions/0008-phase-c.md), [dashed strokes](docs/decisions/0020-dashed-strokes.md) and [shape gradients](docs/decisions/0021-shape-gradients.md).
 
-Try the [two-section chord lesson](examples/edition/README.md) from the repository root. The source, marker and print font are included.
+### Restricted Chinese Markdown editions
 
 ```sh
 cargo run --locked -- edition examples/edition/chord-note.md --html target/chord-note.html --png target/chord-note.png --columns 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-Open `target/chord-note.html` and follow the link to the second section to see why the chord measures 8 cm. Expand the measurement note in the first section. In `target/chord-note.png` the same note appears as a footnote beneath the two columns. Choose two new filenames to run the command again.
+Markdown remains the default edition input. The same `edition` options, `--book-dir`, `--epub` and budgets work for explicit-ID restricted Markdown; PDF/EPUB/LaTeX input is not accepted. The two-section chord lesson and the six-section bridge lesson preserve their public fixtures and original five-page Typst reference. See [examples/edition/README.md](examples/edition/README.md), [examples/edition/bridge.md](examples/edition/bridge.md) and [formula and inline-math rules](docs/decisions/0016-inline-math.md). Long display formulas scroll inside their own `.formula` container; notes, references and formula figures are keyboard reachable. The real Chromium/WebKit 72-cell baseline is recorded in [mobile validation](docs/mobile-validation.md):
 
-Export every print page of the five-page bridge lesson in two columns into a new directory:
+![Three real Chromium 390 by 844 CSS pixel viewport captures of offline HTML from bridge.md: Web type at 100% and 150% with readable Chinese text and MathML, plus the same 150% page with a long formula scrolled inside its own container while the page width stays 390 CSS pixels.](docs/images/inkfacet-mobile-web.png)
 
-```sh
-cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
-```
-
-The new directory holds `index.html`, `page-0001.png` through `page-0004.png` and the final `manifest.tsv`; with `--columns 1 --scale 1.25` the same command writes five 525 × 744 pages. Add `--epub publication.epub --epub-id urn:inkfacet:example:bridge --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z` to place a deterministic EPUB in the same directory and record its size in the manifest, or choose a new directory for each run:
-
-```sh
-cargo run --locked -- edition examples/edition/bridge.md --book-dir target/bridge-book-epub --epub publication.epub --epub-id urn:inkfacet:example:bridge --epub-language zh-CN --epub-modified 2026-12-28T00:00:00Z --columns 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
-```
-
-#### Validate mobile layouts in real browsers
-
-Long formulas in the HTML editions scroll locally without widening the page, and notes, references and formula figures work by keyboard as well as pointer. An optional [check-mobile.py](scripts/check-mobile.py) script uses an isolated Playwright environment outside Cargo and temporary local files (no uploads) to measure [chord-note](examples/edition/README.md) and [bridge](examples/edition/bridge.md) at 320, 375, 390 and 430 CSS pixels and 100/150/200% Web type in Chromium and WebKit, plus desktop, no-font and long-formula controls; it also checks the T25 `--book-dir` output. Downloading browsers is only needed for this optional script, not `scripts/check.sh`.
-
-```sh
-python3 -m venv target/mobile-venv
-target/mobile-venv/bin/python -m pip install playwright
-target/mobile-venv/bin/playwright install chromium
-target/mobile-venv/bin/playwright install webkit
-CARGO_BUILD_JOBS=1 cargo build --locked -p inkfacet-cli
-target/mobile-venv/bin/python scripts/check-mobile.py
-```
-
-The [mobile validation report](docs/mobile-validation.md) records the environment, full matrix, actual glyph/fallback evidence, DOM range results and the boundary that WebKit simulation is not a physical iPhone test. Use `--help` for options such as `--engine` and `--keep-artifacts`.
-
-#### Validate chapter editions across layouts and readers
-
-The optional [check-chapter.py](scripts/check-chapter.py) script accepts `--cli PATH` and is independent of production dependencies. Its deterministic mode checks the public chapter fixture's three carriers, 39 anchors, outline, body, table captions/order, embedded images, independent EPUB structure, four print column/scale layouts, repeated assets, a generated long chapter, near/over input, page and output budgets, missing continuation image failure and protected targets; `scripts/check.sh` runs this mode without network, browser or Java. Full mode adds real Chromium and WebKit cells (320/375/390/430 CSS px × 100/150/200% Web type), offline asset loading, reflow, image pixels, keyboard/DOM Range behavior, external EPUBCheck when available, viewer headless measurements/RSS/cancellation, and Thorium reading-system smoke evidence recorded separately from emulation. Missing runtimes are reported as gaps (exit 2), not passes.
-
-```sh
-CLI="$PWD/target/release/inkfacet"
-python3 scripts/check-chapter.py --deterministic --cli "$CLI"
-target/mobile-venv/bin/python scripts/check-chapter.py --cli "$CLI"
-```
-
-The [chapter validation report](docs/chapter-validation.md) keeps structural, browser-emulation, desktop-viewer, validator and real reading-system observations in separate layers, with reproducible missing-image and over-limit failures and explicit unverified limits.
-
-### Launch the optional desktop viewer
-
-The [standalone Rust example](examples/viewer/README.md) uses the same CPU renderer in two modes. The first command prints ten bounded views of the five-page chapter without opening a window. The second opens the chapter in a native egui window. Turn to page 4, try 125% and 200%, then drag and zoom around a point. Switch to 圆与弦 for the diagram. Glow presents the pixels. The CLI has no window dependencies. Search in the native Find field, step through bounded hits, then choose Text or Box to select verified clusters and explicitly Copy. Geometry is a diagnostic overlay; the example does not perform OCR. The desktop window also has a fixed **Bridge editions** showcase for the bundled bridge lesson: switch one/two-column print layouts (five/four pages), recover the quote through a strict range bookmark and inspect its projected page geometry, choose 100/150/200% offline Web type, and explicitly export a bounded new HTML file, copy its local path or hand it to the default browser without a shell. The fixed bridge entry still accepts only its embedded image-free fixture; separate trusted local chapter HTML/JSON and restricted Markdown editions (for example `chapter.json` and `chord-note.md` with images and explicit static fonts) use the optional `desktop` build's same entry and shared preparation library as the CLI. Their **Local** tab offers a real Contents tree jump, one/two-column print switching with snapshot reuse and old-layout fallback on failure, Web 100/150/200% without recompiling print, explicit bounded offline HTML export with identity-checked copy/browser handoff, stale-frame/text/selection invalidation, four memory bounds and an explicit Chinese UI font diagnostic. Both Bridge and Local tabs also offer explicit **Location path**, **Save location** and **Load location** controls for one verified single-page paragraph selection, storing a versioned 64 KiB-bounded local JSON record without page geometry; restore requires unique strict resolution and exact projection on column changes or relaunch and rejects stale, missing, ambiguous, wrong-resource or unsupported selections without jumping. Location files stay local, require explicit action and warn that excerpts/context may be sensitive. The legacy `.typ` paths remain unchanged.
+### Optional desktop viewer
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml -- --headless
-CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
-CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml --features desktop -- --headless examples/edition/chapter-html/chapter.json --input-format chapter-json --font-dir examples/chapter --body-font "InkFacet Chapter"
-CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml --features desktop -- examples/edition/chord-note.md --input-format markdown --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-Use a graphical session with OpenGL support for the desktop command; the optional `desktop` feature selects eframe, egui and Glow and enables the platform clipboard feature. The [viewer README](examples/viewer/README.md) documents the full controls, search and selection limits, bounded cancellation and geometry diagnostics.
+The isolated [viewer example](examples/viewer/README.md) has its own lockfile. The command above runs the default headless demonstration (ten bounded views of the five-page chapter, no window). Building with `--features desktop` needs a graphical session with OpenGL support; it enables native navigation, pan/zoom, literal find, verified cluster selection and explicit Copy, the fixed image-free **Bridge editions** showcase, and the **Local** tab for trusted chapter HTML/JSON and restricted Markdown editions with paired static fonts. Both Bridge and Local tabs can explicitly save/load a verified paragraph location as a bounded local JSON record; no OCR, image-cell inference, external reader sync or automatic file operation is provided. The release-profile desktop capture below is from the published-viewer workflow; [docs/showcase.md](docs/showcase.md) records its provenance:
 
-## Architecture and entry points
+![InkFacet desktop viewer showing page 1 of 5 of the Chinese bridge lesson at 125% zoom, with 半径 in the Find field, 0 / 13 hits on 5 scanned pages with partial mapping, and real glyph highlights on the page.](docs/images/inkfacet-playground.png)
+
+The fixed **Bridge editions** view switches one/two-column print layouts (five/four pages), resolves a strict quote bookmark across layouts and caches offline Web HTML at 100%/150%/200%:
+
+![Side-by-side comparison of two separate InkFacet Viewer states of the public bridge lesson in Bridge editions: single-column print is 5 pages and two-column print is 4 pages, with the quote 把半径记成 r highlighted at two different page positions while the quote range stays [126..143].](docs/images/inkfacet-editions.png)
+
+No prebuilt `.app`, installer or binary is distributed. Native Windows/Linux viewer UI, physical mobile devices, real pinch zoom and readers other than the recorded macOS Thorium smoke test remain unverified.
+
+## Published v0.1.0 versus current main
+
+| Area | Published v0.1.0 source archive (2026-12-28) | Current main (unreleased) |
+| --- | --- | --- |
+| Typst render and demo | `render`, `demo`, PNG pages, solid paths, native math, PNG images | Adds static JPEG input, bounded dashed/dotted strokes and analytic shape gradients |
+| Restricted Markdown edition | `edition` with HTML, one print PNG, `--book-dir` and budgets | Adds optional `--epub` and `publication.epub`; legacy Markdown output remains byte-identical |
+| Chapter HTML/JSON | Not present; no `inspect`, `--input-format`, chapter model or chapter emitters | `inspect`, three-carrier chapter parsing, chapter HTML, print layout, EPUB navigation, single-page and book delivery |
+| Desktop viewer | Typst chapter/chord preview, fixed Bridge showcase, search and selection | Adds explicit Local chapter HTML/JSON and Markdown editions, cached Web scales, explicit export and Save/Load location |
+| Verification reports | Mobile Chromium/WebKit 72-cell baseline and earlier release evidence | Adds chapter 24-cell matrix, EPUBCheck 5.4.0, headless viewer RSS/cancellation and a macOS Thorium 3.5.1 smoke test |
+| Version and artifacts | `0.1.0` source archive `inkfacet-0.1.0-20261228-src.tar.gz` plus `SHA256SUMS.txt` on the [v0.1.0 release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0) | Untagged commits; `--version` still prints `inkfacet 0.1.0`; no new source archive, tag, binary, installer or registry package |
+
+The v0.1.0 source archive is a source-only Developer Preview: download the archive and `SHA256SUMS.txt` from the v0.1.0 release, verify with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c SHA256SUMS.txt` on macOS), extract its single `inkfacet-0.1.0/` directory and build from that directory. Do not infer chapter, `inspect`, EPUB, JPEG, dashed/gradient or Local-viewer support from the old archive; those features exist only in this unreleased main until a later versioned release. The documentation in this tree updates no version, tag or release artifact; the version/release update is deferred to a separate release task.
+
+## Limits, fonts, privacy and release boundaries
+
+- **Trusted local input only.** Typst compilation and the viewer are not a sandbox and have no execution timeout; do not open untrusted documents. Chapter input is a restricted, validated profile rather than a general HTML parser; unsupported markup, unknown attributes, external URLs and unsafe paths fail with typed errors. Report security issues through [SECURITY.md](SECURITY.md), never in a public issue with private material.
+- **Fonts.** Only explicitly supplied static fonts are used; system font discovery, font downloads, variable fonts, color fonts, SVG/bitmap fonts and arbitrary font fallback are rejected or unsupported. The bundled sample fonts are renamed subsets of Noto Serif CJK SC Regular 2.003 under SIL OFL 1.1; see [THIRD_PARTY.md](THIRD_PARTY.md), [examples/chapter/OFL.txt](examples/chapter/OFL.txt) and [examples/fonts/OFL.txt](examples/fonts/OFL.txt). HTML embeds no fonts and falls back to the browser's local stack, while print uses the explicit font directory. `cmap` coverage is a membership check, not a shaping/layout guarantee.
+- **Assets and outputs.** Images are validated static PNG or 8-bit baseline/progressive JPEG resources; animations, ICC profiles, SVG and embedded PDF are unsupported. HTML embeds the original image bytes as data URLs (including any image metadata), so treat an exported HTML like the source document. EPUB and HTML outputs contain the original images, notes and text; output files are created at new paths and may be partially present after forced termination or filesystem failure (multi-file publication is not crash-atomic). The manifest is the only completed-book marker; a directory without `manifest.tsv` is incomplete.
+- **Browser, viewer and reader limits.** Chromium and WebKit observations are real desktop engines in emulated viewports, not physical iPhone/Android tests. The desktop viewer requires a graphical OpenGL session; native Windows/Linux viewer UI is unverified. The single real reading-system smoke test used Thorium Reader 3.5.1 on macOS for one TOC jump and table continuation; other readers, assistive technology and mobile reader apps are unverified. No portable performance guarantee is claimed.
+- **Privacy.** Building, rendering, inspecting and testing perform no upload; browser validation serves the single local HTML file from `127.0.0.1` with non-exact requests aborted. Inspect prints structure and bounded diagnostics, never full chapter text, and error messages do not echo whole documents. Saved viewer location files stay local, are written only on explicit Save, use exclusive creation and warn that excerpts/context may contain sensitive text. The showcase images and fixtures in this repository are original public project material; no private document, filename, path, screenshot or conversation is included.
+- **Release boundary.** This checkout is unreleased main at the current commit; tests and documentation do not authorize publishing a binary, tag, release, registry package or altering protection rules. See the [release checklist](docs/release.md) for the manual gate and historical evidence.
+
+## Architecture and API entry points
 
 [Architecture](docs/architecture.md) describes the page/scene boundary, Typst import, CPU rendering and edition pipeline. The workspace keeps each responsibility in a small crate:
 
 - [scene](crates/scene/src/lib.rs) owns geometry, paint order, typed resource slots, target checks and errors; it contains no backends, UI or document compiler types.
-- [render-cpu](crates/render-cpu/src/lib.rs) owns prepared pages, path conversion, clipping, static outlines, image sampling, raster pixels, PNG bytes, cooperative cancellation and generation-guarded reader sessions; layout and shaping stay outside it.
-- [import-typst](crates/import-typst/src/lib.rs) owns trusted local project policy, Typst compilation, physical page selection, scene conversion and the optional page text index and queries.
-- [content](crates/content/src/lib.rs) owns the restricted explicit-ID Chinese content model, the separate validated hierarchical [ChapterDocument](crates/content/src/chapter.rs) view, bounded formula ASTs, legacy Markdown print-Typst, chapter print-Typst (`emit_chapter_typst`), semantic-HTML, chapter-HTML and EPUB 3.3 emitters, `LayoutMap` data and `Bookmark` locators; browser layout, HTML parsing and EPUB reading stay outside it.
-- [edition-input](crates/edition-input/src/lib.rs) is an unreleased library for bounded chapter input reading and host assets: strict JSON envelopes, opt-in raw LF/CRLF only inside `Data.Data.Content` with LF normalization and a count/first-interval warning, explicit raw UTF-8 HTML fragments, a restricted chapter HTML tokenizer/reader with one-pass entity normalization producing the shared `ChapterDocument`, shared `load_chapter_file`/`AssetLoader` host helpers for controlled-root static PNG/JPEG snapshots and budgets (using already locked `png 0.18.1`, `skrifa 0.50.0`, `zune-core 0.5.5` and `zune-jpeg 0.5.17`), explicit static-font `cmap` coverage preflight with no system fallback (`check_font_coverage`), and staged chapter print compilation (`compile_chapter_print`) that validates geometry, compiles through the pinned `inkfacet-import-typst` path with an explicit font directory, cleans its temporary project and attaches physical `PageLocation` values. A compact `SourceMap` maps decoded HTML bytes to raw source bytes and typed errors report decoded HTML and raw-input byte spans without echoing bodies. `inkfacet inspect` uses these helpers read-only; the content crate's chapter HTML emitter consumes the shared model and validated snapshots via `emit_chapter_html`, and chapter print uses `emit_chapter_typst` plus `compile_chapter_print_from_snapshots` from one checked snapshot map. `inkfacet edition` exposes explicit `--input-format markdown|chapter-html|chapter-json` (default `markdown`) and uses this shared chapter pipeline for single-page and book delivery.
-- [cli](crates/cli/src/main.rs) owns command selection, arguments and exit status, the built-in demo scene, edition assets, the read-only chapter `inspect` preflight, optional EPUB delivery, the complete-edition book pipeline, streaming PNG output and file publication.
-
-The [viewer](examples/viewer/README.md) is a separate, optional Rust example built on these public crates, with its own lockfile and `desktop` feature; it is not a core dependency of the renderer or CLI. With `desktop` it also uses the shared `inkfacet-edition-input` preparation library for trusted local chapter HTML/JSON and restricted Markdown editions, including checked images, fonts, print layouts and cached offline Web editions. Root workspace checks do not run the example; its Linux workflow builds the desktop feature, exercises both modes without opening a native window, runs the local chapter-json, chapter-html and Markdown headless paths, and watches the shared edition-input and public edition-fixture paths.
-
-### Choose an entry point
+- [render-cpu](crates/render-cpu/src/lib.rs) owns prepared pages, path conversion, clipping, static outlines, image sampling, raster pixels, PNG bytes, cooperative cancellation and generation-guarded reader sessions.
+- [import-typst](crates/import-typst/src/lib.rs) owns trusted local project policy, Typst compilation, physical page selection, scene conversion, optional page text indexes and queries.
+- [content](crates/content/src/lib.rs) owns restricted explicit-ID Chinese Markdown and the separate validated `ChapterDocument`, formula ASTs, print Typst, semantic HTML, chapter HTML/EPUB emitters, `LayoutMap` and `Bookmark` locators. It does not rasterize, parse HTML or read EPUB.
+- [edition-input](crates/edition-input/src/lib.rs) is an unreleased library for bounded chapter JSON-envelope/HTML input decoding, the restricted chapter HTML reader, controlled-root static PNG/JPEG snapshots and budgets, explicit static-font `cmap` preflight and staged chapter print compilation. `inspect` uses it read-only; `edition` uses it for chapter delivery.
+- [cli](crates/cli/src/main.rs) owns command selection, arguments, exit status, the built-in demo, edition assets, read-only `inspect`, optional EPUB delivery, complete-book publication and streaming PNG output.
 
 | Goal | Start here |
 | --- | --- |
-| Explore the CLI | Run `cargo run --locked -- --help` for options, `cargo run --locked -- --version` for the version, or `cargo run --locked -- demo circle.png` for the [hand-built scene](examples/README.md). |
-| Inspect chapter HTML or JSON | Run `cargo run --locked -- inspect INPUT --input-format FORMAT` (`chapter-html` or `chapter-json`); it prints structure, checks static PNG/JPEG assets under a controlled root and optionally preflights paired static-font `cmap` coverage without writing outputs or fetching network resources. |
-| Draw a page from Rust | Build a [PageScene](crates/scene/src/lib.rs) with positioned static glyphs, paths, clips and premultiplied images. Call [render](crates/render-cpu/src/lib.rs) with a scale and optional region. |
-| Pan and zoom | Prepare a [snapshot](crates/render-cpu/src/prepare.rs) once, drop the input and request new views. A [bounded view](crates/render-cpu/tests/prepared.rs) can reuse visible tiles at the same scale. |
-| Cancel obsolete work | Use [CancelToken and Session](crates/render-cpu/src/session.rs) to cancel at tile boundaries and reject stale-generation renders or commits. A pre-cancelled request emits no surface events and leaves the view untouched; completed same-scale tiles stay consistent within `Limits`. |
-| Import a Typst page in Rust | [Compile](crates/import-typst/src/lib.rs) a trusted project, then call [Document::import](crates/import-typst/src/import.rs) with a one-based physical page. The [complete sample](examples/chord.typ) includes native math, paths and a transparent PNG. `Document::label_positions()` exposes 1-based physical page and top-left point locations as pure data for content anchors. |
-| Inspect text on a physical page | `Document::page_size_pt(n)` reads the page extent. `Document::page_text(n)` returns [owned text and glyph clusters](docs/decisions/0017-page-text-index.md) with selection quads, optional ink bounds and label evidence. Check `coverage()` and run boundaries before using the text. Page byte ranges are local to that layout. |
-| Find and copy text | [Page queries](crates/import-typst/src/text_query.rs) return complete glyph clusters and page-space quads. Use `PageText::search`, `hit_test`, `select_rect` and `select_between`. For multiple pages check `Document::search` results for a resume cursor and coverage gaps. Literal matches stay on one page. |
-| Save a range | Use `Bookmark::from_range` and `resolve_strict` with a stable ID and resource/revision keys. For labeled paragraphs use `emit_typst_indexed` and [verify the complete text](crates/content/tests/text_locations.rs) before drawing highlights. `LayoutMap::logical_text` and `Bookmark::from_layout_range` expose verified layout ranges, and the optional viewer's explicit local **Save location**/**Load location** controls persist one verified paragraph selection as a bounded local JSON record with unique strict layout projection and no OCR or external reader sync. Inline math names map only as a whole. |
-| Emit print, Web and EPUB editions with `inkfacet-content` | Parse a [restricted Chinese document](crates/content/src/lib.rs) whose elements carry explicit IDs; block and [inline](docs/decisions/0016-inline-math.md) formulas parse to bounded ASTs with visible precedence grouping. Emit print Typst, semantic HTML or a deterministic [EPUB 3.3 package](docs/decisions/0019-epub3-edition.md) with target-specific escaping, optionally attach pure-data `PageLocation` anchors from the Typst importer through `LayoutMap`, then recover a [bookmark](crates/content/src/locator.rs) across column, font-size, layout and insertion changes. Locators stay content-level; browser layout and EPUB reading remain outside this crate. |
-| Validate mobile layouts | Run [check-mobile.py](scripts/check-mobile.py) in an optional Playwright environment to measure Chromium and WebKit at 320–430 CSS px and 100/150/200% Web type; see [mobile validation](docs/mobile-validation.md). |
-| Read chapter input in Rust | The unreleased [inkfacet-edition-input](crates/edition-input/src/lib.rs) exposes `decode`/`decode_with_limits`, `parse_chapter`/`parse_chapter_with_limits` with `InputFormat::JsonStrict`, `InputFormat::JsonContentNewlines` and `InputFormat::HtmlFragment`, plus `load_chapter_file`, `AssetLoader` and `check_font_coverage` for controlled-root static PNG/JPEG snapshots, budgets and explicit static-font `cmap` preflight. Defaults include 64 MiB source, 16 MiB decoded content, 32 MiB span map, JSON depth 32 and HTML depth 16/token and text budgets; duplicate keys, unknown visible elements, unsafe markup, ambiguous image sources, symlinks, media mismatches and over-budget assets are rejected, while typed errors report reasons and spans without echoing input. `inkfacet inspect` exposes the read-only checks, and `inkfacet-content`'s `emit_chapter_html`, `emit_chapter_typst` and `emit_chapter_epub` consume `ChapterDocument` plus caller-validated values; `inkfacet edition --input-format chapter-html|chapter-json` reuses these host helpers and one checked asset snapshot for HTML, PNG and EPUB delivery. |
-| Model chapter structure in Rust | The validated [ChapterDocument](crates/content/src/chapter.rs) represents level 1–3 sections with parent pointers, ordered paragraphs and image tables with one caption and ordered parts. Raw keys map reversibly to `s`/`p`/`t` hex content IDs, one `walk()` traversal drives 39 fixture nodes (7 sections, 29 paragraphs, 3 tables), `image_references()` lists table parts, and [chapter tests](crates/content/tests/chapter_model.rs) prove hierarchy, duplicate/span checks, continuation stability, layout mapping and bookmark recovery. The [chapter HTML reader tests](crates/edition-input/tests/chapter_html.rs) parse all three fixture carriers into this model, `inkfacet inspect` reports its structure and bounded assets read-only, and [chapter web tests](crates/content/tests/chapter_web.rs) plus [chapter delivery tests](crates/edition-input/tests/chapter_delivery.rs) cover the chapter HTML emitter; `inkfacet edition` consumes this model through its chapter modes; see [decision 0023](docs/decisions/0023-chapter-model.md). |
-| Emit offline chapter HTML in Rust | `inkfacet-content` exposes `emit_chapter_html` for a validated `ChapterDocument`: it emits nested `section` landmarks and a nested navigable `nav` table of contents with `h1`–`h3`, one `figure` per image-table group with one caption before ordered `img` parts, escaped text/attributes/paths, single-part caption alternatives and multi-part ` 第 N 片` alternatives, `data-source-kind="table"` plus an `aria-description` that a raster table cannot convey cells (never a fabricated ARIA data table), `Theme`-driven CSS and bounded responsive images. It reuses `HtmlBuffer`, `EmbeddedImage`, and `LayoutMap::from_chapter`, charges every repeated Base64 occurrence against the HTML byte limit, fails on missing or mismatched media, preserves one-to-one DOM anchors and keeps the portable output offline when moved. See [chapter web tests](crates/content/tests/chapter_web.rs) and [chapter delivery tests](crates/edition-input/tests/chapter_delivery.rs). |
-| Lay out a Chinese chapter for print in Rust | `inkfacet-content::emit_chapter_typst` emits two-em-indented CJK paragraphs, literal-numbered `h1`–`h3` headings, one top caption bound to the first non-breakable image-table part and ordered non-breakable continuation blocks with single `ContentId` labels on the existing `420 × 595 pt` print profile (one or two columns). Images use supplied pixel geometry and `fit: "contain"`; missing/invalid geometry or a part below `48 pt × 32 pt` returns a typed error naming table, part and path. `inkfacet-edition-input::compile_chapter_print` validates snapshots, preflights explicit static-font `cmap` coverage, compiles through the pinned Typst importer with a clean-on-exit temporary project, rejects warnings and returns `CompiledChapterPrint::located_layout()` with physical `PageLocation` values while preserving chapter anchors. See [decision 0025](docs/decisions/0025-chapter-print.md), [chapter print tests](crates/content/tests/chapter_print.rs) and [edition-input chapter print tests](crates/edition-input/tests/chapter_print.rs); CLI chapter modes compile through the snapshot-sharing `compile_chapter_print_from_snapshots` path. |
-
-**Why draw a region?** A 16,384 × 16,384 RGBA8 page takes 1 GiB. A [512 × 512 viewport](crates/render-cpu/tests/raster.rs) needs a 1 MiB output. Temporary tiles, masks, source data and encoding cost extra. See [measurements and limits](docs/decisions/0005-phase-b.md).
+| Run the CLI | `cargo run --locked -- --help`, `--version`, or `demo target/demo.png`; inspect any output with `--help` rather than guessing options. |
+| Inspect or export a chapter | Use the `inspect` and `edition --input-format chapter-html\|chapter-json` commands above; the profile is [decision 0022](docs/decisions/0022-chapter-input.md) and the fixture guide is [chapter-html/README.md](examples/edition/chapter-html/README.md). |
+| Draw a Typst page from Rust | Build a [PageScene](crates/scene/src/lib.rs), call [render](crates/render-cpu/src/lib.rs) with a scale and optional region, or compile/import with [import-typst](crates/import-typst/src/lib.rs). |
+| Pan, zoom and cancel | [Prepare](crates/render-cpu/src/prepare.rs) a snapshot once; use [CancelToken and Session](crates/render-cpu/src/session.rs) to cancel at tile boundaries and reject stale generations. |
+| Read text on a page | `Document::page_size_pt`, `Document::page_text` and [text queries](crates/import-typst/src/text_query.rs) expose owned glyph clusters, search and selection quads; [page-text decision](docs/decisions/0017-page-text-index.md) records limits. |
+| Save and recover a range | Use `LayoutMap::logical_text`, `Bookmark::from_layout_range` and strict resource/revision resolution; inline math names map as whole atoms. The viewer's explicit Save/Load location controls use the same verified projection rules. |
+| Emit print, Web and EPUB | Use `inkfacet-content`: restricted Markdown `emit_typst`/`emit_html`/`emit_epub`, or validated chapter `emit_chapter_html`, `emit_chapter_typst` and `emit_chapter_epub`; see [chapter web tests](crates/content/tests/chapter_web.rs), [chapter print decision](docs/decisions/0025-chapter-print.md) and [EPUB decision 0019](docs/decisions/0019-epub3-edition.md). |
+| Run browser or chapter acceptance | [check-mobile.py](scripts/check-mobile.py) and [check-chapter.py](scripts/check-chapter.py) stay outside production Cargo dependencies; reports are [mobile validation](docs/mobile-validation.md) and [chapter validation](docs/chapter-validation.md). |
+| Open the optional viewer | [examples/viewer/README.md](examples/viewer/README.md) documents the native and `--headless` routes, fixed Bridge showcase, Local tab, memory bounds and export/location boundaries. |
 
 ## Performance and validation
 
-Only measurements with a recorded baseline, platform and method are quoted here. The CPU warm-frame numbers below measure repeated renderer drawing on one stated machine; they are not application startup time and do not establish that InkFacet is generally faster than Typst.
+Only measurements with a recorded baseline, platform and method are quoted here. CPU warm-frame numbers measure repeated renderer drawing on one stated machine; they are not application startup time and do not establish that InkFacet is generally faster than Typst.
 
-[Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page.
+[Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page. [Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks; all 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
 
-[Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks. All 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
-
-The [release checklist](docs/release.md) records the v0.1 developer-candidate clean-tree rehearsal, the R01 acceptance evidence, its Linux/macOS/Reference results and the v0.1.0 source-only release record. [Mobile browser validation](docs/mobile-validation.md) records real Chromium and WebKit measurements and their emulation boundary; [showcase provenance](docs/showcase.md) records how the README captures were produced.
-
-## Current capabilities and limitations
-
-- Supported document features are static outlines, native math, solid paths, bounded dashed/dotted strokes, analytic linear/radial shape fills, transforms, clips, transparent PNGs and unprofiled static JPEGs for trusted Typst projects; supported Chinese sources are restricted explicit-ID Markdown with sections, paragraphs, notes, controlled relative PNG/JPEG figures, inline/display formula ASTs and intra-document section references. System fonts and remote packages are disabled. Unsupported gradient types/mixing spaces, unsupported dash patterns, color or variable fonts, SVG and embedded PDF are rejected with errors. See [support and exit codes](docs/decisions/0008-phase-c.md).
-- The desktop viewer is a diagnostic viewer and an optional integration example, not a general editor or WebView. Its fixed **Bridge editions** demo accepts only the embedded image-free bridge fixture; trusted local chapter HTML/JSON and restricted Markdown (such as `chord-note.md`) are opened explicitly through the shared preparation library with paired static fonts and checked assets. It does not parse HTML itself or open untrusted files.
-- PDF and EPUB import, general LaTeX import, GPU rendering, a general browser layout engine inside the library and variable or color fonts are outside the current scope. EPUB output accepts controlled static PNG or supported JPEG resources; multi-file CLI publication is not crash-atomic and the Rust interfaces remain experimental.
-- Current main includes the unreleased `inkfacet-edition-input` library for bounded chapter JSON-envelope and raw-HTML-fragment input decoding, its restricted chapter HTML reader, shared controlled-root asset/font host helpers, the shared `ChapterDocument` model in `inkfacet-content`, its offline chapter HTML emitter (`emit_chapter_html`, with nested TOC, single-caption split image tables, embedded validated assets and `LayoutMap` anchors), its chapter print layout path (`emit_chapter_typst` plus snapshot-sharing `compile_chapter_print_from_snapshots`, with literal-numbered headings, bound table captions, safe continuation-part pagination, explicit geometry errors and located `LayoutMap` anchors), and its chapter EPUB emitter (`emit_chapter_epub`); `inkfacet inspect` and `inkfacet edition --input-format chapter-html|chapter-json` use these chapter helpers for single-page and book delivery.
-- Compilation and the viewer operate on trusted local inputs: Typst compilation has no sandbox or hard memory ceiling, and the viewer must not open untrusted files. InkFacet is not a service for untrusted documents.
-- Browser validation runs real Chromium and WebKit engines under viewport emulation at narrow widths and several Web type sizes. It does not claim verification on a physical iPhone or Android device; see [mobile validation](docs/mobile-validation.md).
+[Chapter validation](docs/chapter-validation.md) records the current main evidence: 24 Chromium/WebKit cells (444 assertions), four print column/scale layouts, repeated-asset and 25-section long-chapter runs, exact/over input/page/output budgets, missing continuation-image failure, EPUBCheck v5.4.0 results for seven packages, headless viewer first/warm/jump/zoom timings, peak RSS, managed buffers and SIGTERM cancellation, and a separate macOS Thorium Reader 3.5.1 smoke test. [Mobile validation](docs/mobile-validation.md) records the 72-cell Chromium/WebKit baseline (1912 assertions); [showcase provenance](docs/showcase.md) records how every README capture was produced; [release checklist](docs/release.md) keeps the v0.1.0 historical rehearsals and current validation records separate.
 
 ## Roadmap, contributing, license and security
 
-See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and release records. Version `0.1.0` is an initial source-only Developer Preview; no binaries or registry packages are distributed.
+See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and release records. Version `0.1.0` is the published source-only Developer Preview; current main carries unreleased follow-up work and does not imply a new release.
 
 ### Versioning policy
 
@@ -282,7 +217,7 @@ See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and
 | DeepSeek via Claude Code | [Session launcher and offline check](DEEPSEEK.md) |
 | Other clients or local models | Supply [the same instructions](AGENTS.md) in the session. |
 
-Keep secrets and private documents out of prompts. Review [data boundaries and task examples](docs/ai-workflow.md). Start with a [claimed Issue](WORKFLOW.md), then open one linked PR. Run the checks with Bash and Python 3.10+ before submission.
+Keep secrets and private documents out of prompts. Review [data boundaries and task examples](docs/ai-workflow.md). Start with a [claimed Issue](WORKFLOW.md), then open one linked PR. Run checks with Bash and Python 3.10+ before submission.
 
 ```sh
 cargo test --workspace --locked
@@ -291,4 +226,4 @@ bash scripts/check.sh
 
 ### License and security
 
-Original work is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The [sample font](examples/fonts/README.md) uses SIL OFL 1.1. See [third-party notices](THIRD_PARTY.md), [security reporting](SECURITY.md) and the [release checklist](docs/release.md).
+Original work is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The sample fonts use SIL OFL 1.1. See [third-party notices](THIRD_PARTY.md), [security reporting](SECURITY.md) and the [release checklist](docs/release.md).
