@@ -26,6 +26,14 @@ Both panels are crops of separate real CLI renders of `chapter.json` with `--col
 
 The same public fixture in a real Chromium `161.0.8219.4` viewport at `390 × 844` CSS pixels, device scale factor 2, `150%` Web type (`24 px` body text). The page width stays `390` CSS pixels and the text reflows beside the caption and both ordered images. This is browser viewport emulation, not a physical phone. Provenance and measured geometry are in [docs/showcase.md](docs/showcase.md); the full browser, print, budget and reading-system matrix is in [docs/chapter-validation.md](docs/chapter-validation.md).
 
+**A reading position survives a layout change.** In the native Mac viewer, the five-page, one-column JSON edition saves the selected character `记` in the sentence `先记下读数，再复核一次。`. After quitting and opening the equivalent HTML fixture in two columns (three pages), **Load location** highlights the same character, not just page 1. These are separate windows from unreleased main, not screenshots of the v0.1.0 archive.
+
+| Save · JSON · 1 column | Restore after relaunch · HTML · 2 columns |
+| --- | --- |
+| ![Native viewer saves the highlighted 记 at node p303236, UTF-8 range 3 to 6, in the single-column chapter.](docs/images/inkfacet-chapter-viewer-single.png) | ![Fresh native viewer restores p303236, range 3 to 6, and highlights 记 in the left column of a different print layout.](docs/images/inkfacet-chapter-viewer-restored.png) |
+
+[Open the full-size captures and reproduce the steps](docs/showcase.md#native-chapter-viewer-t441).
+
 ### 1. Inspect the HTML carrier without writing files
 
 ```sh

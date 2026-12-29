@@ -161,6 +161,43 @@ target/release/inkfacet edition examples/edition/chapter-html/chapter.json --inp
 ## Privacy and provenance checklist
 
 - Only project-original fixtures and the project's own application UI appear; no third-party materials or generated Logo were added.
-- Captures contain no desktop background, chat, notification, personal document, user path, credential or clipboard data. The only path-like text is the product's relative output path `target/bridge-edition.html`.
+- Captures contain no desktop background, chat, notification, personal document, user path, credential or clipboard data. The v0.1.0 Bridge capture only shows the product's relative output path `target/bridge-edition.html`.
 - All captures were taken from actual running software and checked at final size for clear Chinese glyphs, formulas, controls, highlights and annotations before being added to the repository.
 - See [mobile browser validation](mobile-validation.md) and [scripts/check-mobile.py](../scripts/check-mobile.py) for the full Chromium/WebKit matrix and its physical-device boundary.
+
+## Native chapter viewer (T44.1)
+
+On 2026-12-30, approximately 03:39–03:44 UTC+8, the Intel Mac release-profile viewer opened the two **public** chapter carriers on T44 main `46c6f04f891c5bd567c92e98164a0fed75db61e2`. This is a fresh test of unreleased main, not an update to the v0.1.0 archive or the historical T43/T44 observations. macOS 15.8.5 (24H350), x86_64, Rust 1.100.1, DPR 2; a cached single-job release build produced a 55,809,304-byte executable (SHA-256 `bdfd8a6ce79ec1d60b74a5882bcbb58815f523b17318550a06d55f75bc84e5ef`). On this host a temporary untracked app launcher changed to the repository root and executed this same binary with the shown relative inputs. No production code changed.
+
+### Reproduce on a graphical desktop
+
+From the repository root:
+
+```sh
+CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR="$PWD/target/viewer" cargo build --release --locked --manifest-path examples/viewer/Cargo.toml --features desktop
+mkdir -p target/t441-evidence
+target/viewer/release/inkfacet-viewer examples/edition/chapter-html/chapter.json --input-format chapter-json --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+1. Under **Local**, leave **1 column** and 125% zoom selected. The public **JSON** source is 5,651 bytes, with 39 anchors, 7 labels, 4 images, and 5 print pages. On page 1 select **Text**, then click the character `记` in `先记下读数，再复核一次。` below the heading `2 先定两个测点`. Set **Location path** to a *new* relative filename, here `target/t441-evidence/location.json`. Click **Save location**. The actual status read `Saved verified location p303236 [3..6] on page 1 (1 fragment) (236 B)`. The selected range is half-open UTF-8 bytes, not pixels.
+2. Choose **2 columns** in the same process. The print count changes from 5 to 3 pages; the layout generation and print compile count both change from 1 to 2. The status now reports `Re-resolved location p303236 [3..6] on page 1 (1 fragment)`. The old text selection is discarded; a newly projected location highlight is visible instead.
+3. Close the viewer. Open the equivalent **HTML** carrier in a new viewer process:
+
+```sh
+target/viewer/release/inkfacet-viewer examples/edition/chapter-html/chapter.html --input-format chapter-html --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+4. Verify that it starts at **1 column**, with **no active location highlight**, the default location path, and 5 pages. The HTML input is 5,245 bytes with the same 39 anchors, 7 labels and 4 images. Switch to **2 columns**; there are 3 pages, and the saved location has still not been loaded. Enter the file from step 1 and click **Load location**. Observe `Restored verified location p303236 [3..6] on page 1 (1 fragment)` plus **location highlight active**. The boxed `记` in the *left column* is the same source character at a different physical position. Both layouts happen to place it on page 1; this is **not** evidence of a page-number change. This test is for two carriers of the same verified public chapter, not general cross-file matching.
+
+| Save: single column, JSON | Explicit load: two columns, HTML, after relaunch |
+| --- | --- |
+| ![Real native save status and selected glyph in one-column layout.](images/inkfacet-chapter-viewer-single.png) | ![Real native restore status and the relocated highlighted glyph in the two-column layout.](images/inkfacet-chapter-viewer-restored.png) |
+
+**Capture provenance.** Two separate window-only frames, not a composite, at 1840 × 1696 physical pixels. The native capture interface returned JPEG bytes. Each final PNG removes the 56-pixel title bar (`1840x1640+0+56`), strips metadata and stores decoded RGB pixels without additional lossy encoding or resizing. No drawing, substitute render, desktop, personal path or other application appears. The original fixture and screenshots are project documentation under MIT OR Apache-2.0; the public font and source hashes are listed above under Public inputs and T44 chapter showcase. Raw frames were retained locally, not published.
+
+| State | Raw JPEG SHA-256 | Committed 1840 × 1640 PNG SHA-256 |
+| --- | --- | --- |
+| Single-column save | `ca475ca1a859318cf7f0ad876d57e0209a839bdec0d4eaadfe9085b97f3aecc3` | `d2d5d4c5c08cdb850d75a0ef806ce0b91c582e57caff8a5150bff67b90538279` |
+| Dual-column restore | `80543cab4199e544b127e66baf0609e4ea2824327550b66ed7cc65eb0004ec73` | `8f4d519aefb4a9cf0dd0d2f587e159bd0661a3ccd6469d9bdd9349b5a09d23ef` |
+
+The actual single-character, 236-byte bookmark was a new `0600` file, with `resource_key=dc4cb7955c4f7f71` and `revision=ea501a54d9d41b73`. Its SHA-256 was `fcfbe878cbf4000b9e86e321abbd537577c310b1b157e88b03738724b9ced574`. It carried logical text and context, not a page coordinate. Do not publish personal bookmark files.

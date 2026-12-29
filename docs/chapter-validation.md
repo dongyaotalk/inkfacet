@@ -361,3 +361,17 @@ hashes and crop geometry are in [showcase provenance](showcase.md).
   chapter check and the full `scripts/check.sh` block all exit 0; HTML/PNG
   carrier outputs compare byte-identical and the generated outputs have the
   hashes recorded below.
+
+## T44.1 supplemental acceptance: native location and local policy
+
+**Native result.** On 2026-12-30 (UTC+8) at baseline `46c6f04f891c5bd567c92e98164a0fed75db61e2`, the actual release-profile Intel macOS viewer saved `记` from the public JSON chapter as `p303236 [3..6]` in the single-column layout (5 pages). A live switch to two columns (3 pages) re-resolved it. After closing the viewer, a new process opened the equivalent HTML fixture, initially without a saved location; an explicit **Load location** in the two-column layout restored the same logical range and highlighted the character, not merely the page. [Window captures, inputs, commands and hashes](showcase.md#native-chapter-viewer-t441) separate these stages. Current-main evidence only: no Linux/Windows native UI, physical mobile device, pinch gesture or other reading system was exercised here. T43's original scope remains unchanged.
+
+**Local policy result.** On that same Mac, the installed Intel `cargo-deny 0.22.2` binary (SHA-256 `b532624c81b08b3da5cee7e3fd54f260c758febb51c511d00db871bc065f0b01`) was invoked directly. With the pinned Rust toolchain available on PATH, the actual equivalent commands from the repository root were:
+
+```sh
+"$HOME/.cargo/bin/cargo-deny" --version
+"$HOME/.cargo/bin/cargo-deny" --locked --all-features check
+"$HOME/.cargo/bin/cargo-deny" --manifest-path examples/viewer/Cargo.toml --locked --all-features --config examples/viewer/deny.toml check
+```
+
+Both checks exited **0**, ending in `advisories ok, bans ok, licenses ok, sources ok`. They were not warning-free: the root reported 9 duplicate-version warnings and the Viewer 29. RustSec database revision: `68db7fdd9c65f5d46021dca513da4ed7bc3771a7`. Each of the three existing Viewer-only exceptions occurred exactly once: `libloading@0.8.9` (ISC), `clipboard-win@5.5.1` (BSL-1.0) and `error-code@3.4.1` (BSL-1.0). Removing exactly those three lines reproduced root `deny.toml` byte-for-byte. The unchanged [Viewer workflow](../.github/workflows/viewer.yml) contains the equivalent mirror check. This is a dated dependency-policy outcome, not a blanket security assurance; no policy, lockfile, dependency, CI or release was changed.
