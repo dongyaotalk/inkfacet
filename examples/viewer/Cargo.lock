@@ -1699,6 +1699,18 @@ name = "inkfacet-content"
 version = "0.1.0"
 
 [[package]]
+name = "inkfacet-edition-input"
+version = "0.1.0"
+dependencies = [
+ "inkfacet-content",
+ "inkfacet-import-typst",
+ "png",
+ "skrifa 0.50.0",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "inkfacet-import-typst"
 version = "0.1.0"
 dependencies = [
@@ -1727,8 +1739,10 @@ version = "0.1.0"
 name = "inkfacet-viewer"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "eframe",
  "inkfacet-content",
+ "inkfacet-edition-input",
  "inkfacet-import-typst",
  "inkfacet-render-cpu",
  "inkfacet-scene",

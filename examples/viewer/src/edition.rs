@@ -495,30 +495,12 @@ impl EditionShowcase {
     /// Export exactly the currently selected Web edition to a new file.
     /// Refuses any existing path, directory or symlink and never overwrites.
     pub fn export_html(&mut self, path: &Path) -> Result<ExportedHtml, ExportError> {
-        if path.file_name().is_none() {
-            return Err(ExportError::EmptyPath);
-        }
         let source = self.current_web_html().source.as_bytes().to_vec();
-        if source.len() > HTML_BUDGET_BYTES {
-            return Err(ExportError::Budget {
-                bytes: source.len(),
-                limit: HTML_BUDGET_BYTES,
-            });
-        }
         let scale = self.web_scale;
         let revision = self.revision;
-        let content = content_digest(&source);
-        let identity = write_export_file_with(path, &source, HTML_BUDGET_BYTES, || {
+        let export = write_html_export(path, &source, HTML_BUDGET_BYTES, scale, revision, || {
             self.revision == revision && self.web_scale == scale
         })?;
-        let export = ExportedHtml {
-            path: path.to_path_buf(),
-            bytes: source.len(),
-            web_scale: scale,
-            revision,
-            identity,
-            content,
-        };
         self.export = Some(export.clone());
         Ok(export)
     }
@@ -1288,6 +1270,35 @@ pub struct ExportedHtml {
     revision: (u64, u64),
     identity: FileIdentity,
     content: u64,
+}
+
+pub(crate) fn write_html_export(
+    path: &Path,
+    source: &[u8],
+    max_bytes: usize,
+    web_scale: WebScale,
+    revision: (u64, u64),
+    before_finish: impl FnOnce() -> bool,
+) -> Result<ExportedHtml, ExportError> {
+    if path.file_name().is_none() {
+        return Err(ExportError::EmptyPath);
+    }
+    if source.len() > max_bytes {
+        return Err(ExportError::Budget {
+            bytes: source.len(),
+            limit: max_bytes,
+        });
+    }
+    let content = content_digest(source);
+    let identity = write_export_file_with(path, source, max_bytes, before_finish)?;
+    Ok(ExportedHtml {
+        path: path.to_path_buf(),
+        bytes: source.len(),
+        web_scale,
+        revision,
+        identity,
+        content,
+    })
 }
 
 fn content_digest(bytes: &[u8]) -> u64 {

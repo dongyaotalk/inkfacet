@@ -36,7 +36,7 @@ The main workspace uses [citationberg 0.7.0 with its upstream XML update](https:
 
 ## Optional viewer desktop dependencies
 
-The [viewer](examples/viewer/README.md) selects eframe 0.38.1 with egui and Glow (MIT OR Apache-2.0 for eframe and egui). It disables their default fonts and embeds InkFacet Chapter and InkFacet Sample for controls. Keep both OFL notices above.
+The [viewer](examples/viewer/README.md) selects eframe 0.38.1 with egui and Glow (MIT OR Apache-2.0 for eframe and egui). It disables their default fonts and embeds InkFacet Chapter and InkFacet Sample for controls. Keep both OFL notices above. With its `desktop` feature the viewer also requests the workspace `inkfacet-edition-input` library (which uses the already locked `png 0.18.1`, `skrifa 0.50.0`, `zune-core 0.5.5` and `zune-jpeg 0.5.17` described above) and the already locked [base64 0.23.1](https://crates.io/crates/base64/0.23.1) (MIT OR Apache-2.0) with `default-features = false` and only `std` enabled, to embed validated PNG/JPEG snapshots in cached offline Web editions. The viewer lockfile adds only the workspace `inkfacet-edition-input` package entry and the corresponding viewer dependency edges; no new external crate, version, feature unification or license exception is introduced, and `examples/viewer/deny.toml` keeps only its three approved version-specific exceptions.
 
 The maintainer approved ISC for [libloading 0.8.9](https://crates.io/crates/libloading/0.8.9) in the [viewer policy](examples/viewer/deny.toml) only. The Linux window stack uses this crate through glutin, x11rb and winit's xkbcommon-dl dependency. The exception matches that exact release. Keep the following notice from its LICENSE in all copies.
 

@@ -7,10 +7,12 @@ on:
       - 'examples/fonts/**'
       - 'examples/chord.typ'
       - 'examples/mark.png'
+      - 'examples/edition/**'
       - 'crates/scene/**'
       - 'crates/render-cpu/**'
       - 'crates/import-typst/**'
       - 'crates/content/**'
+      - 'crates/edition-input/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -50,6 +52,9 @@ jobs:
       - run: cargo test --manifest-path "$V" --locked --all-features
       - run: cargo test --manifest-path "$V" --locked
       - run: cargo run --manifest-path "$V" --locked -- --headless
+      - run: cargo run --manifest-path "$V" --locked --features desktop -- --headless examples/edition/chapter-html/chapter.json --input-format chapter-json --font-dir examples/chapter --body-font "InkFacet Chapter"
+      - run: cargo run --manifest-path "$V" --locked --features desktop -- --headless examples/edition/chapter-html/chapter.html --input-format chapter-html --font-dir examples/chapter --body-font "InkFacet Chapter"
+      - run: cargo run --manifest-path "$V" --locked --features desktop -- --headless examples/edition/chord-note.md --input-format markdown --font-dir examples/chapter --body-font "InkFacet Chapter"
 
   policy:
     name: Viewer dependency policy
