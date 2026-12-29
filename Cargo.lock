@@ -1039,6 +1039,9 @@ dependencies = [
 [[package]]
 name = "inkfacet-edition-input"
 version = "0.1.0"
+dependencies = [
+ "inkfacet-content",
+]
 
 [[package]]
 name = "inkfacet-import-typst"
