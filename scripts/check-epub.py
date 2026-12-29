@@ -56,6 +56,60 @@ def parse_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
         fail(f"{name}: XML is not well-formed: {error}")
 
 
+HEADING_TAGS = {q(XHTML_NS, f"h{level}") for level in range(1, 7)}
+HEADING_LEVELS = {tag: int(tag.rsplit("}", 1)[1][1:]) for tag in HEADING_TAGS}
+
+
+def collect_nav_entries(
+    toc: ET.Element,
+    content_href: str,
+    ids: set[str],
+) -> list[tuple[str, int, str]]:
+    top_lists = [child for child in toc if child.tag == q(XHTML_NS, "ol")]
+    require(len(top_lists) == 1, "toc navigation must contain one top-level ordered list")
+    entries: list[tuple[str, int, str]] = []
+    visited_lists = 0
+
+    def walk_list(ol: ET.Element, depth: int) -> None:
+        nonlocal visited_lists
+        visited_lists += 1
+        children = list(ol)
+        require(children, "toc navigation list is empty")
+        require(all(child.tag == q(XHTML_NS, "li") for child in children),
+                "toc ordered list may contain only li elements")
+        for li in children:
+            require((li.text or "").strip() == "", "toc li contains stray text")
+            item_children = list(li)
+            anchors = [child for child in item_children if child.tag == q(XHTML_NS, "a")]
+            nested = [child for child in item_children if child.tag == q(XHTML_NS, "ol")]
+            require(len(anchors) == 1, "toc li must contain exactly one direct link")
+            require(len(nested) <= 1, "toc li may contain at most one nested ordered list")
+            require(len(item_children) == len(anchors) + len(nested),
+                    "toc li contains unexpected child elements")
+            anchor = anchors[0]
+            if nested:
+                require(item_children.index(anchor) < item_children.index(nested[0]),
+                        "toc nested list must follow its parent link")
+            require((anchor.tail or "").strip() == "" and (nested[0].tail or "").strip() == ""
+                    if nested else (anchor.tail or "").strip() == "",
+                    "toc link contains stray text")
+            href = anchor.attrib.get("href", "")
+            require(href.startswith(content_href + "#"),
+                    f"nav link does not point into content.xhtml: {href}")
+            fragment = href.split("#", 1)[1]
+            require(fragment and fragment in ids, f"nav link target is missing: {href}")
+            label = "".join(anchor.itertext()).strip()
+            require(label != "", "nav link has no label")
+            entries.append((fragment, depth, label))
+            if nested:
+                walk_list(nested[0], depth + 1)
+
+    walk_list(top_lists[0], 1)
+    all_lists = sum(1 for _ in toc.iter(q(XHTML_NS, "ol")))
+    require(visited_lists == all_lists, "toc navigation has stray ordered lists")
+    return entries
+
+
 def check_local_headers(data: bytes, infos: list[zipfile.ZipInfo]) -> None:
     for index, info in enumerate(infos):
         offset = info.header_offset
@@ -236,14 +290,11 @@ def validate_package(path: Path) -> dict[str, object]:
         spine = package.find(q(OPF_NS, "spine"))
         require(spine is not None, "package is missing spine")
         itemrefs = spine.findall(q(OPF_NS, "itemref"))
-        require(len(itemrefs) >= 1, "spine has no itemref")
-        for itemref in itemrefs:
-            idref = itemref.attrib.get("idref", "")
-            require(idref in manifest_by_id, f"spine references unknown manifest id {idref}")
-        require(
-            any(itemref.attrib.get("idref") == content_item.attrib["id"] for itemref in itemrefs),
-            "content document is not in the spine",
-        )
+        require(len(itemrefs) == 1, "spine must contain exactly one document")
+        idref = itemrefs[0].attrib.get("idref", "")
+        require(idref in manifest_by_id, f"spine references unknown manifest id {idref}")
+        require(idref == content_item.attrib["id"],
+                "spine must reference the single content document")
 
         expected = {"mimetype", "META-INF/container.xml", "EPUB/package.opf"} | set(manifest_by_path)
         require(set(names) == expected, "archive contains unreferenced or missing resources")
@@ -268,6 +319,54 @@ def validate_package(path: Path) -> dict[str, object]:
                 require(ID_RE.match(element_id) is not None and element_id not in ids,
                         f"duplicate or invalid content id {element_id}")
                 ids.add(element_id)
+            data_content_id = element.attrib.get("data-content-id")
+            if data_content_id is not None:
+                require(data_content_id == element_id,
+                        f"data-content-id does not match id: {data_content_id}")
+        for attribute in ("aria-labelledby", "aria-describedby"):
+            for element in content.iter():
+                reference_list = element.attrib.get(attribute)
+                if reference_list is not None:
+                    tokens = reference_list.split()
+                    require(bool(tokens) and all(token in ids for token in tokens),
+                            f"{attribute} references a missing id")
+
+        sections_order: list[tuple[str, int]] = []
+        heading_level_by_section: dict[str, int] = {}
+        heading_text_by_section: dict[str, str] = {}
+
+        def visit_sections(parent: ET.Element, depth: int) -> None:
+            for child in parent:
+                if child.tag == q(XHTML_NS, "section"):
+                    section_id = child.attrib.get("id")
+                    require(section_id is not None, "content section is missing an id")
+                    sections_order.append((section_id, depth))
+                    headings = [item for item in child if item.tag in HEADING_TAGS]
+                    require(len(headings) == 1,
+                            f"section {section_id} must have exactly one direct heading")
+                    heading = headings[0]
+                    heading_level_by_section[section_id] = HEADING_LEVELS[heading.tag]
+                    text = "".join(heading.itertext()).strip()
+                    require(text != "", f"section {section_id} has an empty heading")
+                    heading_text_by_section[section_id] = text
+                    visit_sections(child, depth + 1)
+                else:
+                    visit_sections(child, depth)
+
+        visit_sections(body, 0)
+        chapter_style = (
+            any(depth > 0 for _, depth in sections_order)
+            or any(level in (1, 3) for level in heading_level_by_section.values())
+            or any(
+                figure.attrib.get("data-source-kind") == "table"
+                for figure in body.iter(q(XHTML_NS, "figure"))
+            )
+        )
+        if chapter_style:
+            require(len(sections_order) >= 1, "chapter content has no sections")
+            for section_id, depth in sections_order:
+                require(depth < 3 and heading_level_by_section[section_id] == depth + 1,
+                        f"section {section_id} heading level does not match hierarchy depth")
 
         math_elements = [element for element in content.iter() if element.tag == q(MATHML_NS, "math")]
         for math in math_elements:
@@ -281,6 +380,9 @@ def validate_package(path: Path) -> dict[str, object]:
         content_properties = content_item.attrib.get("properties", "").split()
         if has_math:
             require("mathml" in content_properties, "manifest content item is missing properties=mathml")
+        else:
+            require("mathml" not in content_properties,
+                    "manifest content item declares properties=mathml without MathML")
 
         image_sources: set[str] = set()
         for element in body.iter():
@@ -303,34 +405,82 @@ def validate_package(path: Path) -> dict[str, object]:
         }
         require(image_sources == manifest_images, "manifest images and content image sources disagree")
 
+        table_groups = 0
+        table_parts = 0
+        for figure in body.iter(q(XHTML_NS, "figure")):
+            if figure.attrib.get("data-source-kind") != "table":
+                continue
+            table_groups += 1
+            figure_id = figure.attrib.get("id")
+            require(figure_id is not None, "table figure is missing an id")
+            children = list(figure)
+            figcaptions = [child for child in children if child.tag == q(XHTML_NS, "figcaption")]
+            images = [child for child in children if child.tag == q(XHTML_NS, "img")]
+            require(len(figcaptions) == 1,
+                    f"table figure {figure_id} must have exactly one figcaption")
+            require(len(children) == 1 + len(images),
+                    f"table figure {figure_id} contains unexpected children")
+            caption = "".join(figcaptions[0].itertext()).strip()
+            require(caption != "", f"table figure {figure_id} has an empty caption")
+            require(images, f"table figure {figure_id} has no image parts")
+            part_count = figure.attrib.get("data-part-count")
+            if part_count is not None:
+                require(part_count.isdigit() and int(part_count) > 0,
+                        f"table figure {figure_id} has an invalid part count")
+                require(int(part_count) == len(images),
+                        f"table figure {figure_id} is missing or has extra parts")
+            for ordinal, image in enumerate(images, 1):
+                table_parts += 1
+                alt = image.attrib.get("alt", "").strip()
+                expected_alt = caption if len(images) == 1 else f"{caption} 第 {ordinal} 片"
+                require(alt == expected_alt,
+                        f"table figure {figure_id} part {ordinal} has wrong alt text or order")
+                source_path = image.attrib.get("data-source-path")
+                if source_path is not None:
+                    require(
+                        source_path != ""
+                        and not source_path.startswith("/")
+                        and "\\" not in source_path
+                        and ".." not in source_path.split("/")
+                        and ":" not in source_path,
+                        f"table figure {figure_id} part {ordinal} has an unsafe source path",
+                    )
+                    require(
+                        image.attrib.get("src") == f"images/{source_path}",
+                        f"table figure {figure_id} part {ordinal} is not a relative image link",
+                    )
+
         nav = parse_xml(archive, nav_target)
         require(nav.tag == q(XHTML_NS, "html"), "nav root is not XHTML")
         nav_head = nav.find(q(XHTML_NS, "head"))
         require(nav_head is not None and nav_head.find(q(XHTML_NS, "title")) is not None,
                 "nav document is missing a title")
+        nav_ids: set[str] = set()
+        for element in nav.iter():
+            element_id = element.attrib.get("id")
+            if element_id is not None:
+                require(ID_RE.match(element_id) is not None and element_id not in nav_ids,
+                        f"duplicate or invalid nav id {element_id}")
+                nav_ids.add(element_id)
         toc = None
         for candidate in nav.iter(q(XHTML_NS, "nav")):
             if "toc" in candidate.attrib.get(q(EPUB_NS, "type"), "").split():
                 require(toc is None, "multiple toc nav elements")
                 toc = candidate
         require(toc is not None, "nav document has no epub:type=toc navigation")
-        nav_targets: list[str] = []
-        for anchor in toc.iter(q(XHTML_NS, "a")):
-            href = anchor.attrib.get("href", "")
-            require(href.startswith(content_item.attrib["href"] + "#"),
-                    f"nav link does not point into content.xhtml: {href}")
-            fragment = href.split("#", 1)[1]
-            require(fragment in ids, f"nav link target is missing: {href}")
-            require((anchor.text or "").strip() != "", "nav link has no label")
-            nav_targets.append(fragment)
+        nav_entries = collect_nav_entries(toc, content_item.attrib["href"], ids)
+        nav_targets = [fragment for fragment, _, _ in nav_entries]
         require(nav_targets, "nav has no links")
         require(len(set(nav_targets)) == len(nav_targets), "nav has duplicate targets")
-        section_ids = {
-            element.attrib["id"]
-            for element in body.iter(q(XHTML_NS, "section"))
-            if "id" in element.attrib
-        }
+        section_ids = {section_id for section_id, _ in sections_order}
         require(set(nav_targets) == section_ids, "nav targets do not match content sections")
+        require(nav_targets == [section_id for section_id, _ in sections_order],
+                "nav order does not match content section order")
+        for (fragment, nav_depth, label), (_, section_depth) in zip(nav_entries, sections_order):
+            require(nav_depth == section_depth + 1,
+                    f"nav depth for {fragment} does not match section hierarchy")
+            require(label == heading_text_by_section[fragment],
+                    f"nav label for {fragment} does not match its section heading")
 
         return {
             "path": path,
@@ -338,8 +488,10 @@ def validate_package(path: Path) -> dict[str, object]:
             "entries": names,
             "math_inline": sum(1 for item in math_elements if item.attrib.get("display") == "inline"),
             "math_block": sum(1 for item in math_elements if item.attrib.get("display") == "block"),
-            "sections": len(section_ids),
+            "sections": len(sections_order),
             "images": len(image_sources),
+            "table_groups": table_groups,
+            "table_parts": table_parts,
         }
 
 
