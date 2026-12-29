@@ -63,7 +63,7 @@ pub use chapter::{
     DEFAULT_MAX_CHAPTER_SECTIONS, MAX_CHAPTER_KEY_BYTES, MAX_CHAPTER_LEVEL, chapter_content_id,
     chapter_external_key,
 };
-pub use epub_emit::{EpubEdition, EpubMetadata, EpubResource, emit_epub};
+pub use epub_emit::{EpubEdition, EpubMetadata, EpubResource, emit_chapter_epub, emit_epub};
 pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
     MAX_POINT_LABELS, MathFunction, UnaryOp,

@@ -1,10 +1,11 @@
 use inkfacet_content::{
     Bookmark, ChapterDocument, ChapterNodeKind, EditionError, EditionKind, EmbeddedImage,
-    EmbeddedPng, ImagePath, LayoutProfile, NodeKind, TextRange, Theme, emit_chapter_html,
+    EmbeddedPng, EpubMetadata, EpubResource, ImagePath, LayoutProfile, NodeKind, TextRange, Theme,
+    emit_chapter_epub, emit_chapter_html,
 };
 use inkfacet_edition_input::{
     AssetErrorKind, AssetLimits, AssetLoader, ChapterFormat, DEFAULT_MAX_INPUT_BYTES,
-    MAX_HTML_BYTES, Media, encoded_payload_len, load_chapter_file,
+    MAX_HTML_BYTES, Media, encoded_payload_len, jpeg_dimensions, load_chapter_file,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -116,6 +117,79 @@ fn ids(html: &str) -> Vec<&str> {
 
 fn media_for(path: &str) -> Media {
     Media::from_path(path).unwrap()
+}
+
+#[derive(Debug)]
+struct ZipEntry {
+    name: String,
+    data: Vec<u8>,
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+fn read_stored_zip(bytes: &[u8]) -> Vec<ZipEntry> {
+    assert!(bytes.len() >= 22);
+    let eocd = bytes.len() - 22;
+    assert_eq!(read_u32(bytes, eocd), 0x0605_4b50);
+    let total = read_u16(bytes, eocd + 10);
+    let central_size = read_u32(bytes, eocd + 12) as usize;
+    let central_offset = read_u32(bytes, eocd + 16) as usize;
+    assert_eq!(central_offset + central_size, eocd);
+    let mut entries = Vec::with_capacity(usize::from(total));
+    let mut offset = central_offset;
+    for _ in 0..total {
+        assert_eq!(read_u32(bytes, offset), 0x0201_4b50);
+        assert_eq!(read_u16(bytes, offset + 10), 0);
+        let crc = read_u32(bytes, offset + 16);
+        let compressed = read_u32(bytes, offset + 20) as usize;
+        let uncompressed = read_u32(bytes, offset + 24) as usize;
+        let name_len = read_u16(bytes, offset + 28);
+        let local_offset = read_u32(bytes, offset + 42) as usize;
+        let name_start = offset + 46;
+        let name_end = name_start + usize::from(name_len);
+        let name = String::from_utf8(bytes[name_start..name_end].to_vec()).unwrap();
+        offset = name_end;
+        assert_eq!(read_u32(bytes, local_offset), 0x0403_4b50);
+        assert_eq!(read_u32(bytes, local_offset + 14), crc);
+        assert_eq!(compressed, uncompressed);
+        let data_start = local_offset + 30 + usize::from(name_len);
+        let data = bytes[data_start..data_start + compressed].to_vec();
+        assert_eq!(data.len(), uncompressed);
+        entries.push(ZipEntry { name, data });
+    }
+    assert_eq!(offset, eocd);
+    entries
+}
+
+fn epub_entry<'a>(entries: &'a [ZipEntry], name: &str) -> &'a ZipEntry {
+    entries
+        .iter()
+        .find(|entry| entry.name == name)
+        .unwrap_or_else(|| panic!("missing ZIP entry {name}"))
+}
+
+fn fixture_epub_resources(document: &ChapterDocument, root: &Path) -> Vec<EpubResource> {
+    let mut loader = AssetLoader::new(root, AssetLimits::default()).unwrap();
+    for reference in document.image_references() {
+        loader.resolve_reference(reference.path()).unwrap();
+    }
+    let mut snapshots: Vec<_> = loader.into_snapshots().into_iter().collect();
+    snapshots.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+    snapshots
+        .into_iter()
+        .map(|(path, snapshot)| match snapshot.metadata().media {
+            Media::Png => EpubResource::png(path, snapshot.bytes().to_vec()),
+            Media::Jpeg => EpubResource::jpeg(path, snapshot.bytes().to_vec(), jpeg_dimensions),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+        .unwrap()
 }
 
 fn encode_snapshots(
@@ -608,4 +682,239 @@ fn asset_and_html_budgets_charge_repeated_occurrences_of_the_same_image() {
         AssetErrorKind::HtmlLimit
     );
     assert_eq!(repeated.remaining_html_bytes(), 0);
+}
+
+#[test]
+fn fixture_chapter_epub_delivers_navigation_images_and_reproducible_metadata() {
+    let document = fixture_document();
+    let root = fixture_dir();
+    let resources = fixture_epub_resources(&document, &root);
+    let metadata = EpubMetadata {
+        identifier: "urn:inkfacet:test:fixture-chapter-epub".to_string(),
+        title: "弦图章节 EPUB 测试".to_string(),
+        language: "zh-CN".to_string(),
+        modified: "2026-12-29T00:00:00Z".to_string(),
+    };
+    let theme = Theme::default();
+    let edition = emit_chapter_epub(&document, &metadata, &theme, &resources).unwrap();
+    let second = emit_chapter_epub(&document, &metadata, &theme, &resources).unwrap();
+    assert_eq!(edition.bytes, second.bytes);
+    assert_eq!(edition.layout, second.layout);
+    assert_eq!(edition.layout.edition, EditionKind::Epub3);
+    assert_eq!(edition.layout.profile, LayoutProfile::Epub);
+    assert_eq!(edition.layout.nodes.len(), 39);
+    assert_eq!(
+        edition.layout.nodes,
+        document
+            .layout_map(EditionKind::Epub3, &theme, LayoutProfile::Epub)
+            .nodes
+    );
+    assert_eq!(
+        edition
+            .layout
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Section)
+            .count(),
+        7
+    );
+    assert_eq!(
+        edition
+            .layout
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Paragraph)
+            .count(),
+        29
+    );
+    assert_eq!(
+        edition
+            .layout
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Figure)
+            .count(),
+        3
+    );
+    for node in &edition.layout.nodes {
+        assert_eq!(node.anchor, format!("EPUB/content.xhtml#{}", node.id));
+    }
+    let bookmark =
+        Bookmark::from_chapter_document(&document, "p303236", REPEATED_SENTENCE).unwrap();
+    let located = bookmark.resolve(&edition.layout).unwrap();
+    assert_eq!(located.anchor, "EPUB/content.xhtml#p303236");
+    assert_eq!(located.edition, EditionKind::Epub3);
+
+    let entries = read_stored_zip(&edition.bytes);
+    let entry_names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(
+        entry_names,
+        vec![
+            "mimetype",
+            "META-INF/container.xml",
+            "EPUB/package.opf",
+            "EPUB/nav.xhtml",
+            "EPUB/content.xhtml",
+            "EPUB/images/tables/a.png",
+            "EPUB/images/tables/b1.jpg",
+            "EPUB/images/tables/b2.jpg",
+            "EPUB/images/tables/c.png",
+        ]
+    );
+    assert_eq!(
+        epub_entry(&entries, "EPUB/images/tables/a.png").data,
+        fs::read(root.join("tables/a.png")).unwrap()
+    );
+    assert_eq!(
+        epub_entry(&entries, "EPUB/images/tables/b1.jpg").data,
+        fs::read(root.join("tables/b1.jpg")).unwrap()
+    );
+    assert_eq!(
+        epub_entry(&entries, "EPUB/images/tables/b2.jpg").data,
+        fs::read(root.join("tables/b2.jpg")).unwrap()
+    );
+    assert_eq!(
+        epub_entry(&entries, "EPUB/images/tables/c.png").data,
+        fs::read(root.join("tables/c.png")).unwrap()
+    );
+
+    let opf = String::from_utf8(epub_entry(&entries, "EPUB/package.opf").data.clone()).unwrap();
+    assert!(opf.contains(
+        "<dc:identifier id=\"pub-id\">urn:inkfacet:test:fixture-chapter-epub</dc:identifier>"
+    ));
+    assert!(opf.contains("<dc:title>弦图章节 EPUB 测试</dc:title>"));
+    assert!(opf.contains("<dc:language>zh-CN</dc:language>"));
+    assert!(opf.contains("<meta property=\"dcterms:modified\">2026-12-29T00:00:00Z</meta>"));
+    assert!(opf.contains(
+        "<item id=\"content\" href=\"content.xhtml\" media-type=\"application/xhtml+xml\"/>"
+    ));
+    assert!(!opf.contains("properties=\"mathml\""));
+    assert!(
+        opf.contains("<item id=\"img-1\" href=\"images/tables/a.png\" media-type=\"image/png\"/>")
+    );
+    assert!(
+        opf.contains(
+            "<item id=\"img-2\" href=\"images/tables/b1.jpg\" media-type=\"image/jpeg\"/>"
+        )
+    );
+    assert!(
+        opf.contains(
+            "<item id=\"img-3\" href=\"images/tables/b2.jpg\" media-type=\"image/jpeg\"/>"
+        )
+    );
+    assert!(
+        opf.contains("<item id=\"img-4\" href=\"images/tables/c.png\" media-type=\"image/png\"/>")
+    );
+    assert_eq!(opf.matches("<item id=\"img-").count(), 4);
+    assert_eq!(opf.matches("<spine>").count(), 1);
+    assert_eq!(opf.matches("<itemref ").count(), 1);
+    assert!(opf.contains("<itemref idref=\"content\"/>"));
+
+    let content =
+        String::from_utf8(epub_entry(&entries, "EPUB/content.xhtml").data.clone()).unwrap();
+    assert!(!content.contains("data:"));
+    assert_eq!(content.matches("<section ").count(), 7);
+    assert_eq!(content.matches("<figure ").count(), 3);
+    assert_eq!(content.matches("<figcaption>").count(), 3);
+    assert_eq!(content.matches("<img ").count(), 4);
+    assert_eq!(content.matches("<h1 id=").count(), 1);
+    assert_eq!(content.matches("<h2 id=").count(), 3);
+    assert_eq!(content.matches("<h3 id=").count(), 3);
+    assert_eq!(
+        attr_values(&content, "src"),
+        vec![
+            "images/tables/a.png",
+            "images/tables/b1.jpg",
+            "images/tables/b2.jpg",
+            "images/tables/c.png"
+        ]
+    );
+    assert_eq!(
+        attr_values(&content, "data-source-path"),
+        vec![
+            "tables/a.png",
+            "tables/b1.jpg",
+            "tables/b2.jpg",
+            "tables/c.png"
+        ]
+    );
+    assert_eq!(
+        attr_values(&content, "alt"),
+        vec![
+            "表 1 测点与弦线",
+            "表 2 上下片的复核图 第 1 片",
+            "表 2 上下片的复核图 第 2 片",
+            "表 3 小图记录"
+        ]
+    );
+    assert!(content.contains("<figcaption>表 1 测点与弦线</figcaption>"));
+    assert!(content.contains("<figcaption>表 2 上下片的复核图</figcaption>"));
+    assert!(content.contains("<figcaption>表 3 小图记录</figcaption>"));
+    let content_ids = attr_values(&content, "id");
+    let unique_ids: HashSet<_> = content_ids.iter().copied().collect();
+    assert_eq!(unique_ids.len(), content_ids.len());
+    assert_eq!(content_ids.len(), 46);
+    for node in &edition.layout.nodes {
+        assert_eq!(
+            content_ids
+                .iter()
+                .filter(|anchor| **anchor == node.id.as_str())
+                .count(),
+            1,
+            "one content anchor for {}",
+            node.id
+        );
+    }
+
+    let nav = String::from_utf8(epub_entry(&entries, "EPUB/nav.xhtml").data.clone()).unwrap();
+    assert_eq!(nav.matches("<nav ").count(), 1);
+    assert_eq!(nav.matches("<ol>").count(), 3);
+    assert_eq!(nav.matches("</ol>").count(), 3);
+    assert_eq!(nav.matches("<li>").count(), 7);
+    assert_eq!(
+        attr_values(&nav, "href"),
+        vec![
+            "content.xhtml#s3034",
+            "content.xhtml#s3132",
+            "content.xhtml#s3032",
+            "content.xhtml#s3137",
+            "content.xhtml#s303331",
+            "content.xhtml#s3038",
+            "content.xhtml#s3235",
+        ]
+    );
+    for href in attr_values(&nav, "href") {
+        let fragment = href.split_once('#').unwrap().1;
+        assert!(content_ids.contains(&fragment));
+    }
+    assert!(!nav.contains("data:"));
+
+    // Changing Web type size and print columns changes those editions, while
+    // the fixed metadata and shared base theme yield identical EPUB bytes.
+    let images = encode_snapshots(&document, &root).unwrap();
+    let web_small = emit_chapter_html(
+        &document,
+        &Theme::default().scaled(1.0).unwrap(),
+        &LayoutProfile::web(390),
+        &images,
+        MAX_HTML_BYTES,
+    )
+    .unwrap();
+    let web_large = emit_chapter_html(
+        &document,
+        &Theme::default().scaled(1.5).unwrap(),
+        &LayoutProfile::web(720),
+        &images,
+        MAX_HTML_BYTES,
+    )
+    .unwrap();
+    assert_ne!(web_small.source, web_large.source);
+    assert_ne!(
+        LayoutProfile::print_one_column(),
+        LayoutProfile::print_two_columns()
+    );
+    let repeated_epub =
+        emit_chapter_epub(&document, &metadata, &Theme::default(), &resources).unwrap();
+    assert_eq!(repeated_epub.bytes, edition.bytes);
+    assert_eq!(repeated_epub.layout, edition.layout);
 }

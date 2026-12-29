@@ -109,7 +109,7 @@ cargo run --locked -- inspect examples/edition/chapter-html/chapter.html --input
 
 #### 生成可重排的 EPUB 3.3 版式
 
-内容 crate 通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包，`inkfacet edition --epub OUTPUT.epub` 可直接从 CLI 交付同一个包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及与另外两种输出共享的、经过校验的静态 PNG/JPEG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。SVG、远程图片、APNG 和 ICC 配置会被拒绝。不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
+内容 crate 通过 `emit_epub` 生成确定性的可重排 EPUB 3.3 包，`inkfacet edition --epub OUTPUT.epub` 可直接从 CLI 交付同一个包。它复用同一棵带显式 ID 的文档树、调用方提供的 `EpubMetadata`（标识符、标题、BCP 47 语言和 UTC `dcterms:modified`，不读取系统时钟），以及与另外两种输出共享的、经过校验的静态 PNG/JPEG `EpubResource`。包内第一条记录是内容精确且按 Stored 保存的 `mimetype`，ZIP 时间戳与元数据固定；`package.opf`、`nav.xhtml` 与 `content.xhtml` 使用 XHTML5 和 MathML（行内公式同样声明），保留作者 ID、内部链接、注释与插图替代文本，并通过 `EditionKind::Epub3` 的版式锚点参与书签恢复。内容 crate 还导出面向已验证 `ChapterDocument` 的 `emit_chapter_epub`：它保留单个 spine `content.xhtml`，把父子章节镜像为嵌套的 `nav.xhtml` 目录列表与 `h1`–`h3` 标题，并为每个图片表组输出一个带唯一题名的 figure，其有序分片使用相对 `images/<path>` 链接、按类型声明的 PNG/JPEG 媒体、题名或 `第 N 片` 替代名，重复路径只保留一个归档条目。独立检查器校验嵌套导航深度/顺序/标签、标题级别、唯一 ID/片段、清单闭包、MIME/CRC 与表组分片数量和顺序，同时继续接受旧扁平包。章节 CLI 交付以及新的外部 EPUBCheck 或阅读系统验证留待后续；SVG、远程图片、APNG 和 ICC 配置会被拒绝。不包含 EPUB 阅读器或导入器。详见[决策 0019](docs/decisions/0019-epub3-edition.md)与独立的 [check-epub.py](scripts/check-epub.py) 校验脚本。
 
 ```sh
 cargo run --locked -p inkfacet-content --example epub -- \

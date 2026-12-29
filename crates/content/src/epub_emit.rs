@@ -8,7 +8,8 @@
 use crate::epub_zip::{StoredEntry, crc32, write_stored_zip};
 use crate::html_emit::{css_font_family, mathml, number};
 use crate::{
-    Block, Document, EditionError, EditionKind, ImagePath, Inline, LayoutMap, LayoutProfile, Theme,
+    Block, ChapterBlock, ChapterDocument, Document, EditionError, EditionKind, ImagePath, Inline,
+    LayoutMap, LayoutProfile, Theme,
 };
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -170,6 +171,63 @@ pub fn emit_epub(
 
     let bytes = write_stored_zip(&entries)?;
     let layout = LayoutMap::from_document(document, EditionKind::Epub3, theme, LayoutProfile::Epub);
+    Ok(EpubEdition { bytes, layout })
+}
+
+/// Emit a deterministic reflowable EPUB 3.3 package from a validated chapter.
+///
+/// The single navigation document mirrors the chapter hierarchy with nested
+/// lists, while the single content document keeps the source order of sections
+/// and blocks. Each logical image table is one figure with one caption; its
+/// parts appear in order with relative resource links and distinct alternative
+/// names. Supplied resources must match the chapter's referenced paths exactly.
+pub fn emit_chapter_epub(
+    chapter: &ChapterDocument,
+    metadata: &EpubMetadata,
+    theme: &Theme,
+    resources: &[EpubResource],
+) -> Result<EpubEdition, EditionError> {
+    theme.validate()?;
+    validate_metadata(metadata)?;
+    validate_chapter_xml(chapter)?;
+
+    let mapped = map_chapter_resources(chapter, resources)?;
+    let has_math = chapter_has_math(chapter);
+    let container = container_xml();
+    let package = package_xml(metadata, &mapped, has_math);
+    let navigation = chapter_navigation_xhtml(metadata, chapter)?;
+    let content = chapter_content_xhtml(chapter, metadata, theme, &mapped)?;
+
+    let mut entries = Vec::with_capacity(5 + mapped.len());
+    entries.push(StoredEntry {
+        name: "mimetype",
+        data: MIMETYPE_BYTES,
+    });
+    entries.push(StoredEntry {
+        name: "META-INF/container.xml",
+        data: container.as_bytes(),
+    });
+    entries.push(StoredEntry {
+        name: "EPUB/package.opf",
+        data: package.as_bytes(),
+    });
+    entries.push(StoredEntry {
+        name: "EPUB/nav.xhtml",
+        data: navigation.as_bytes(),
+    });
+    entries.push(StoredEntry {
+        name: "EPUB/content.xhtml",
+        data: content.as_bytes(),
+    });
+    for item in &mapped {
+        entries.push(StoredEntry {
+            name: item.zip_path.as_str(),
+            data: item.resource.bytes(),
+        });
+    }
+
+    let bytes = write_stored_zip(&entries)?;
+    let layout = LayoutMap::from_chapter(chapter, EditionKind::Epub3, theme, LayoutProfile::Epub);
     Ok(EpubEdition { bytes, layout })
 }
 
@@ -447,6 +505,33 @@ fn map_resources<'a>(
     document: &Document,
     resources: &'a [EpubResource],
 ) -> Result<Vec<MappedResource<'a>>, EditionError> {
+    map_resource_paths(
+        document
+            .sections
+            .iter()
+            .flat_map(|section| &section.blocks)
+            .filter_map(|block| match block {
+                Block::Figure(figure) => Some(&figure.path),
+                _ => None,
+            }),
+        resources,
+    )
+}
+
+fn map_chapter_resources<'a>(
+    chapter: &ChapterDocument,
+    resources: &'a [EpubResource],
+) -> Result<Vec<MappedResource<'a>>, EditionError> {
+    map_resource_paths(
+        chapter.image_references().map(|reference| reference.path()),
+        resources,
+    )
+}
+
+fn map_resource_paths<'a, 'p>(
+    paths: impl Iterator<Item = &'p ImagePath>,
+    resources: &'a [EpubResource],
+) -> Result<Vec<MappedResource<'a>>, EditionError> {
     let mut by_path: HashMap<&str, &EpubResource> = HashMap::with_capacity(resources.len());
     let mut folded: HashMap<String, &str> = HashMap::with_capacity(resources.len());
     for resource in resources {
@@ -466,15 +551,11 @@ fn map_resources<'a>(
     }
 
     let mut referenced = HashSet::new();
-    for section in &document.sections {
-        for block in &section.blocks {
-            if let Block::Figure(figure) = block {
-                if !by_path.contains_key(figure.path.as_str()) {
-                    return Err(EditionError::MissingResource(figure.path.clone()));
-                }
-                referenced.insert(figure.path.as_str());
-            }
+    for path in paths {
+        if !by_path.contains_key(path.as_str()) {
+            return Err(EditionError::MissingResource(path.clone()));
         }
+        referenced.insert(path.as_str());
     }
     for resource in resources {
         if !referenced.contains(resource.path.as_str()) {
@@ -837,4 +918,317 @@ fn content_xhtml(
     out.push_str("  </body>\n");
     out.push_str("</html>\n");
     Ok(out)
+}
+
+fn validate_chapter_xml(chapter: &ChapterDocument) -> Result<(), EditionError> {
+    for section in chapter.sections() {
+        validate_xml_chars(section.id().as_str(), "section id")?;
+        validate_xml_chars(section.title(), "section title")?;
+        for block in section.blocks() {
+            match block {
+                ChapterBlock::Paragraph(paragraph) => {
+                    validate_xml_chars(paragraph.id().as_str(), "block id")?;
+                    validate_inlines_xml(paragraph.content())?;
+                }
+                ChapterBlock::ImageTable(table) => {
+                    validate_xml_chars(table.id().as_str(), "block id")?;
+                    validate_xml_chars(table.caption(), "figure caption")?;
+                    for part in table.parts() {
+                        validate_xml_chars(part.path().as_str(), "figure path")?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn chapter_has_math(chapter: &ChapterDocument) -> bool {
+    chapter.sections().iter().any(|section| {
+        section.blocks().iter().any(|block| match block {
+            ChapterBlock::Paragraph(paragraph) => paragraph
+                .content()
+                .iter()
+                .any(|inline| matches!(inline, Inline::Math { .. })),
+            ChapterBlock::ImageTable(_) => false,
+        })
+    })
+}
+
+struct ChapterHierarchy {
+    roots: Vec<usize>,
+    children: Vec<Vec<usize>>,
+}
+
+fn chapter_hierarchy(chapter: &ChapterDocument) -> Result<ChapterHierarchy, EditionError> {
+    let sections = chapter.sections();
+    let mut roots = Vec::new();
+    let mut children = vec![Vec::new(); sections.len()];
+    for (index, section) in sections.iter().enumerate() {
+        match section.parent() {
+            None => roots.push(index),
+            Some(parent) if parent < index => children[parent].push(index),
+            Some(_) => {
+                return Err(EditionError::InvalidConfig {
+                    field: "chapter hierarchy",
+                    message: "section parent must precede its child",
+                });
+            }
+        }
+    }
+    if roots.len() != 1 {
+        return Err(EditionError::InvalidConfig {
+            field: "chapter hierarchy",
+            message: "chapter must have exactly one root section",
+        });
+    }
+
+    let mut visited = 0usize;
+    let mut stack = vec![(roots[0], 1usize)];
+    while let Some((index, depth)) = stack.pop() {
+        visited += 1;
+        if usize::from(sections[index].level()) != depth || depth > 3 {
+            return Err(EditionError::InvalidConfig {
+                field: "chapter hierarchy",
+                message: "section levels must match nesting depth",
+            });
+        }
+        for &child in children[index].iter().rev() {
+            stack.push((child, depth + 1));
+        }
+    }
+    if visited != sections.len() {
+        return Err(EditionError::InvalidConfig {
+            field: "chapter hierarchy",
+            message: "every section must belong to the root hierarchy",
+        });
+    }
+    Ok(ChapterHierarchy { roots, children })
+}
+
+fn chapter_navigation_xhtml(
+    metadata: &EpubMetadata,
+    chapter: &ChapterDocument,
+) -> Result<String, EditionError> {
+    let hierarchy = chapter_hierarchy(chapter)?;
+    let language = escape_xml(&metadata.language);
+    let title = escape_xml(&metadata.title);
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str("<!DOCTYPE html>\n");
+    writeln!(
+        out,
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{language}\" lang=\"{language}\">"
+    )
+    .unwrap();
+    out.push_str("  <head>\n");
+    out.push_str("    <meta charset=\"utf-8\"/>\n");
+    writeln!(out, "    <title>{title}</title>").unwrap();
+    out.push_str("  </head>\n");
+    out.push_str("  <body>\n");
+    out.push_str("    <nav epub:type=\"toc\" id=\"toc\">\n");
+    out.push_str("      <h1>目录</h1>\n");
+    out.push_str("      <ol>\n");
+    write_chapter_navigation_items(&mut out, chapter, &hierarchy, hierarchy.roots[0], 0)?;
+    out.push_str("      </ol>\n");
+    out.push_str("    </nav>\n");
+    out.push_str("  </body>\n");
+    out.push_str("</html>\n");
+    Ok(out)
+}
+
+fn write_chapter_navigation_items(
+    out: &mut String,
+    chapter: &ChapterDocument,
+    hierarchy: &ChapterHierarchy,
+    index: usize,
+    depth: usize,
+) -> Result<(), EditionError> {
+    let section = &chapter.sections()[index];
+    let indent = " ".repeat(8 + depth * 4);
+    let id = escape_xml(section.id().as_str());
+    let title = escape_xml(section.title());
+    writeln!(
+        out,
+        "{indent}<li><a href=\"content.xhtml#{id}\">{title}</a>"
+    )
+    .unwrap();
+    if !hierarchy.children[index].is_empty() {
+        writeln!(out, "{indent}  <ol>").unwrap();
+        for &child in &hierarchy.children[index] {
+            write_chapter_navigation_items(out, chapter, hierarchy, child, depth + 1)?;
+        }
+        writeln!(out, "{indent}  </ol>").unwrap();
+    }
+    writeln!(out, "{indent}</li>").unwrap();
+    Ok(())
+}
+
+fn chapter_stylesheet(theme: &Theme) -> String {
+    let mut css = stylesheet(theme);
+    writeln!(css, "section section {{ margin-block: 1.75rem; }}").unwrap();
+    let body_family = css_font_family(&theme.body_family, "serif");
+    let heading_family = css_font_family(&theme.heading_family, "serif");
+    for (tag, factor) in [("h1", 1.0_f32), ("h2", 0.82_f32), ("h3", 0.68_f32)] {
+        writeln!(
+            css,
+            "{tag} {{ margin: 0 0 1rem; color: {}; font-family: {heading_family}; font-size: {}pt; line-height: 1.3; }}",
+            theme.accent_color.css_hex(),
+            number(theme.heading_size_pt * factor)
+        )
+        .unwrap();
+    }
+    writeln!(
+        css,
+        "figure[data-source-kind=\"table\"] {{ margin: 1.5rem 0; }}"
+    )
+    .unwrap();
+    writeln!(
+        css,
+        "figure[data-source-kind=\"table\"] figcaption {{ margin-top: 0; margin-bottom: 0.4rem; color: {}; font-size: {}pt; font-family: {body_family}; }}",
+        theme.muted_color.css_hex(),
+        number(theme.note_size_pt)
+    )
+    .unwrap();
+    writeln!(
+        css,
+        "figure[data-source-kind=\"table\"] img {{ display: block; max-width: 100%; height: auto; margin: 0.5rem 0 0; }}"
+    )
+    .unwrap();
+    css
+}
+
+fn chapter_content_xhtml(
+    chapter: &ChapterDocument,
+    metadata: &EpubMetadata,
+    theme: &Theme,
+    mapped: &[MappedResource<'_>],
+) -> Result<String, EditionError> {
+    let hierarchy = chapter_hierarchy(chapter)?;
+    let language = escape_xml(&metadata.language);
+    let title = escape_xml(&metadata.title);
+    let mut image_hrefs = HashMap::new();
+    for item in mapped {
+        image_hrefs.insert(item.resource.path().as_str(), item.href.as_str());
+    }
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str("<!DOCTYPE html>\n");
+    writeln!(
+        out,
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{language}\" lang=\"{language}\">"
+    )
+    .unwrap();
+    out.push_str("  <head>\n");
+    out.push_str("    <meta charset=\"utf-8\"/>\n");
+    writeln!(out, "    <title>{title}</title>").unwrap();
+    out.push_str("    <style>\n");
+    out.push_str(&escape_xml(&chapter_stylesheet(theme)));
+    out.push_str("    </style>\n");
+    out.push_str("  </head>\n");
+    out.push_str("  <body>\n");
+    out.push_str("    <main>\n");
+    write_chapter_section(
+        &mut out,
+        chapter,
+        &hierarchy,
+        hierarchy.roots[0],
+        0,
+        &image_hrefs,
+    )?;
+    out.push_str("    </main>\n");
+    out.push_str("  </body>\n");
+    out.push_str("</html>\n");
+    Ok(out)
+}
+
+fn write_chapter_section(
+    out: &mut String,
+    chapter: &ChapterDocument,
+    hierarchy: &ChapterHierarchy,
+    index: usize,
+    depth: usize,
+    image_hrefs: &HashMap<&str, &str>,
+) -> Result<(), EditionError> {
+    let section = &chapter.sections()[index];
+    let indent = " ".repeat(6 + depth * 2);
+    let id = escape_xml(section.id().as_str());
+    let heading_id = escape_xml(&format!("_if_chapter_heading_{}", section.id().as_str()));
+    let heading = match section.level() {
+        1 => "h1",
+        2 => "h2",
+        3 => "h3",
+        _ => {
+            return Err(EditionError::InvalidConfig {
+                field: "chapter hierarchy",
+                message: "section level must be between 1 and 3",
+            });
+        }
+    };
+    writeln!(
+        out,
+        "{indent}<section id=\"{id}\" data-content-id=\"{id}\" aria-labelledby=\"{heading_id}\">"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "{indent}  <{heading} id=\"{heading_id}\">{}</{heading}>",
+        escape_xml(section.title())
+    )
+    .unwrap();
+    for block in section.blocks() {
+        match block {
+            ChapterBlock::Paragraph(paragraph) => {
+                let block_id = escape_xml(paragraph.id().as_str());
+                writeln!(
+                    out,
+                    "{indent}  <p id=\"{block_id}\" data-content-id=\"{block_id}\">{}</p>",
+                    inline_xhtml(paragraph.content())
+                )
+                .unwrap();
+            }
+            ChapterBlock::ImageTable(table) => {
+                let block_id = escape_xml(table.id().as_str());
+                let caption = table.caption();
+                let multiple = table.parts().len() > 1;
+                writeln!(
+                    out,
+                    "{indent}  <figure id=\"{block_id}\" data-content-id=\"{block_id}\" data-source-kind=\"table\" data-part-count=\"{}\">",
+                    table.parts().len()
+                )
+                .unwrap();
+                writeln!(
+                    out,
+                    "{indent}    <figcaption>{}</figcaption>",
+                    escape_xml(caption)
+                )
+                .unwrap();
+                for (part_index, part) in table.parts().iter().enumerate() {
+                    let ordinal = part_index + 1;
+                    let href = image_hrefs
+                        .get(part.path().as_str())
+                        .ok_or_else(|| EditionError::MissingResource(part.path().clone()))?;
+                    let alt = if multiple {
+                        format!("{caption} 第 {ordinal} 片")
+                    } else {
+                        caption.to_string()
+                    };
+                    writeln!(
+                        out,
+                        "{indent}    <img src=\"{}\" alt=\"{}\" data-source-path=\"{}\"/>",
+                        escape_xml(href),
+                        escape_xml(&alt),
+                        escape_xml(part.path().as_str())
+                    )
+                    .unwrap();
+                }
+                writeln!(out, "{indent}  </figure>").unwrap();
+            }
+        }
+    }
+    for &child in &hierarchy.children[index] {
+        write_chapter_section(out, chapter, hierarchy, child, depth + 1, image_hrefs)?;
+    }
+    writeln!(out, "{indent}</section>").unwrap();
+    Ok(())
 }
