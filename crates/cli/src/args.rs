@@ -1,4 +1,5 @@
 use inkfacet_content::EpubMetadata;
+use inkfacet_edition_input::ChapterFormat;
 use inkfacet_import_typst::{ImportLimits, Options};
 use inkfacet_render_cpu::Limits;
 use inkfacet_scene::Request;
@@ -19,10 +20,11 @@ const HELP: &str = "InkFacet — render physical pages to PNG on the CPU
 Usage: inkfacet render INPUT.typ OUTPUT.png [OPTIONS]
        inkfacet edition INPUT.md --html OUTPUT.html --png OUTPUT.png [--epub OUTPUT.epub] [OPTIONS]
        inkfacet edition INPUT.md --book-dir NEWDIR [--epub publication.epub] [OPTIONS]
+       inkfacet inspect INPUT --input-format chapter-html|chapter-json [OPTIONS]
        inkfacet demo OUTPUT.png [--scale N]
        inkfacet --help | --version
 
-Render and edition options (positive numbers, sizes in bytes):
+Shared render, edition and inspect options (positive numbers, sizes in bytes):
   --page N                Physical page starting at 1 (default 1; rejected with --book-dir)
   --scale N               Pixels per point (render/edition 2, demo 1)
   --font-dir DIR          Add static fonts from one directory
@@ -48,6 +50,15 @@ Book-directory options:
   --epub publication.epub Optional EPUB inside NEWDIR; manifest.tsv records its size
   --max-pages N           Maximum physical pages, 1 to 9999 (default 256)
   --max-output-bytes N    Cumulative bytes of index, pages, EPUB and manifest (268435456)
+
+Inspect options (read-only; no output files, network or full-text output):
+  --input-format FORMAT   Required: chapter-html or chapter-json
+  --allow-content-newlines Accept raw LF/CRLF only inside JSON Content (chapter-json only)
+  --assets-dir DIR        Controlled root for relative image paths (default: input parent)
+  --structure-only        Check structure only; do not open images or fonts
+  --font-dir DIR          Static font directory for explicit cmap coverage preflight
+  --body-font FAMILY      Family to preflight with --font-dir (both flags are paired)
+                          Cmap coverage is not shaping or layout proof; no system fallback
 
 Exit status:
   2  invalid or conflicting arguments
@@ -134,10 +145,23 @@ pub struct BookJob {
     pub max_output_bytes: u64,
 }
 
+pub struct InspectJob {
+    pub input: PathBuf,
+    pub format: ChapterFormat,
+    pub allow_content_newlines: bool,
+    pub assets_dir: Option<PathBuf>,
+    pub structure_only: bool,
+    pub font_dir: Option<PathBuf>,
+    pub body_font: Option<String>,
+    pub max_input_bytes: u64,
+    pub max_resource_bytes: usize,
+}
+
 pub enum Task {
     Render(Job),
     Edition(EditionJob),
     Book(BookJob),
+    Inspect(InspectJob),
 }
 
 fn positive<T: FromStr + Default + PartialOrd>(flag: &str, value: &OsStr) -> Result<T, String> {
@@ -289,6 +313,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Task>, S
         }
         Some("render") => parse_render(args).map(|job| Some(Task::Render(job))),
         Some("edition") => parse_edition(args).map(Some),
+        Some("inspect") => parse_inspect(args).map(Some),
         Some("demo") => parse_demo(args).map(|job| Some(Task::Render(job))),
         _ => Err(HELP.into()),
     }
@@ -614,5 +639,97 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
         png,
         epub,
         page: page.unwrap_or(1),
+    }))
+}
+
+fn parse_inspect(mut args: impl Iterator<Item = OsString>) -> Result<Task, String> {
+    let input: PathBuf = args.next().ok_or(HELP)?.into();
+    if input.as_os_str().is_empty() {
+        return Err("inspect INPUT must not be empty".into());
+    }
+    let mut format = None;
+    let mut allow_content_newlines = false;
+    let mut assets_dir = None;
+    let mut structure_only = false;
+    let mut font_dir = None;
+    let mut body_font = None;
+    let mut max_input_bytes = Options::default().max_input_bytes;
+    let mut max_resource_bytes = ImportLimits::default().resource_bytes;
+    let mut seen = HashSet::new();
+    while let Some(key) = args.next() {
+        let flag = key.to_str().ok_or("invalid option")?;
+        if !seen.insert(key.clone()) {
+            return Err(format!("duplicate option {flag}"));
+        }
+        match flag {
+            "--allow-content-newlines" => {
+                allow_content_newlines = true;
+                continue;
+            }
+            "--structure-only" => {
+                structure_only = true;
+                continue;
+            }
+            _ => {}
+        }
+        let value = args
+            .next()
+            .ok_or_else(|| format!("expected a value after {flag}"))?;
+        match flag {
+            "--input-format" => {
+                let value = value
+                    .to_str()
+                    .ok_or("--input-format must be chapter-html or chapter-json")?;
+                format = Some(ChapterFormat::parse(value)?);
+            }
+            "--assets-dir" => {
+                if value.is_empty() {
+                    return Err("--assets-dir must not be empty".into());
+                }
+                assets_dir = Some(PathBuf::from(value));
+            }
+            "--font-dir" => {
+                if value.is_empty() {
+                    return Err("--font-dir must not be empty".into());
+                }
+                font_dir = Some(PathBuf::from(value));
+            }
+            "--body-font" => {
+                let family = value
+                    .to_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or("--body-font must be a non-empty UTF-8 family")?;
+                body_font = Some(family.to_string());
+            }
+            "--max-input-bytes" => max_input_bytes = positive(flag, &value)?,
+            "--max-resource-bytes" => max_resource_bytes = positive(flag, &value)?,
+            _ => return Err(format!("invalid option {flag}, see --help")),
+        }
+    }
+    let format = format.ok_or("missing --input-format chapter-html|chapter-json")?;
+    if allow_content_newlines && format == ChapterFormat::ChapterHtml {
+        return Err(
+            "--allow-content-newlines is only valid with --input-format chapter-json".into(),
+        );
+    }
+    match (&font_dir, &body_font) {
+        (Some(_), None) | (None, Some(_)) => {
+            return Err("--font-dir and --body-font must be supplied together".into());
+        }
+        _ => {}
+    }
+    if structure_only && (font_dir.is_some() || body_font.is_some()) {
+        return Err("--structure-only cannot be combined with font checks".into());
+    }
+    Ok(Task::Inspect(InspectJob {
+        input,
+        format,
+        allow_content_newlines,
+        assets_dir,
+        structure_only,
+        font_dir,
+        body_font,
+        max_input_bytes,
+        max_resource_bytes,
     }))
 }

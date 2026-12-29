@@ -2,6 +2,7 @@ mod args;
 mod book;
 mod demo;
 mod edition;
+mod inspect;
 mod output;
 
 use args::{Job, Task};
@@ -64,6 +65,7 @@ fn run() -> Result<(), (u8, String)> {
         Task::Render(job) => run_render(job),
         Task::Edition(job) => edition::run(&job),
         Task::Book(job) => book::run(&job),
+        Task::Inspect(job) => inspect::run(&job),
     }
 }
 
