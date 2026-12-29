@@ -7,9 +7,12 @@
 
 use crate::formula::Position;
 use crate::{
-    BinaryOp, Block, Document, EditionError, EditionKind, FormulaExpr, GroupDelimiter, Inline,
-    LayoutMap, LayoutProfile, Theme,
+    BinaryOp, Block, CHAPTER_PRINT_COLUMN_GUTTER_RATIO, ChapterBlock, ChapterDocument,
+    ChapterImageGeometry, ChapterImageTable, Document, EditionError, EditionKind, FormulaExpr,
+    GroupDelimiter, ImagePath, Inline, LayoutMap, LayoutProfile, MIN_CHAPTER_TABLE_PART_HEIGHT_PT,
+    MIN_CHAPTER_TABLE_PART_WIDTH_PT, Theme,
 };
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// A generated Typst source file and its content-to-anchor layout map.
@@ -26,6 +29,142 @@ pub fn emit_typst(
     profile: &LayoutProfile,
 ) -> Result<TypstEdition, EditionError> {
     emit(document, theme, profile, false)
+}
+
+/// Emit offline print Typst for a validated hierarchical chapter.
+///
+/// The caller supplies intrinsic pixel geometry for every image reference;
+/// assets themselves are staged by the host layer as bounded files. Headings
+/// keep their original numbering and map to levels 1–3. Each image-table
+/// caption stays above and inseparable from its first part; later parts are
+/// separate non-breakable blocks so breaks happen only between parts. Every
+/// table part is scaled from its real aspect ratio to the usable column width
+/// and printable height, then rejected with its table ID and one-based part
+/// ordinal when it would fall below the readable lower bound.
+pub fn emit_chapter_typst(
+    chapter: &ChapterDocument,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    geometry: &HashMap<ImagePath, ChapterImageGeometry>,
+) -> Result<TypstEdition, EditionError> {
+    theme.validate()?;
+    let (paper_width_pt, paper_height_pt, margin_pt, columns) = profile.validate_print()?;
+    let printable_width_pt = paper_width_pt - margin_pt * 2.0;
+    let printable_height_pt = paper_height_pt - margin_pt * 2.0;
+    let gutter_pt = if columns == 2 {
+        printable_width_pt * CHAPTER_PRINT_COLUMN_GUTTER_RATIO
+    } else {
+        0.0
+    };
+    let column_width_pt = (printable_width_pt - gutter_pt * f32::from(columns.saturating_sub(1)))
+        / f32::from(columns);
+
+    let mut source = String::new();
+    writeln!(
+        source,
+        "#set page(width: {}pt, height: {}pt, margin: {}pt, columns: {}, fill: {})",
+        number(paper_width_pt),
+        number(paper_height_pt),
+        number(margin_pt),
+        columns,
+        theme.background.typst_rgb()
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#set text(font: {}, size: {}pt, fill: {}, lang: \"zh\", fallback: false, overhang: false)",
+        typst_string(&theme.body_family),
+        number(theme.body_size_pt),
+        theme.text_color.typst_rgb()
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#show math.equation: set text(font: {}, size: {}pt)",
+        typst_string(&theme.formula_family),
+        number(theme.body_size_pt)
+    )
+    .expect("writing to a String cannot fail");
+    let body_size = theme.body_size_pt;
+    let line_leading = body_size * 0.75;
+    let par_spacing = body_size * 0.85;
+    writeln!(
+        source,
+        "#set par(justify: true, leading: {}pt, spacing: {}pt, first-line-indent: (amount: 2em, all: true))",
+        number(line_leading),
+        number(par_spacing)
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(source, "#set block(spacing: {}pt)", number(par_spacing))
+        .expect("writing to a String cannot fail");
+    writeln!(source, "#set heading(numbering: none, outlined: false)")
+        .expect("writing to a String cannot fail");
+    writeln!(source, "#show heading: set block(sticky: true)")
+        .expect("writing to a String cannot fail");
+    for (level, factor, above_factor, below_factor) in [
+        (1u8, 1.0f32, 0.0f32, 1.0f32),
+        (2, 0.82, 1.3, 0.75),
+        (3, 0.68, 1.0, 0.6),
+    ] {
+        writeln!(
+            source,
+            "#show heading.where(level: {level}): set text(font: {}, size: {}pt, fill: {})",
+            typst_string(&theme.heading_family),
+            number(theme.heading_size_pt * factor),
+            theme.accent_color.typst_rgb()
+        )
+        .expect("writing to a String cannot fail");
+        writeln!(
+            source,
+            "#show heading.where(level: {level}): set block(above: {}pt, below: {}pt)",
+            number(body_size * above_factor),
+            number(body_size * below_factor)
+        )
+        .expect("writing to a String cannot fail");
+    }
+    writeln!(
+        source,
+        "#show figure.where(kind: \"inkfacet-image-table\"): set figure.caption(position: top)"
+    )
+    .expect("writing to a String cannot fail");
+
+    let caption_gap_pt = (theme.note_size_pt * 0.45).max(2.0);
+    for section in chapter.sections() {
+        let level = section.level();
+        writeln!(
+            source,
+            "#heading(level: {})[#text({})] <{}>",
+            level,
+            typst_string(section.title()),
+            section.id()
+        )
+        .expect("writing to a String cannot fail");
+        for block in section.blocks() {
+            match block {
+                ChapterBlock::Paragraph(paragraph) => {
+                    let content = inline_content(paragraph.content(), false);
+                    writeln!(source, "#block[#par[{content}]] <{}>", paragraph.id())
+                        .expect("writing to a String cannot fail");
+                }
+                ChapterBlock::ImageTable(table) => {
+                    write_chapter_table(
+                        &mut source,
+                        table,
+                        theme,
+                        geometry,
+                        column_width_pt,
+                        printable_height_pt,
+                        caption_gap_pt,
+                    )?;
+                }
+            }
+        }
+    }
+
+    Ok(TypstEdition {
+        source,
+        layout: LayoutMap::from_chapter(chapter, EditionKind::PrintTypst, theme, *profile),
+    })
 }
 
 /// Include native equation alternatives for range projection. No extra labels.
@@ -393,6 +532,118 @@ fn sum_body_needs_parentheses(expr: &FormulaExpr) -> bool {
             | FormulaExpr::Sum { .. }
             | FormulaExpr::Points(_)
     )
+}
+
+fn write_chapter_table(
+    source: &mut String,
+    table: &ChapterImageTable,
+    theme: &Theme,
+    geometry: &HashMap<ImagePath, ChapterImageGeometry>,
+    column_width_pt: f32,
+    printable_height_pt: f32,
+    caption_gap_pt: f32,
+) -> Result<(), EditionError> {
+    let caption = table.caption();
+    let caption_reserve_pt =
+        chapter_caption_reserve_pt(caption, theme, column_width_pt, caption_gap_pt);
+    let first_max_height_pt = printable_height_pt - caption_reserve_pt;
+    let parts = table.parts();
+    let total = parts.len();
+    let mut sizes = Vec::with_capacity(total);
+    for (index, part) in parts.iter().enumerate() {
+        let path = part.path();
+        let Some(size) = geometry.get(path) else {
+            return Err(EditionError::MissingImageGeometry(path.clone()));
+        };
+        if size.width_px == 0 || size.height_px == 0 {
+            return Err(EditionError::InvalidImageGeometry {
+                path: path.clone(),
+                message: "width and height must be positive",
+            });
+        }
+        let max_height_pt = if index == 0 {
+            first_max_height_pt
+        } else {
+            printable_height_pt
+        };
+        let width_px = size.width_px as f32;
+        let height_px = size.height_px as f32;
+        let scale = (column_width_pt / width_px).min(max_height_pt / height_px);
+        let width_pt = width_px * scale;
+        let height_pt = height_px * scale;
+        if !width_pt.is_finite()
+            || !height_pt.is_finite()
+            || width_pt < MIN_CHAPTER_TABLE_PART_WIDTH_PT
+            || height_pt < MIN_CHAPTER_TABLE_PART_HEIGHT_PT
+        {
+            return Err(EditionError::ChapterPartTooSmall {
+                table: table.id().clone(),
+                part: index + 1,
+                path: path.clone(),
+            });
+        }
+        sizes.push((path, width_pt, height_pt));
+    }
+
+    let alt_for = |ordinal: usize| {
+        if total == 1 {
+            caption.to_string()
+        } else {
+            format!("{caption} 第 {ordinal} 片")
+        }
+    };
+    let (first_path, first_width, first_height) = sizes[0];
+    writeln!(
+        source,
+        "#figure(image({}, width: {}pt, height: {}pt, fit: \"contain\", alt: {}), caption: text({}, font: {}, size: {}pt, fill: {}), kind: \"inkfacet-image-table\", numbering: none, outlined: false, placement: none, gap: {}pt) <{}>",
+        typst_string(first_path.as_str()),
+        number(first_width),
+        number(first_height),
+        typst_string(&alt_for(1)),
+        typst_string(caption),
+        typst_string(&theme.body_family),
+        number(theme.note_size_pt),
+        theme.muted_color.typst_rgb(),
+        number(caption_gap_pt),
+        table.id()
+    )
+    .expect("writing to a String cannot fail");
+    for (index, (path, width_pt, height_pt)) in sizes.iter().enumerate().skip(1) {
+        writeln!(
+            source,
+            "#block(above: {}pt, below: {}pt, breakable: false)[#image({}, width: {}pt, height: {}pt, fit: \"contain\", alt: {})]",
+            number(caption_gap_pt),
+            number(caption_gap_pt),
+            typst_string(path.as_str()),
+            number(*width_pt),
+            number(*height_pt),
+            typst_string(&alt_for(index + 1))
+        )
+        .expect("writing to a String cannot fail");
+    }
+    Ok(())
+}
+
+/// Conservative vertical band reserved above the first part for one caption.
+///
+/// Typst measures the actual caption, so this finite-width estimate only keeps
+/// the preflight image height from making the inseparable figure taller than
+/// the printable page height.
+fn chapter_caption_reserve_pt(
+    caption: &str,
+    theme: &Theme,
+    column_width_pt: f32,
+    caption_gap_pt: f32,
+) -> f32 {
+    let note = theme.note_size_pt.max(1.0);
+    let chars_per_line = (column_width_pt / note).floor().max(1.0);
+    let characters = caption.chars().count().max(1) as f32;
+    let lines = (characters / chars_per_line).ceil().max(1.0);
+    // Captions inherit the body paragraph leading; keep one full baseline
+    // plus leading per wrapped caption line, then the figure gap and a
+    // small metric safety margin.
+    let line_height = note * 1.25 + theme.body_size_pt * 0.75;
+    lines * line_height + caption_gap_pt + note * 0.3
 }
 
 fn number(value: f32) -> String {
