@@ -77,7 +77,7 @@ pub use normalize::{
 };
 pub use project::{
     ChapterFormat, CompiledChapterPrint, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_RESOURCE_BYTES,
-    LoadedChapter, MAX_DIAGNOSTICS, compile_chapter_print, load_chapter_file, read_limited,
-    read_snapshot,
+    LoadedChapter, MAX_DIAGNOSTICS, compile_chapter_print, compile_chapter_print_from_snapshots,
+    load_chapter_file, read_limited, read_snapshot,
 };
 pub use source::{MapRangeError, MapSegment, SegmentKind, SourceMap, SourceSpan};

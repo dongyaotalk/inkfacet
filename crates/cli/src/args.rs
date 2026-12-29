@@ -20,6 +20,8 @@ const HELP: &str = "InkFacet — render physical pages to PNG on the CPU
 Usage: inkfacet render INPUT.typ OUTPUT.png [OPTIONS]
        inkfacet edition INPUT.md --html OUTPUT.html --png OUTPUT.png [--epub OUTPUT.epub] [OPTIONS]
        inkfacet edition INPUT.md --book-dir NEWDIR [--epub publication.epub] [OPTIONS]
+       inkfacet edition INPUT --input-format chapter-html|chapter-json --html OUTPUT.html --png OUTPUT.png [OPTIONS]
+       inkfacet edition INPUT --input-format chapter-html|chapter-json --book-dir NEWDIR [OPTIONS]
        inkfacet inspect INPUT --input-format chapter-html|chapter-json [OPTIONS]
        inkfacet demo OUTPUT.png [--scale N]
        inkfacet --help | --version
@@ -34,6 +36,9 @@ Shared render, edition and inspect options (positive numbers, sizes in bytes):
   --max-work-bytes N      Live surfaces or target plus PNG buffers (134217728)
 
 Edition options:
+  --input-format FORMAT   markdown (default), chapter-html or chapter-json
+  --allow-content-newlines Accept raw LF/CRLF only inside JSON Content (chapter-json only)
+  --assets-dir DIR        Controlled root for chapter relative images (chapter modes only; default: input parent)
   --html OUTPUT.html      New semantic HTML output (required without --book-dir)
   --png OUTPUT.png        New rendered print PNG output (required without --book-dir)
   --columns 1|2           Print columns (default 1)
@@ -44,6 +49,10 @@ Edition options:
   --epub-language LANG    EPUB BCP 47 language tag (required with --epub)
   --epub-modified UTC     EPUB UTC modified time, YYYY-MM-DDThh:mm:ssZ (required with --epub)
   --epub-title TITLE      EPUB title (default: first verified section title)
+
+Chapter inputs (--input-format chapter-html|chapter-json) require paired
+--font-dir DIR --body-font FAMILY, use one parse, one checked asset snapshot,
+one print compilation and one optional --epub/--book-dir publication path.
 
 Book-directory options:
   --book-dir NEWDIR       New directory for index.html, page-NNNN.png and manifest.tsv
@@ -82,6 +91,9 @@ pub struct Job {
 
 pub struct EditionSettings {
     pub input: PathBuf,
+    pub input_format: EditionInputFormat,
+    pub allow_content_newlines: bool,
+    pub assets_dir: Option<PathBuf>,
     pub columns: usize,
     pub web_scale: f32,
     pub body_font: Option<String>,
@@ -89,6 +101,33 @@ pub struct EditionSettings {
     pub import: ImportLimits,
     pub request: Request,
     pub limits: Limits,
+}
+
+/// Explicit edition input carrier; Markdown stays the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditionInputFormat {
+    Markdown,
+    Chapter(ChapterFormat),
+}
+
+impl EditionInputFormat {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "markdown" => Ok(Self::Markdown),
+            _ => ChapterFormat::parse(value).map(Self::Chapter).map_err(|_| {
+                format!(
+                    "--input-format must be markdown, chapter-html or chapter-json, got {value:?}"
+                )
+            }),
+        }
+    }
+
+    pub const fn chapter_format(self) -> Option<ChapterFormat> {
+        match self {
+            Self::Markdown => None,
+            Self::Chapter(format) => Some(format),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -419,6 +458,9 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
     let mut epub_language = None;
     let mut epub_modified = None;
     let mut book_dir = None;
+    let mut input_format = EditionInputFormat::Markdown;
+    let mut allow_content_newlines = false;
+    let mut assets_dir = None;
     let mut columns = 1;
     let mut web_scale: f32 = 1.;
     let mut body_font = None;
@@ -438,10 +480,26 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
         if !seen.insert(key.clone()) {
             return Err(format!("duplicate option {flag}"));
         }
+        if flag == "--allow-content-newlines" {
+            allow_content_newlines = true;
+            continue;
+        }
         let value = args
             .next()
             .ok_or_else(|| format!("expected a value after {flag}"))?;
         match flag {
+            "--input-format" => {
+                let value = value
+                    .to_str()
+                    .ok_or("--input-format must be markdown, chapter-html or chapter-json")?;
+                input_format = EditionInputFormat::parse(value)?;
+            }
+            "--assets-dir" => {
+                if value.is_empty() {
+                    return Err("--assets-dir must not be empty".into());
+                }
+                assets_dir = Some(PathBuf::from(value));
+            }
             "--html" => {
                 if value.is_empty() {
                     return Err("--html must not be empty".into());
@@ -539,8 +597,31 @@ fn parse_edition(mut args: impl Iterator<Item = OsString>) -> Result<Task, Strin
             _ => return Err(format!("invalid option {flag}, see --help")),
         }
     }
+    if input_format == EditionInputFormat::Markdown && allow_content_newlines {
+        return Err(
+            "--allow-content-newlines is only valid with --input-format chapter-json".into(),
+        );
+    }
+    if let EditionInputFormat::Chapter(format) = input_format {
+        format.input_format(allow_content_newlines)?;
+        match (&options.font_dir, &body_font) {
+            (Some(_), Some(_)) => {}
+            (None, None) => {
+                return Err("chapter input formats require --font-dir and --body-font".into());
+            }
+            _ => return Err("--font-dir and --body-font must be supplied together".into()),
+        }
+    }
+    if input_format == EditionInputFormat::Markdown && assets_dir.is_some() {
+        return Err(
+            "--assets-dir is only valid with --input-format chapter-html or chapter-json".into(),
+        );
+    }
     let settings = EditionSettings {
         input,
+        input_format,
+        allow_content_newlines,
+        assets_dir,
         columns,
         web_scale,
         body_font,
