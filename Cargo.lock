@@ -1040,6 +1040,8 @@ name = "inkfacet-edition-input"
 version = "0.1.0"
 dependencies = [
  "inkfacet-content",
+ "inkfacet-import-typst",
+ "inkfacet-scene",
  "png",
  "skrifa 0.50.0",
  "zune-core",

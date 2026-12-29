@@ -76,7 +76,7 @@ pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, LogicalPart, LogicalText,
     NodeKind, PageLocation, PartKind, RangeError, TextRange, resolve,
 };
-pub use typst_emit::{TypstEdition, emit_typst, emit_typst_indexed};
+pub use typst_emit::{TypstEdition, emit_chapter_typst, emit_typst, emit_typst_indexed};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -702,9 +702,42 @@ impl LayoutProfile {
     }
 }
 
+/// Typst default page-column gutter as a ratio of the printable width.
+///
+/// The chapter print emitter relies on this default instead of overriding it,
+/// so its preflight geometry matches the pinned Typst layout engine.
+pub const CHAPTER_PRINT_COLUMN_GUTTER_RATIO: f32 = 0.04;
+
+/// Explicit readable lower bound for one rendered chapter table part (points).
+pub const MIN_CHAPTER_TABLE_PART_WIDTH_PT: f32 = 48.0;
+
+/// Explicit readable lower bound for one rendered chapter table part (points).
+pub const MIN_CHAPTER_TABLE_PART_HEIGHT_PT: f32 = 32.0;
+
+/// Intrinsic pixel geometry of one chapter table image.
+///
+/// The print emitter derives every placed size from these dimensions, the
+/// chosen print profile and the fixed readability bounds. Zero dimensions are
+/// rejected during emission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChapterImageGeometry {
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
 /// Document, configuration or profile failure while emitting an edition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditionError {
+    MissingImageGeometry(ImagePath),
+    InvalidImageGeometry {
+        path: ImagePath,
+        message: &'static str,
+    },
+    ChapterPartTooSmall {
+        table: ContentId,
+        part: usize,
+        path: ImagePath,
+    },
     InvalidDocument(Error),
     MissingPng(ImagePath),
     MissingResource(ImagePath),
@@ -742,6 +775,21 @@ pub enum EditionError {
 impl fmt::Display for EditionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingImageGeometry(path) => {
+                write!(f, "missing chapter image geometry for {:?}", path.as_str())
+            }
+            Self::InvalidImageGeometry { path, message } => write!(
+                f,
+                "invalid chapter image geometry for {:?}: {message}",
+                path.as_str()
+            ),
+            Self::ChapterPartTooSmall { table, part, path } => write!(
+                f,
+                "chapter image table {table} part {part} ({:?}) falls below the readable minimum {}pt x {}pt",
+                path.as_str(),
+                MIN_CHAPTER_TABLE_PART_WIDTH_PT,
+                MIN_CHAPTER_TABLE_PART_HEIGHT_PT
+            ),
             Self::InvalidDocument(error) => error.fmt(f),
             Self::MissingPng(path) => write!(f, "missing embedded PNG for {:?}", path.as_str()),
             Self::MissingResource(path) => {

@@ -505,3 +505,146 @@ fn accessible_names_are_escaped_data_without_new_ids() {
     let proof = project(&pages, "equation-1", &logical, r.start..r.end).unwrap();
     assert_eq!(spelling(&pages, &proof), "𝐿");
 }
+
+fn chapter_span(cursor: &mut usize, text: &str) -> inkfacet_content::SourceSpan {
+    let start = *cursor;
+    *cursor += text.len().max(1);
+    inkfacet_content::SourceSpan::new(start, *cursor).unwrap()
+}
+
+#[test]
+fn chapter_print_labels_resolve_bookmarks_with_the_same_anchors() {
+    use inkfacet_content::{
+        ChapterBlock, ChapterDocument, ChapterImageGeometry, ChapterParagraph, ChapterSection,
+        EditionKind, ImagePath, Inline, PageLocation, emit_chapter_typst,
+    };
+    use std::collections::HashMap;
+
+    let title = "1 读数与记号";
+    let first = "先求半弦长，再求弦长。";
+    let second = "圆心先求半弦长，半径先求半弦长，再求弦长。";
+    let mut cursor = 0;
+    let section_start = cursor;
+    let _ = chapter_span(&mut cursor, title);
+    let first_span = chapter_span(&mut cursor, first);
+    let first_block: ChapterBlock = ChapterParagraph::new(
+        "p-open",
+        first_span,
+        vec![Inline::Text {
+            text: first.to_string(),
+            span: first_span,
+        }],
+    )
+    .unwrap()
+    .into();
+    let second_span = chapter_span(&mut cursor, second);
+    let second_block: ChapterBlock = ChapterParagraph::new(
+        "p-close",
+        second_span,
+        vec![Inline::Text {
+            text: second.to_string(),
+            span: second_span,
+        }],
+    )
+    .unwrap()
+    .into();
+    let section = ChapterSection::new(
+        "sec",
+        1,
+        None,
+        title,
+        inkfacet_content::SourceSpan::new(section_start, cursor).unwrap(),
+        vec![first_block, second_block],
+    )
+    .unwrap();
+    let chapter = ChapterDocument::new(
+        inkfacet_content::SourceSpan::new(0, cursor).unwrap(),
+        vec![section],
+    )
+    .unwrap();
+    let target = chapter
+        .walk()
+        .find(|node| node.key() == "p-close")
+        .unwrap()
+        .id()
+        .clone();
+    let quote = "再求弦长";
+    let bookmark = Bookmark::from_chapter_document(&chapter, target.as_str(), quote).unwrap();
+    let logical = chapter.logical_text(target.as_str()).unwrap();
+    assert_eq!(
+        &logical.text[bookmark.range.start..bookmark.range.end],
+        quote
+    );
+    let theme = Theme {
+        body_family: "InkFacet Chapter".into(),
+        heading_family: "InkFacet Chapter".into(),
+        ..Theme::default()
+    };
+    let geometry: HashMap<ImagePath, ChapterImageGeometry> = HashMap::new();
+    for two in [false, true] {
+        let profile = if two {
+            LayoutProfile::print_two_columns()
+        } else {
+            LayoutProfile::print_one_column()
+        };
+        let edition = emit_chapter_typst(&chapter, &theme, &profile, &geometry).unwrap();
+        assert_eq!(edition.layout.edition, EditionKind::PrintTypst);
+        assert_eq!(edition.layout.profile, profile);
+        assert_eq!(edition.layout.nodes.len(), 3);
+        let compiled = print(&edition.source);
+        let positions = compiled.label_positions();
+        assert_eq!(positions.len(), edition.layout.nodes.len());
+        let mut anchors: Vec<&str> = edition
+            .layout
+            .nodes
+            .iter()
+            .map(|node| node.anchor.as_str())
+            .collect();
+        anchors.sort_unstable();
+        let mut labels: Vec<&str> = positions
+            .iter()
+            .map(|position| position.label.as_str())
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels, anchors);
+        for node in &edition.layout.nodes {
+            assert_eq!(node.anchor, node.id.as_str());
+            let position = positions
+                .iter()
+                .find(|position| position.label == node.anchor)
+                .unwrap();
+            assert!(position.page >= 1 && position.page <= compiled.pages());
+            assert!(position.point.0.is_finite() && position.point.1.is_finite());
+        }
+        let before = bookmark.resolve(&edition.layout).unwrap();
+        assert_eq!(before.node_id, target);
+        assert_eq!(before.anchor, target.as_str());
+        assert_eq!(before.edition, EditionKind::PrintTypst);
+        assert_eq!(before.range, bookmark.range);
+        assert_eq!(before.page_location, None);
+        let locations = compiled.label_positions().into_iter().map(|position| {
+            (
+                position.label,
+                PageLocation {
+                    page: position.page,
+                    point_pt: position.point,
+                },
+            )
+        });
+        let located = edition.layout.clone().with_page_locations(locations);
+        let after = bookmark.resolve(&located).unwrap();
+        assert_eq!(after.node_id, before.node_id);
+        assert_eq!(after.anchor, before.anchor);
+        assert_eq!(after.source_span, before.source_span);
+        assert_eq!(after.range, before.range);
+        assert_eq!(after.edition, before.edition);
+        assert_eq!(after.anchor, target.as_str());
+        assert_eq!(after.range, bookmark.range);
+        let location = after.page_location.unwrap();
+        assert!(location.page >= 1 && location.page <= compiled.pages());
+        assert_eq!(
+            located.node(target.as_str()).unwrap().page_location,
+            Some(location)
+        );
+    }
+}

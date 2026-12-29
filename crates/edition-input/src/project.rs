@@ -1,13 +1,19 @@
 use crate::{
-    decode,
+    AssetLimits, AssetLoader, FontCoverageLimits, STAGING_ENTRY, VisibleNode, check_font_coverage,
+    collect_visible_nodes, decode,
     envelope::{DEFAULT_MAX_SOURCE_BYTES, InputFormat, NewlineWarning},
     parse_decoded_chapter,
 };
-use inkfacet_content::ChapterDocument;
+use inkfacet_content::{
+    ChapterDocument, ChapterImageGeometry, LayoutMap, LayoutProfile, PageLocation, Theme,
+    TypstEdition, emit_chapter_typst,
+};
 use std::{
+    collections::HashMap,
     fs,
-    io::{self, Read},
-    path::Path,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// Default cumulative source, local asset and font byte budget (64 MiB).
@@ -139,4 +145,179 @@ pub fn load_chapter_file(
         format,
         input_format,
     })
+}
+
+/// Result of laying out and compiling one validated chapter for print.
+pub struct CompiledChapterPrint {
+    /// Emitted Typst source and its logical anchor map before physical locations.
+    pub edition: TypstEdition,
+    /// Compiled Typst document; labels map to physical pages and top-left points.
+    pub document: inkfacet_import_typst::Document,
+}
+
+impl CompiledChapterPrint {
+    /// Return the chapter layout map with every label's physical page location attached.
+    pub fn located_layout(&self) -> LayoutMap {
+        let locations = self.document.label_positions().into_iter().map(|position| {
+            (
+                position.label,
+                PageLocation {
+                    page: position.page,
+                    point_pt: position.point,
+                },
+            )
+        });
+        self.edition.layout.clone().with_page_locations(locations)
+    }
+}
+
+struct ChapterStaging {
+    root: PathBuf,
+}
+
+impl ChapterStaging {
+    fn new() -> Result<Self, String> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::temp_dir();
+        for _ in 0..128 {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let root = base.join(format!(
+                "inkfacet-chapter-print-{}-{id}",
+                std::process::id()
+            ));
+            match fs::create_dir(&root) {
+                Ok(()) => return Ok(Self { root }),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("temporary build directory: {error}")),
+            }
+        }
+        Err("could not create a temporary build directory".into())
+    }
+}
+
+impl Drop for ChapterStaging {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.root)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("warning: cannot remove {}: {error}", self.root.display());
+        }
+    }
+}
+
+fn check_chapter_fonts(
+    font_dir: &Path,
+    family: &str,
+    nodes: &[VisibleNode],
+    limits: FontCoverageLimits,
+) -> Result<(), String> {
+    let report = check_font_coverage(font_dir, family, nodes, limits).map_err(|e| e.to_string())?;
+    if let Some(missing) = report.missing.first() {
+        return Err(format!(
+            "font family {family:?} ({}) is missing glyph U+{:04X} {:?} owned by {} {:?} ({})",
+            report.font_file,
+            missing.codepoint,
+            missing.character,
+            missing.node_kind,
+            missing.node_key,
+            missing.node_id
+        ));
+    }
+    Ok(())
+}
+
+/// Prepare, preflight and compile one chapter using the pinned Typst layout engine.
+///
+/// The chapter model supplies logical structure only; local validated assets
+/// are loaded through [`AssetLoader`] under `limits`, image geometry comes
+/// from those snapshots, and all layout is delegated to Typst. An explicit
+/// static `font_dir` is required and every visible glyph is checked against
+/// the theme font families before compilation; system fonts and silent glyph
+/// fallback are never used. Captions stay atop and inseparable from first
+/// parts, later parts may break only between blocks, and an unreadable part
+/// fails with its table ID, part ordinal and path without writing any output.
+pub fn compile_chapter_print(
+    document: &ChapterDocument,
+    input_root: &Path,
+    font_dir: &Path,
+    theme: &Theme,
+    profile: &LayoutProfile,
+    limits: AssetLimits,
+) -> Result<CompiledChapterPrint, String> {
+    let mut loader = AssetLoader::new(input_root, limits).map_err(|e| e.to_string())?;
+    let mut geometry = HashMap::new();
+    for reference in document.image_references() {
+        let metadata = loader
+            .resolve_reference(reference.path())
+            .map_err(|e| e.to_string())?;
+        geometry.insert(
+            reference.path().clone(),
+            ChapterImageGeometry {
+                width_px: metadata.width,
+                height_px: metadata.height,
+            },
+        );
+    }
+    let edition = emit_chapter_typst(document, theme, profile, &geometry)
+        .map_err(|error| format!("chapter print: {error}"))?;
+
+    let visible = collect_visible_nodes(document);
+    let font_limits = FontCoverageLimits {
+        max_input_bytes: loader.remaining_input_bytes(),
+        max_resource_bytes: limits.max_resource_bytes,
+        ..FontCoverageLimits::default()
+    };
+    if theme.heading_family == theme.body_family {
+        check_chapter_fonts(font_dir, &theme.body_family, &visible, font_limits)?;
+    } else {
+        let heading_nodes: Vec<VisibleNode> = visible
+            .iter()
+            .filter(|node| node.kind == "section")
+            .cloned()
+            .collect();
+        let body_nodes: Vec<VisibleNode> = visible
+            .iter()
+            .filter(|node| node.kind != "section")
+            .cloned()
+            .collect();
+        check_chapter_fonts(font_dir, &theme.heading_family, &heading_nodes, font_limits)?;
+        check_chapter_fonts(font_dir, &theme.body_family, &body_nodes, font_limits)?;
+    }
+
+    let remaining_input_bytes = loader.remaining_input_bytes();
+    let snapshots = loader.into_snapshots();
+    let staging = ChapterStaging::new()?;
+    let entry = staging.root.join(STAGING_ENTRY);
+    fs::write(&entry, edition.source.as_bytes())
+        .map_err(|error| format!("temporary build: {error}"))?;
+    let mut staged_bytes = edition.source.len() as u64;
+    for snapshot in snapshots.values() {
+        let target = staging.root.join(snapshot.path().as_str());
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("temporary build: {error}"))?;
+        }
+        fs::File::create_new(&target)
+            .and_then(|mut file| file.write_all(snapshot.bytes()))
+            .map_err(|error| format!("temporary build: {error}"))?;
+        staged_bytes = staged_bytes
+            .checked_add(snapshot.bytes().len() as u64)
+            .ok_or("temporary build: byte count overflow")?;
+    }
+
+    // The source read and each unique image already consumed their input
+    // budget. Let the compiler charge the staged copies while leaving exactly
+    // the remaining input budget for added static font files.
+    let max_input_bytes = staged_bytes
+        .checked_add(remaining_input_bytes)
+        .ok_or("compiler input budget overflow")?;
+    let options = inkfacet_import_typst::Options {
+        max_input_bytes,
+        font_dir: Some(font_dir.to_path_buf()),
+    };
+    let document = inkfacet_import_typst::compile(&entry, &options).map_err(|e| e.to_string())?;
+    drop(staging);
+    if !document.warnings.is_empty() {
+        return Err(format!("chapter print warnings: {:?}", document.warnings));
+    }
+    Ok(CompiledChapterPrint { edition, document })
 }
