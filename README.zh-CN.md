@@ -26,6 +26,14 @@
 
 同一公开夹具在真实 Chromium `161.0.8219.4`、`390 × 844` CSS 像素视口、设备倍率 2、`150%` 网页字号（正文 `24 px`）下的实际画面。页面宽度保持 `390` CSS 像素，文字在题名和两张有序图片旁自然重排。这是浏览器视口模拟，不是实体手机。来源和实测几何见 [docs/showcase.md](docs/showcase.md)，完整浏览器、纸面、预算与阅读系统矩阵见 [docs/chapter-validation.md](docs/chapter-validation.md)。
 
+**换了版式，也能找回原来的阅读位置。** 在 Mac 原生阅读器里，先打开单栏的 JSON 章节（5 页），保存「先记下读数，再复核一次。」中的「记」。退出后用同一章节的 HTML 重新打开，切成双栏（3 页），点击 **Load location**，高亮回到同一个字，而不只是跳回第 1 页。下面是未发布主线的两个独立窗口状态，不是 v0.1.0 发行包截图。
+
+| 保存 · JSON · 单栏 | 重启后恢复 · HTML · 双栏 |
+| --- | --- |
+| ![原生阅读器单栏章节，已保存正文中高亮的「记」，节点 p303236，UTF-8 字节范围 3 到 6。](docs/images/inkfacet-chapter-viewer-single.png) | ![重启后的原生阅读器在另一版式左栏高亮同一「记」字，并报告已恢复同一节点和字节范围。](docs/images/inkfacet-chapter-viewer-restored.png) |
+
+[查看两张原尺寸截图与复现步骤](docs/showcase.md#native-chapter-viewer-t441)。
+
 ### 1. 只读检查 HTML 载体（不写文件）
 
 ```sh
