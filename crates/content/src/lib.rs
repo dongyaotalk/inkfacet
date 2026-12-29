@@ -36,9 +36,19 @@
 //! A paragraph or note may contain references and inline math; a formula and
 //! figure are single-line blocks. IDs must be ASCII-letter-prefixed and may
 //! contain ASCII letters, digits, `-` and `_`.
+//!
+//! Beside the Markdown document tree, [`ChapterDocument`] is a validated,
+//! immutable shared model for the hierarchical chapter HTML profile in
+//! decision 0022. It keeps one to three heading levels, explicit parent
+//! pointers, raw external keys mapped to lowercase-hex `s`/`p`/`t` content
+//! IDs, ordered paragraph blocks and image tables with one caption and ordered
+//! image parts. It reuses [`ContentId`], [`ImagePath`], [`SourceSpan`],
+//! [`LayoutMap`], [`Bookmark`] and the existing paragraph semantics without
+//! changing the legacy document types or emitters.
 
 #![forbid(unsafe_code)]
 
+mod chapter;
 mod epub_emit;
 mod epub_zip;
 mod formula;
@@ -46,6 +56,13 @@ mod html_emit;
 mod locator;
 mod typst_emit;
 
+pub use chapter::{
+    ChapterBlock, ChapterDocument, ChapterError, ChapterErrorKind, ChapterImagePart,
+    ChapterImageRef, ChapterImageTable, ChapterKeyError, ChapterLimits, ChapterNodeKind,
+    ChapterNodeRef, ChapterParagraph, ChapterSection, DEFAULT_MAX_CHAPTER_BLOCKS,
+    DEFAULT_MAX_CHAPTER_SECTIONS, MAX_CHAPTER_KEY_BYTES, MAX_CHAPTER_LEVEL, chapter_content_id,
+    chapter_external_key,
+};
 pub use epub_emit::{EpubEdition, EpubMetadata, EpubResource, emit_epub};
 pub use formula::{
     BinaryOp, FormulaExpr, GroupDelimiter, MAX_FORMULA_BYTES, MAX_FORMULA_DEPTH, MAX_FORMULA_NODES,
@@ -291,7 +308,7 @@ impl Document {
     }
 }
 
-fn validate_inlines(
+pub(crate) fn validate_inlines(
     content: &[Inline],
     span: SourceSpan,
     sections: &HashSet<&ContentId>,
