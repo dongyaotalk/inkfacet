@@ -115,13 +115,25 @@ cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json
 
 缺第二片时把 `tables/a.png`、`tables/b1.jpg`、`tables/c.png` 复制到新目录并传入 `--assets-dir DIR`，在退出 3 前不会创建单页或整篇目标。
 
+## T43 跨端验收脚本
+
+[T43 验收脚本](../../../scripts/check-chapter.py) 以本目录为公开基线，不引入生产依赖：确定性模式只用 Python 标准库和已构建的 release CLI，检查三载体逐字节一致、39 锚点、目录父子、归一化正文、表题/分片顺序、内嵌图片字节、EPUB 独立 zip/XML、单双栏 × 1.25×/2× 纸面、重复资源、长章节（25 节/150 锚点）、刚好/超过输入、页数与输出预算、缺失续片 `tables/b2.jpg` 及受保护目标；完整模式另行运行 Chromium/WebKit 24 格浏览器矩阵、EPUBCheck、viewer headless 测量与取消控制。确定性模式已接入 `scripts/check.sh`，无需网络或浏览器；缺可选运行时按缺口退出 2，失败保留含 `repro.txt` 的临时目录。分层的真实证据与未测范围见 [章节验收报告](../../../docs/chapter-validation.md)。
+
+```sh
+CLI="$PWD/target/release/inkfacet"
+python3 scripts/check-chapter.py --deterministic --cli "$CLI"
+target/mobile-venv/bin/python scripts/check-chapter.py --cli "$CLI"
+```
+
+旧移动基线另用 `target/mobile-venv/bin/python scripts/check-mobile.py --cli "$CLI"` 复跑，结果分表记录在 [移动布局验收](../../../docs/mobile-validation.md)。浏览器或 EPUBCheck 缺失时不会把模拟或跳过写成真机通过。
+
 ## 历史提案基线
 
 T32 提案时（当时 `origin/main` 提交 `bb307967c1163da08b427f14d348017f3bc637ec`，固定工具链 `rustc/cargo 1.100.1`）旧 `inkfacet edition` 只接受 Markdown，把本目录三个载体作为输入执行 `--book-dir` 都会退出 3 且不创建目标目录，错误为 ``document content must start with a `## Title {#id}` section``。T33–T40 已依次完成受限封套、模型、HTML 读取、受控资源、inspect、三个发射器和本章 CLI 交付；以上旧结果仅作为历史基线保留，不再是当前行为。
 
 离线 DOMParser 最小对照（Chromium 161.0.8219.4、WebKit 27.2）证明 `<h4 class="figure tc"/>` 在 HTML5 中不会自闭合：其后的 `<img>` 成为空 `h4` 的子节点，`div.children` 只有 `H4,H4`；写成显式 `<h4 …></h4>` 时 `div.children` 为 `H4,H4,IMG`。因此输入规则按标记边界把空 `h4` 占位结束在自身，后续图片仍归图组所有，不能直接套用浏览器 DOM。
 
-负例所需的缺失资源（删去 `tables/b2.jpg`）和损坏资源（截断 PNG）只在 [脚本测试](../../../scripts/tests/test_chapter_fixture.py) 与 `scripts/check.sh` 的临时目录里构造，不提交。
+负例所需的缺失资源（删去 `tables/b2.jpg`）和损坏资源（截断 PNG）只在 [脚本测试](../../../scripts/tests/test_chapter_fixture.py)、[交付测试](../../../scripts/tests/test_chapter_delivery.py)、`scripts/check-chapter.py` 与 `scripts/check.sh` 的临时目录里构造，不提交。
 
 ## 文件摘要与检查
 
