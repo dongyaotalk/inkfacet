@@ -5,11 +5,11 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inkfacet_content::{
     Block, Document, EmbeddedImage, EmbeddedPng, EpubResource, ImagePath, LayoutProfile, Theme,
-    emit_epub, emit_html_with_images, emit_typst, parse,
+    emit_chapter_epub, emit_chapter_html, emit_epub, emit_html_with_images, emit_typst, parse,
 };
 use inkfacet_edition_input::{
-    AssetLimits, AssetLoader, MAX_HTML_BYTES, Media, STAGING_ENTRY as ENTRY, jpeg_dimensions,
-    read_limited,
+    AssetLimits, AssetLoader, AssetSnapshot, MAX_HTML_BYTES, Media, STAGING_ENTRY as ENTRY,
+    compile_chapter_print_from_snapshots, jpeg_dimensions, load_chapter_file, read_limited,
 };
 use inkfacet_render_cpu::{Limits, PreparedPage, Raster};
 use inkfacet_scene::{PageScene, Request};
@@ -68,6 +68,51 @@ fn encode_assets(
         images.insert(path.clone(), image);
     }
     Ok(images)
+}
+
+fn encode_snapshots(
+    snapshots: &HashMap<ImagePath, AssetSnapshot>,
+) -> Result<HashMap<ImagePath, EmbeddedImage>, String> {
+    let mut images = HashMap::new();
+    for (path, snapshot) in snapshots {
+        let payload = STANDARD.encode(snapshot.bytes());
+        let image = match snapshot.metadata().media {
+            Media::Png => EmbeddedPng::from_base64(payload).map(EmbeddedImage::Png),
+            Media::Jpeg => EmbeddedImage::jpeg_from_base64(payload),
+        }
+        .map_err(|error| error.to_string())?;
+        images.insert(path.clone(), image);
+    }
+    Ok(images)
+}
+
+fn chapter_epub_resources(
+    snapshots: &HashMap<ImagePath, AssetSnapshot>,
+) -> Result<Vec<EpubResource>, String> {
+    let mut entries: Vec<_> = snapshots.iter().collect();
+    entries.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+    let mut resources = Vec::with_capacity(entries.len());
+    for (path, snapshot) in entries {
+        let bytes = snapshot.bytes().to_vec();
+        let resource = match snapshot.metadata().media {
+            Media::Png => EpubResource::png(path.clone(), bytes),
+            Media::Jpeg => EpubResource::jpeg(path.clone(), bytes, jpeg_dimensions),
+        }
+        .map_err(|error| format!("EPUB edition resource validation: {error}"))?;
+        resources.push(resource);
+    }
+    Ok(resources)
+}
+
+fn default_asset_root(settings: &EditionSettings) -> PathBuf {
+    settings.assets_dir.clone().unwrap_or_else(|| {
+        settings
+            .input
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .to_path_buf()
+    })
 }
 
 pub(crate) struct Prepared {
@@ -153,6 +198,127 @@ fn compile_typst(
 }
 
 pub(crate) fn prepare(
+    settings: &EditionSettings,
+    epub_options: Option<&EpubOptions>,
+) -> Result<Prepared, String> {
+    match settings.input_format.chapter_format() {
+        Some(format) => prepare_chapter(settings, format, epub_options),
+        None => prepare_markdown(settings, epub_options),
+    }
+}
+
+fn prepare_chapter(
+    settings: &EditionSettings,
+    format: inkfacet_edition_input::ChapterFormat,
+    epub_options: Option<&EpubOptions>,
+) -> Result<Prepared, String> {
+    let loaded = load_chapter_file(
+        &settings.input,
+        format,
+        settings.allow_content_newlines,
+        settings.options.max_input_bytes,
+    )?;
+    #[cfg(test)]
+    stats::bump(0);
+    if let Some(warning) = loaded.warning {
+        eprintln!(
+            "warning: chapter-json accepted {} raw newline(s) in Content compatibility mode (first at bytes {}..{})",
+            warning.count,
+            warning.first.start(),
+            warning.first.end()
+        );
+    }
+    let root = default_asset_root(settings);
+    let limits = AssetLimits {
+        max_input_bytes: loaded.remaining_input_bytes,
+        max_resource_bytes: settings.import.resource_bytes,
+        max_html_bytes: MAX_HTML_BYTES,
+    };
+    let mut loader = AssetLoader::new(&root, limits).map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    stats::bump(1);
+    for reference in loaded.document.image_references() {
+        loader
+            .resolve_reference(reference.path())
+            .map_err(|error| error.to_string())?;
+    }
+    let remaining_input_bytes = loader.remaining_input_bytes();
+    let remaining_resource_bytes = loader.remaining_resource_bytes();
+    let snapshots = loader.into_snapshots();
+
+    let web_theme = base_theme(settings)
+        .scaled(settings.web_scale)
+        .map_err(|error| format!("web theme: {error}"))?;
+    let images = encode_snapshots(&snapshots)?;
+    let html = emit_chapter_html(
+        &loaded.document,
+        &web_theme,
+        &LayoutProfile::web(WEB_VIEWPORT_PX),
+        &images,
+        MAX_HTML_BYTES,
+    )
+    .map(|edition| edition.source)
+    .map_err(|error| format!("HTML edition: {error}"))?;
+    #[cfg(test)]
+    stats::bump(2);
+
+    let metadata = match epub_options {
+        Some(options) => {
+            let default_title = loaded
+                .document
+                .sections()
+                .first()
+                .map(|section| section.title())
+                .unwrap_or_default();
+            Some(
+                options
+                    .metadata(default_title)
+                    .map_err(|error| format!("EPUB metadata: {error}"))?,
+            )
+        }
+        None => None,
+    };
+    let font_dir = settings
+        .options
+        .font_dir
+        .as_deref()
+        .ok_or("chapter input formats require --font-dir and --body-font")?;
+    let print_theme = base_theme(settings);
+    let print_profile = if settings.columns == 2 {
+        LayoutProfile::print_two_columns()
+    } else {
+        LayoutProfile::print_one_column()
+    };
+    let compiled = compile_chapter_print_from_snapshots(
+        &loaded.document,
+        &snapshots,
+        remaining_input_bytes,
+        remaining_resource_bytes,
+        font_dir,
+        &print_theme,
+        &print_profile,
+    )?;
+    #[cfg(test)]
+    stats::bump(3);
+    let epub = match metadata {
+        Some(metadata) => {
+            let resources = chapter_epub_resources(&snapshots)?;
+            let edition = emit_chapter_epub(&loaded.document, &metadata, &print_theme, &resources)
+                .map_err(|error| format!("EPUB edition: {error}"))?;
+            #[cfg(test)]
+            stats::bump(4);
+            Some(edition.bytes)
+        }
+        None => None,
+    };
+    Ok(Prepared {
+        html,
+        document: compiled.document,
+        epub,
+    })
+}
+
+fn prepare_markdown(
     settings: &EditionSettings,
     epub_options: Option<&EpubOptions>,
 ) -> Result<Prepared, String> {
@@ -341,8 +507,79 @@ pub fn run(job: &EditionJob) -> Result<(), (u8, String)> {
 }
 
 #[cfg(test)]
+mod stats {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTERS: [AtomicUsize; 5] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    ];
+
+    pub fn bump(index: usize) {
+        COUNTERS[index].fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn reset() {
+        for counter in &COUNTERS {
+            counter.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn read() -> [usize; 5] {
+        std::array::from_fn(|index| COUNTERS[index].load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chapter_preparation_parses_snapshots_and_compiles_once() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let input = workspace.join("examples/edition/chapter-html/chapter.json");
+        let fonts = workspace.join("examples/chapter");
+        let args = vec![
+            "edition".into(),
+            input.into_os_string(),
+            "--input-format".into(),
+            "chapter-json".into(),
+            "--html".into(),
+            "out.html".into(),
+            "--png".into(),
+            "out.png".into(),
+            "--epub".into(),
+            "out.epub".into(),
+            "--epub-id".into(),
+            "urn:inkfacet:chapter-demo".into(),
+            "--epub-language".into(),
+            "zh-CN".into(),
+            "--epub-modified".into(),
+            "2026-01-01T00:00:00Z".into(),
+            "--font-dir".into(),
+            fonts.into_os_string(),
+            "--body-font".into(),
+            "InkFacet Chapter".into(),
+        ];
+        let task = crate::args::parse(args.into_iter())
+            .unwrap()
+            .expect("edition task");
+        let crate::args::Task::Edition(job) = task else {
+            panic!("expected edition task");
+        };
+        stats::reset();
+        let prepared = prepare(&job.settings, job.epub.as_ref().map(|epub| &epub.options)).unwrap();
+        assert_eq!(stats::read(), [1, 1, 1, 1, 1]);
+        assert!(prepared.epub.is_some());
+        assert!(prepared.document.pages() >= 2);
+        assert!(prepared.html.contains("data:image/png;base64,"));
+    }
 
     #[test]
     fn standard_padded_encoding_matches_known_vectors() {

@@ -1,12 +1,12 @@
 use crate::{
-    AssetLimits, AssetLoader, FontCoverageLimits, STAGING_ENTRY, VisibleNode, check_font_coverage,
-    collect_visible_nodes, decode,
+    AssetLimits, AssetLoader, AssetSnapshot, FontCoverageLimits, STAGING_ENTRY, VisibleNode,
+    check_font_coverage, collect_visible_nodes, decode,
     envelope::{DEFAULT_MAX_SOURCE_BYTES, InputFormat, NewlineWarning},
     parse_decoded_chapter,
 };
 use inkfacet_content::{
-    ChapterDocument, ChapterImageGeometry, LayoutMap, LayoutProfile, PageLocation, Theme,
-    TypstEdition, emit_chapter_typst,
+    ChapterDocument, ChapterImageGeometry, ImagePath, LayoutMap, LayoutProfile, PageLocation,
+    Theme, TypstEdition, emit_chapter_typst,
 };
 use std::{
     collections::HashMap,
@@ -245,26 +245,70 @@ pub fn compile_chapter_print(
     limits: AssetLimits,
 ) -> Result<CompiledChapterPrint, String> {
     let mut loader = AssetLoader::new(input_root, limits).map_err(|e| e.to_string())?;
-    let mut geometry = HashMap::new();
     for reference in document.image_references() {
-        let metadata = loader
+        loader
             .resolve_reference(reference.path())
             .map_err(|e| e.to_string())?;
+    }
+    let remaining_input_bytes = loader.remaining_input_bytes();
+    let remaining_resource_bytes = loader.remaining_resource_bytes();
+    let snapshots = loader.into_snapshots();
+    compile_chapter_print_from_snapshots(
+        document,
+        &snapshots,
+        remaining_input_bytes,
+        remaining_resource_bytes,
+        font_dir,
+        theme,
+        profile,
+    )
+}
+
+/// Compile one chapter from an already checked shared snapshot map.
+///
+/// No input paths, image files or font files are read again here: geometry and
+/// staged image bytes come only from `snapshots`, while the remaining input
+/// and resource budgets account for font files and the staged compiler copy.
+/// The caller must pass the snapshot map produced by one [`AssetLoader`] with
+/// the remaining budgets observed after all references were resolved.
+pub fn compile_chapter_print_from_snapshots(
+    document: &ChapterDocument,
+    snapshots: &HashMap<ImagePath, AssetSnapshot>,
+    remaining_input_bytes: u64,
+    remaining_resource_bytes: usize,
+    font_dir: &Path,
+    theme: &Theme,
+    profile: &LayoutProfile,
+) -> Result<CompiledChapterPrint, String> {
+    let mut geometry = HashMap::new();
+    for reference in document.image_references() {
+        let snapshot = snapshots.get(reference.path()).ok_or_else(|| {
+            format!(
+                "chapter print: missing checked image snapshot for {:?}",
+                reference.path().as_str()
+            )
+        })?;
         geometry.insert(
             reference.path().clone(),
             ChapterImageGeometry {
-                width_px: metadata.width,
-                height_px: metadata.height,
+                width_px: snapshot.metadata().width,
+                height_px: snapshot.metadata().height,
             },
         );
+    }
+    if let Some(extra) = snapshots.keys().find(|path| !geometry.contains_key(*path)) {
+        return Err(format!(
+            "chapter print: unexpected image snapshot {:?}",
+            extra.as_str()
+        ));
     }
     let edition = emit_chapter_typst(document, theme, profile, &geometry)
         .map_err(|error| format!("chapter print: {error}"))?;
 
     let visible = collect_visible_nodes(document);
     let font_limits = FontCoverageLimits {
-        max_input_bytes: loader.remaining_input_bytes(),
-        max_resource_bytes: limits.max_resource_bytes,
+        max_input_bytes: remaining_input_bytes,
+        max_resource_bytes: remaining_resource_bytes,
         ..FontCoverageLimits::default()
     };
     if theme.heading_family == theme.body_family {
@@ -284,8 +328,6 @@ pub fn compile_chapter_print(
         check_chapter_fonts(font_dir, &theme.body_family, &body_nodes, font_limits)?;
     }
 
-    let remaining_input_bytes = loader.remaining_input_bytes();
-    let snapshots = loader.into_snapshots();
     let staging = ChapterStaging::new()?;
     let entry = staging.root.join(STAGING_ENTRY);
     fs::write(&entry, edition.source.as_bytes())

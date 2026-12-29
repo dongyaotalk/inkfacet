@@ -152,4 +152,158 @@ grep -Fq 'book directory' "$scratch/error"
 grep -Fq 'already exists' "$scratch/error"
 test "$(book_snapshot "$scratch/book")" = "$before"
 
+# Chapter input modes: strict HTML/JSON and Content-newline compatibility carry
+# one source into offline HTML, print PNG and independently checked EPUB.
+"${cli[@]}" --help | grep -Fq -- '--input-format FORMAT'
+chapter_root="$scratch/chapter"
+mkdir -p "$chapter_root"
+chapter_fonts=(--font-dir examples/chapter --body-font "InkFacet Chapter")
+chapter_meta=(--epub-id urn:inkfacet:chapter-demo --epub-language zh-CN
+              --epub-modified 2026-01-01T00:00:00Z)
+chapter_single() {
+  local format=$1 input=$2 prefix=$3
+  shift 3
+  "${cli[@]}" edition "$input" --input-format "$format" \
+    --html "$chapter_root/$prefix.html" --png "$chapter_root/$prefix.png" \
+    --epub "$chapter_root/$prefix.epub" "${chapter_meta[@]}" \
+    --columns 1 --scale 1.25 --web-scale 1.5 "${chapter_fonts[@]}" "$@"
+}
+chapter_single chapter-html examples/edition/chapter-html/chapter.html strict-html
+chapter_single chapter-json examples/edition/chapter-html/chapter.json strict-json
+chapter_single chapter-json examples/edition/chapter-html/multiline.txt compat-json \
+  --allow-content-newlines 2>"$scratch/chapter-warning"
+grep -q 'warning:.*newline' "$scratch/chapter-warning"
+for suffix in html png epub; do
+  cmp "$chapter_root/strict-html.$suffix" "$chapter_root/strict-json.$suffix"
+  cmp "$chapter_root/strict-json.$suffix" "$chapter_root/compat-json.$suffix"
+done
+python3 scripts/check-epub.py "$chapter_root/strict-json.epub"
+python3 - "$chapter_root/strict-json.html" "$chapter_root/strict-json.png" <<'PY'
+from base64 import b64decode
+from pathlib import Path
+import struct
+import sys
+
+html = Path(sys.argv[1]).read_text("utf8")
+assert html.count("<figure ") == 3 and html.count("<figcaption") == 3
+assert html.count("<img ") == 4 and "src=\"tables/" not in html
+assert "表 2 上下片的复核图 第 1 片" in html and "表 2 上下片的复核图 第 2 片" in html
+expected = [Path("examples/edition/chapter-html") / name for name in (
+    "tables/a.png", "tables/b1.jpg", "tables/b2.jpg", "tables/c.png")]
+for tag, path in zip(html.split("<img ")[1:], expected):
+    rest = tag.split('src="data:', 1)[1].split('"', 1)[0]
+    mime, payload = rest.split(";base64,", 1)
+    assert mime == ("image/jpeg" if path.suffix == ".jpg" else "image/png")
+    assert b64decode(payload) == path.read_bytes()
+png = Path(sys.argv[2]).read_bytes()
+assert png[:8] == b"\x89PNG\r\n\x1a\n"
+assert struct.unpack(">II", png[16:24]) == (525, 744)
+PY
+
+chapter_book=(edition examples/edition/chapter-html/chapter.json --input-format chapter-json
+              --book-dir "$scratch/chapter-book" --columns 2 --scale 2 --web-scale 1.5
+              --epub publication.epub "${chapter_meta[@]}" "${chapter_fonts[@]}")
+"${cli[@]}" "${chapter_book[@]}"
+python3 scripts/check-epub.py "$scratch/chapter-book/publication.epub"
+python3 - "$scratch/chapter-book" "$chapter_root/strict-json.html" "$chapter_root/strict-json.epub" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+root = Path(sys.argv[1])
+index = (root / "index.html").read_bytes()
+assert index == Path(sys.argv[2]).read_bytes()
+assert (root / "publication.epub").read_bytes() == Path(sys.argv[3]).read_bytes()
+raw = (root / "manifest.tsv").read_text("utf8")
+assert raw.endswith("\n")
+lines = raw.split("\n")[:-1]
+assert lines[0] == "format_version\t1"
+pages = int(lines[1].split("\t")[1])
+assert pages >= 2
+assert lines[2] == "index_file\tindex.html"
+assert lines[3] == f"index_bytes\t{len(index)}"
+assert lines[4] == "epub_file\tpublication.epub"
+assert lines[5] == f"epub_bytes\t{(root / 'publication.epub').stat().st_size}"
+assert lines[6] == "page\tfile\twidth_px\theight_px\tscale\tbytes"
+assert len(lines) == 7 + pages
+expected_names = ["index.html", "manifest.tsv", "publication.epub"]
+for number, line in enumerate(lines[7:], 1):
+    page, name, width, height, scale, size = line.split("\t")
+    assert (page, name, width, height, scale) == (
+        str(number), f"page-{number:04}.png", "840", "1190", "2")
+    data = (root / name).read_bytes()
+    assert len(data) == int(size)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", data[16:24]) == (840, 1190)
+    expected_names.append(name)
+assert sorted(path.name for path in root.iterdir()) == sorted(expected_names)
+PY
+
+# Explicit Markdown preserves legacy default behavior and existing EPUB output.
+"${cli[@]}" "${edition[@]}" --input-format markdown \
+  --html "$scratch/explicit-markdown.html" --png "$scratch/explicit-markdown.png"
+cmp "$scratch/chord-note.html" "$scratch/explicit-markdown.html"
+cmp "$scratch/chord-note.png" "$scratch/explicit-markdown.png"
+
+# Chapter-specific exit codes: argument conflicts (2), source/input (3),
+# output budgets (4), and protected destinations (5) publish nothing partial.
+if "${cli[@]}" edition examples/edition/chapter-html/chapter.html \
+  --input-format chapter-html --allow-content-newlines \
+  --html "$scratch/reject2.html" --png "$scratch/reject2.png" \
+  "${chapter_fonts[@]}" 2>"$scratch/error"; then
+  echo 'Expected chapter-html newline compatibility flag to fail' >&2
+  exit 1
+else
+  test "$?" -eq 2
+fi
+grep -Fq 'allow-content-newlines is only valid' "$scratch/error"
+test ! -e "$scratch/reject2.html" && test ! -e "$scratch/reject2.png"
+
+if "${cli[@]}" edition examples/edition/chapter-html/multiline.txt \
+  --input-format chapter-json --html "$scratch/reject3.html" --png "$scratch/reject3.png" \
+  "${chapter_fonts[@]}" 2>"$scratch/error"; then
+  echo 'Expected strict chapter-json to reject raw Content newlines' >&2
+  exit 1
+else
+  test "$?" -eq 3
+fi
+grep -Fq 'raw line break is not accepted' "$scratch/error"
+test ! -e "$scratch/reject3.html" && test ! -e "$scratch/reject3.png"
+
+mkdir -p "$scratch/chapter-missing/tables"
+cp examples/edition/chapter-html/tables/a.png \
+   examples/edition/chapter-html/tables/b1.jpg \
+   examples/edition/chapter-html/tables/c.png "$scratch/chapter-missing/tables/"
+if "${cli[@]}" edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --assets-dir "$scratch/chapter-missing" \
+  --book-dir "$scratch/chapter-missing-book" "${chapter_fonts[@]}" 2>"$scratch/error"; then
+  echo 'Expected a missing second table part to fail' >&2
+  exit 1
+else
+  test "$?" -eq 3
+fi
+grep -Fq 'tables/b2.jpg' "$scratch/error"
+test ! -e "$scratch/chapter-missing-book"
+
+if "${cli[@]}" edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --book-dir "$scratch/chapter-budget-book" \
+  --max-output-bytes 1000 "${chapter_fonts[@]}" 2>"$scratch/error"; then
+  echo 'Expected chapter book output budget to fail' >&2
+  exit 1
+else
+  test "$?" -eq 4
+fi
+grep -Fq -- '--max-output-bytes' "$scratch/error"
+test ! -e "$scratch/chapter-budget-book"
+
+before=$(book_snapshot "$scratch/chapter-book")
+if "${cli[@]}" "${chapter_book[@]}" 2>"$scratch/error"; then
+  echo 'Expected chapter book mode to protect its existing directory' >&2
+  exit 1
+else
+  test "$?" -eq 5
+fi
+grep -Fq 'already exists' "$scratch/error"
+test "$(book_snapshot "$scratch/chapter-book")" = "$before"
+
 python3 scripts/check-project.py

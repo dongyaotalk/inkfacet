@@ -1,6 +1,6 @@
-# 章节 HTML 输入提案夹具（尚未支持）
+# 章节 HTML/JSON 输入夹具（T40 CLI 交付）
 
-本目录是 [决策 0022](../../../docs/decisions/0022-chapter-input.md) 的提案夹具，不是已经开放的输入格式。当前 `inkfacet edition` 仍只接受显式 ID 的 Markdown；用旧 CLI 把这里的 `chapter.html`、`chapter.json` 或 `multiline.txt` 作为输入执行 `edition … --book-dir NEWDIR`，退出码为 3，且不会创建 `NEWDIR`。在 T33–T40 实现并更新公开说明前，根目录 README 和 CLI `--help` 不会宣称支持新格式。
+本目录是 [决策 0022](../../../docs/decisions/0022-chapter-input.md) 的夹具，T40 已通过 `inkfacet edition` 接入三端交付。`--input-format` 接受 `markdown`（默认）、`chapter-html` 与 `chapter-json`；本目录三个载体分别验证严格 HTML、严格 JSON 与仅在 `Data.Data.Content` 内允许裸 LF/CRLF 的兼容 JSON（必须显式 `--allow-content-newlines`）。章节模式要求成对 `--font-dir examples/chapter --body-font "InkFacet Chapter"`；默认图片根为输入文件父目录，也可用 `--assets-dir DIR` 指定受控目录。默认不猜测输入格式，也不在解析失败后自动换通道；参数冲突退出 2，输入/资源/编译/页数/导入错误退出 3，绘制与输出预算退出 4，目标与文件系统发布错误退出 5。输入缺第二片或任何失败都不会创建成品。
 
 ## 来源与许可
 
@@ -33,20 +33,95 @@
 
 固定结构真值：层级 `1/2/2/3/3/3/2`，父索引 `null/0/0/2/2/2/0`，段落分布 `1/4/3/6/6/4/5`（29 段），3 个图组（`06`、`024`、`91`）分片 `1/2/1`（4 张图），3 个非空表题与 3 个空 `<h4 …/>` 占位成对（共 6 个 `h4`），7 个节键加 32 个块键共 39 个逻辑锚点。键保留前导零，`07` 与 `7` 是不同段落；重复句 `先记下读数，再复核一次。` 恰出现两次（段落 `026`、`15`）；实体 `&amp;` 与 `&#x5F26;` 各解码一次；行内英文 `chord`、`span`、`check` 与中文标点 `，。、？` 保留。每张图都满足 `src=""` 且 `data-src` 有效；`display`/`placement` 覆盖同时空、仅 `display` 空、仅 `placement` 空、两者都省略四种写法，`anchor` 始终出现且只允许为空。
 
-## 基线证据与离线对照
+## 当前重现命令（T40）
 
-当前基线（`origin/main` 提交 `bb307967c1163da08b427f14d348017f3bc637ec`，固定工具链 `rustc/cargo 1.100.1`）：
+以下命令都使用全新的输出目录；`target/t40-*` 是项目忽略的临时输出路径。先创建一个新目录（若已存在请换新路径，CLI 会以退出 5 保护已有目标）：
 
 ```sh
-cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.html --book-dir target/chapter-html/out-html
-cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json --book-dir target/chapter-html/out-json
+mkdir -p target/t40-single
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --html target/t40-single/chapter.html \
+  --png target/t40-single/chapter.png --epub target/t40-single/chapter.epub \
+  --epub-id urn:inkfacet:chapter-demo --epub-language zh-CN \
+  --epub-modified 2026-01-01T00:00:00Z --columns 1 --scale 1.25 --web-scale 1.5 \
+  --font-dir examples/chapter --body-font "InkFacet Chapter"
+python3 scripts/check-epub.py target/t40-single/chapter.epub
 ```
 
-两者都以退出码 3 失败且不创建目标目录，错误均为 ``document content must start with a `## Title {#id}` section``（`chapter.html` 的字节范围为 `0..46`，`chapter.json` 为 `0..5650`）。`multiline.txt` 同样退出 3（`0..177`）。这是旧 CLI 的现状记录，不会被测试固定为永久负例。
+严格与兼容三载体分别运行，再逐字节比较 HTML、PNG 与 EPUB：
+
+```sh
+mkdir -p target/t40-carriers
+for pair in "chapter-html chapter.html html" "chapter-json chapter.json json" \
+  "chapter-json multiline.txt compat"; do
+  set -- $pair
+  extra=()
+  if [ "$3" = compat ]; then extra=(--allow-content-newlines); fi
+  cargo run --locked --quiet -- edition "examples/edition/chapter-html/$2" \
+    --input-format "$1" --html "target/t40-carriers/$3.html" \
+    --png "target/t40-carriers/$3.png" --epub "target/t40-carriers/$3.epub" \
+    --epub-id urn:inkfacet:chapter-demo --epub-language zh-CN \
+    --epub-modified 2026-01-01T00:00:00Z --columns 1 --scale 1.25 --web-scale 1.5 \
+    --font-dir examples/chapter --body-font "InkFacet Chapter" "${extra[@]}"
+done
+cmp target/t40-carriers/html.html target/t40-carriers/json.html
+cmp target/t40-carriers/json.html target/t40-carriers/compat.html
+cmp target/t40-carriers/json.png target/t40-carriers/compat.png
+cmp target/t40-carriers/json.epub target/t40-carriers/compat.epub
+python3 scripts/check-epub.py target/t40-carriers/compat.epub
+```
+
+整篇模式（单栏 1.25× 与双栏 2× 各用一个新目录；默认最终写入 `manifest.tsv`，并把 `publication.epub` 记录在其中）：
+
+```sh
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --book-dir target/t40-book-c1-s125 \
+  --columns 1 --scale 1.25 --epub publication.epub \
+  --epub-id urn:inkfacet:chapter-demo --epub-language zh-CN \
+  --epub-modified 2026-01-01T00:00:00Z \
+  --font-dir examples/chapter --body-font "InkFacet Chapter"
+python3 scripts/check-epub.py target/t40-book-c1-s125/publication.epub
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --book-dir target/t40-book-c2-s2 \
+  --columns 2 --scale 2 --epub publication.epub \
+  --epub-id urn:inkfacet:chapter-demo --epub-language zh-CN \
+  --epub-modified 2026-01-01T00:00:00Z \
+  --font-dir examples/chapter --body-font "InkFacet Chapter"
+python3 scripts/check-epub.py target/t40-book-c2-s2/publication.epub
+```
+
+四种错误码的最小复现（均不得留下新成品）：
+
+```sh
+# 2：参数冲突（chapter-html 混用仅限 chapter-json 的兼容标志）
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.html \
+  --input-format chapter-html --allow-content-newlines \
+  --font-dir examples/chapter --body-font "InkFacet Chapter" \
+  --html target/reject2.html --png target/reject2.png
+# 3：严格 JSON 拒绝 Content 裸换行，或缺失第二片 tables/b2.jpg
+cargo run --locked --quiet -- edition examples/edition/chapter-html/multiline.txt \
+  --input-format chapter-json \
+  --font-dir examples/chapter --body-font "InkFacet Chapter" \
+  --html target/reject3.html --png target/reject3.png
+# 4：输出预算不足
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --book-dir target/reject4-book --max-output-bytes 1000 \
+  --font-dir examples/chapter --body-font "InkFacet Chapter"
+# 5：目标已存在（把上一节 t40-book-c2-s2 换成真实存在的目录路径）
+cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json \
+  --input-format chapter-json --book-dir target/t40-book-c2-s2 \
+  --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+缺第二片时把 `tables/a.png`、`tables/b1.jpg`、`tables/c.png` 复制到新目录并传入 `--assets-dir DIR`，在退出 3 前不会创建单页或整篇目标。
+
+## 历史提案基线
+
+T32 提案时（当时 `origin/main` 提交 `bb307967c1163da08b427f14d348017f3bc637ec`，固定工具链 `rustc/cargo 1.100.1`）旧 `inkfacet edition` 只接受 Markdown，把本目录三个载体作为输入执行 `--book-dir` 都会退出 3 且不创建目标目录，错误为 ``document content must start with a `## Title {#id}` section``。T33–T40 已依次完成受限封套、模型、HTML 读取、受控资源、inspect、三个发射器和本章 CLI 交付；以上旧结果仅作为历史基线保留，不再是当前行为。
 
 离线 DOMParser 最小对照（Chromium 161.0.8219.4、WebKit 27.2）证明 `<h4 class="figure tc"/>` 在 HTML5 中不会自闭合：其后的 `<img>` 成为空 `h4` 的子节点，`div.children` 只有 `H4,H4`；写成显式 `<h4 …></h4>` 时 `div.children` 为 `H4,H4,IMG`。因此输入规则按标记边界把空 `h4` 占位结束在自身，后续图片仍归图组所有，不能直接套用浏览器 DOM。
 
-负例所需的缺失资源（删去 `tables/b2.jpg`）和损坏资源（截断 PNG）只在 [脚本测试](../../../scripts/tests/test_chapter_fixture.py) 的临时目录里构造，不提交。
+负例所需的缺失资源（删去 `tables/b2.jpg`）和损坏资源（截断 PNG）只在 [脚本测试](../../../scripts/tests/test_chapter_fixture.py) 与 `scripts/check.sh` 的临时目录里构造，不提交。
 
 ## 文件摘要与检查
 
@@ -67,7 +142,8 @@ cargo run --locked --quiet -- edition examples/edition/chapter-html/chapter.json
 
 ```sh
 python3 -m unittest discover -s scripts/tests -p test_chapter_fixture.py
+cargo test --locked -p inkfacet-cli --test chapter
 python3 scripts/check-project.py
 ```
 
-测试使用 Python 标准库，覆盖字体 `cmap`、三载体解码一致、严格/兼容换行、正文外裸换行拒绝、省略/只允许空值规则、前导零键、重复句与中英文标点、PNG/JPEG 结构与像素判序、缺失续片与损坏资源临时目录，以及 `check-project.py` 中的摘要。
+测试使用 Python 标准库与 CLI 集成测试，覆盖字体 `cmap`、三载体解码一致、严格/兼容换行、正文外裸换行拒绝、省略/只允许空值规则、前导零键、重复句与中英文标点、PNG/JPEG 结构与像素判序、缺失续片与损坏资源临时目录、单页与整篇单双栏/双倍率对齐、四种退出码、受保护目标与回滚，以及 `check-project.py` 中的摘要。
