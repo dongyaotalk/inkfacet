@@ -7,7 +7,10 @@
 //! range, then falls back to quote plus context and reports ambiguity instead of
 //! silently choosing the first match.
 
-use crate::{Block, ContentId, Document, Inline, LayoutProfile, SourceSpan, Theme};
+use crate::{
+    Block, ChapterDocument, ChapterNodeKind, ContentId, Document, Inline, LayoutProfile,
+    SourceSpan, Theme,
+};
 use std::fmt;
 
 /// Which target edition produced a layout map.
@@ -103,6 +106,60 @@ impl LayoutMap {
             nodes,
         }
     }
+
+    /// Build one layout node per semantic chapter node.
+    ///
+    /// Sections, paragraphs and image-table groups are represented once each;
+    /// an image table uses the existing [`NodeKind::Figure`] role and one
+    /// anchor, while its parts do not create layout nodes. `source_span` is
+    /// the source-fragment range, `text` is visible logical text (section
+    /// title, paragraph text or table caption) and page locations remain empty
+    /// until attached by the caller.
+    pub fn from_chapter(
+        chapter: &ChapterDocument,
+        edition: EditionKind,
+        theme: &Theme,
+        profile: LayoutProfile,
+    ) -> Self {
+        let mut nodes = Vec::new();
+        for node in chapter.walk() {
+            let (kind, text) = match node.kind() {
+                ChapterNodeKind::Section => (NodeKind::Section, node.section().title().to_string()),
+                ChapterNodeKind::Paragraph => {
+                    let paragraph = node
+                        .as_paragraph()
+                        .expect("paragraph kind always carries a paragraph");
+                    (NodeKind::Paragraph, paragraph.logical_text().text)
+                }
+                ChapterNodeKind::ImageTable => {
+                    let table = node
+                        .as_image_table()
+                        .expect("image table kind always carries a table");
+                    (NodeKind::Figure, table.caption().to_string())
+                }
+            };
+            let id = node.id().clone();
+            let anchor = if edition == EditionKind::Epub3 {
+                format!("EPUB/content.xhtml#{id}")
+            } else {
+                id.to_string()
+            };
+            nodes.push(LayoutNode {
+                id,
+                kind,
+                source_span: node.span(),
+                anchor,
+                text,
+                page_location: None,
+            });
+        }
+        Self {
+            edition,
+            theme: theme.clone(),
+            profile,
+            nodes,
+        }
+    }
 }
 
 pub(crate) fn content_nodes(document: &Document) -> Vec<LayoutNode> {
@@ -175,8 +232,26 @@ fn display(inline: &Inline) -> (&str, PartKind) {
         Inline::Math { alt, .. } => (alt, PartKind::Math),
     }
 }
-fn inline_text(content: &[Inline]) -> String {
+pub(crate) fn inline_text(content: &[Inline]) -> String {
     content.iter().map(|i| display(i).0).collect()
+}
+
+/// Build visible logical text and its per-inline byte ranges.
+pub(crate) fn logical_text_from_inlines(content: &[Inline]) -> LogicalText {
+    let mut text = String::new();
+    let mut parts = Vec::new();
+    for inline in content {
+        let (s, kind) = display(inline);
+        let start = text.len();
+        text.push_str(s);
+        if !s.is_empty() {
+            parts.push(LogicalPart {
+                range: TextRange::new(start, text.len()),
+                kind,
+            });
+        }
+    }
+    LogicalText { text, parts }
 }
 
 impl Document {
@@ -191,20 +266,7 @@ impl Document {
                 Block::Note(p) if p.id.as_str() == node_id => Some(&p.content),
                 _ => None,
             })?;
-        let mut text = String::new();
-        let mut parts = Vec::new();
-        for inline in content {
-            let (s, kind) = display(inline);
-            let start = text.len();
-            text.push_str(s);
-            if !s.is_empty() {
-                parts.push(LogicalPart {
-                    range: TextRange::new(start, text.len()),
-                    kind,
-                });
-            }
-        }
-        Some(LogicalText { text, parts })
+        Some(logical_text_from_inlines(content))
     }
 }
 
@@ -271,18 +333,18 @@ impl Bookmark {
             .into_iter()
             .find(|n| n.id.as_str() == node_id)
             .ok_or(RangeError::Missing)?;
-        let quote = node
-            .text
-            .get(range.start..range.end)
-            .filter(|s| !s.is_empty())
-            .ok_or(RangeError::InvalidRange)?;
-        Ok(Self {
-            node_id: node.id,
-            quote: quote.into(),
-            range,
-            prefix: context_before(&node.text, range.start),
-            suffix: context_after(&node.text, range.end),
-        })
+        bookmark_from_range(node.id, &node.text, range)
+    }
+
+    /// Capture the selected logical-byte range inside a chapter node.
+    pub fn from_chapter_range(
+        chapter: &ChapterDocument,
+        node_id: &str,
+        range: TextRange,
+    ) -> Result<Self, RangeError> {
+        let node = chapter.node(node_id).ok_or(RangeError::Missing)?;
+        let logical = chapter.logical_text(node_id).ok_or(RangeError::Missing)?;
+        bookmark_from_range(node.id().clone(), &logical.text, range)
     }
 
     /// Supply the saved and current (resource, logical revision) keys.
@@ -356,31 +418,76 @@ impl Bookmark {
                 id: node_id.to_string(),
             });
         };
-        if quote.is_empty() {
-            return Err(LocateError::QuoteNotFound {
-                node_id: node.id.clone(),
-                quote: quote.to_string(),
-            });
-        }
-        let Some(start) = node.text.find(quote) else {
-            return Err(LocateError::QuoteNotFound {
-                node_id: node.id.clone(),
-                quote: quote.to_string(),
+        bookmark_from_quote(node.id.clone(), &node.text, quote)
+    }
+
+    /// Save a bookmark for the first occurrence of `quote` in a chapter node.
+    pub fn from_chapter_document(
+        chapter: &ChapterDocument,
+        node_id: &str,
+        quote: &str,
+    ) -> Result<Self, LocateError> {
+        let Some(node) = chapter.node(node_id) else {
+            return Err(LocateError::UnknownNode {
+                id: node_id.to_string(),
             });
         };
-        let end = start + quote.len();
-        Ok(Self {
-            node_id: node.id.clone(),
-            quote: quote.to_string(),
-            range: TextRange::new(start, end),
-            prefix: context_before(&node.text, start),
-            suffix: context_after(&node.text, end),
-        })
+        let Some(logical) = chapter.logical_text(node_id) else {
+            return Err(LocateError::UnknownNode {
+                id: node_id.to_string(),
+            });
+        };
+        bookmark_from_quote(node.id().clone(), &logical.text, quote)
     }
 
     pub fn resolve(&self, map: &LayoutMap) -> Result<Located, LocateError> {
         resolve(self, map)
     }
+}
+
+fn bookmark_from_range(
+    node_id: ContentId,
+    text: &str,
+    range: TextRange,
+) -> Result<Bookmark, RangeError> {
+    let quote = text
+        .get(range.start..range.end)
+        .filter(|slice| !slice.is_empty())
+        .ok_or(RangeError::InvalidRange)?;
+    Ok(Bookmark {
+        node_id,
+        quote: quote.into(),
+        range,
+        prefix: context_before(text, range.start),
+        suffix: context_after(text, range.end),
+    })
+}
+
+fn bookmark_from_quote(
+    node_id: ContentId,
+    text: &str,
+    quote: &str,
+) -> Result<Bookmark, LocateError> {
+    if quote.is_empty() {
+        return Err(LocateError::QuoteNotFound {
+            node_id,
+            quote: quote.to_string(),
+        });
+    }
+    let Some(start) = text.find(quote) else {
+        return Err(LocateError::QuoteNotFound {
+            node_id,
+            quote: quote.to_string(),
+        });
+    };
+    let end = start + quote.len();
+    Ok(Bookmark {
+        node_id,
+        quote: quote.to_string(),
+        range: TextRange::new(start, end),
+        prefix: context_before(text, start),
+        suffix: context_after(text, end),
+    })
 }
 
 fn context_before(text: &str, at: usize) -> String {
