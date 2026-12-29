@@ -26,7 +26,7 @@
 - **在明确子集内忠实重绘 Typst 页面。** 可信本地 Typst 工程被编译并导入为真实定位文字、原生公式、实色路径、有界虚线/点线描边、解析线性/径向形状填充、变换、裁剪、透明 PNG 和无 ICC 静态 JPEG，然后直接渲染成 PNG，不需要中间 PDF。
 - **从一份受限中文源生成三种交付格式。** `inkfacet edition` 默认把一份带显式 ID 的 Markdown，或在显式指定 `--input-format chapter-html|chapter-json` 时把一份已验证的章节 HTML/JSON 解析为共享内容树，并导出纸面 Typst 版（PNG）、可离线阅读的语义 HTML 版（包含 MathML 或内嵌章节插图）以及可选的、复用同一组已校验资源的确定性可重排 EPUB 3.3 包。切换栏数或 Web 字号不会加载另一份源文档。
 - **带明确预算的整篇发布。** 单次编译的 `--book-dir` 导出在页数和累计字节限制内写入 HTML 索引、固定宽度页面 PNG、可选的 `publication.epub` 与最后发布的完成清单；输入、资源、像素和工作缓冲区预算在工作扩张前检查。
-- **阅读文字交互。** 物理页暴露经过验证的字形簇，支持字面量查找、有界命中跳转、点选与矩形选区、几何诊断，以及内容级书签；书签在纸面版式与 Web 字号变化后仍能恢复，而不会无声跳到相似句子。
+- **阅读文字交互。** 物理页暴露经过验证的字形簇，支持字面量查找、有界命中跳转、点选与矩形选区、几何诊断，以及内容级书签；书签在纸面版式与 Web 字号变化后仍能恢复，而不会无声跳到相似句子。桌面示例还能把已验证的段落选区显式保存为有界本地阅读位置，并在列切换或重启后经唯一严格解析恢复，歧义、缺证或资源不符时不跳转。
 
 ### 把 Typst 页面直接画成 PNG
 
@@ -182,7 +182,7 @@ target/mobile-venv/bin/python scripts/check-mobile.py
 
 ### 启动可选的桌面阅读器
 
-[独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。桌面窗口还提供固定的 **Bridge editions** 演示，只读取编译时嵌入的无图桥课：在单栏/双栏两种纸面版式（五页/四页）间切换，用严格范围书签恢复同一引文并查看投影后的真实页面几何，选择 100%/150%/200% 离线 Web 字号，并在明确操作后把预算受控的新 HTML 文件导出、复制本地路径或交给默认浏览器（均不经过 shell）。固定桥课入口仍只接受内置无图夹具；可信本地章节 HTML/JSON 与受限 Markdown（例如带图片和显式静态字体的 `chapter.json`、`chord-note.md`）则通过可选 `desktop` 构建的同一入口及与 CLI 共享的准备库打开。其 **Local** 页签提供真实目录树跳转、复用已检查图片快照的单双栏切换及失败时保留旧布局、不重编纸面的 Web 100/150/200%、带文件身份校验的显式离线 HTML 导出与复制路径/浏览器交接、旧帧/文字索引/选区失效、四类内存上界以及显式中文 UI 字体诊断。旧 `.typ` 路径保持不变。
+[独立 Rust 示例](examples/viewer/README.md)用同一套 CPU 渲染器提供两种模式。第一条命令无需窗口，逐页输出五页课文的十次视口统计。第二条命令在原生 egui 窗口打开课文。翻到第 4 页，试试 125% 和 200%，拖动后在指针处缩放，再切换到“圆与弦”查看图示。Glow 负责呈现像素，CLI 不依赖窗口库。使用 Find 查找文字，按 Back hit / Next hit 跳转；切换 Text 或 Box 可选取已验证字形簇，按 Copy 显式复制。Geometry 仅显示诊断叠层，不提供 OCR。桌面窗口还提供固定的 **Bridge editions** 演示，只读取编译时嵌入的无图桥课：在单栏/双栏两种纸面版式（五页/四页）间切换，用严格范围书签恢复同一引文并查看投影后的真实页面几何，选择 100%/150%/200% 离线 Web 字号，并在明确操作后把预算受控的新 HTML 文件导出、复制本地路径或交给默认浏览器（均不经过 shell）。固定桥课入口仍只接受内置无图夹具；可信本地章节 HTML/JSON 与受限 Markdown（例如带图片和显式静态字体的 `chapter.json`、`chord-note.md`）则通过可选 `desktop` 构建的同一入口及与 CLI 共享的准备库打开。其 **Local** 页签提供真实目录树跳转、复用已检查图片快照的单双栏切换及失败时保留旧布局、不重编纸面的 Web 100/150/200%、带文件身份校验的显式离线 HTML 导出与复制路径/浏览器交接、旧帧/文字索引/选区失效、四类内存上界以及显式中文 UI 字体诊断。**Bridge** 与 **Local** 页签还提供显式的 **Location path**、**Save location** 与 **Load location** 控件，用于保存一个经过核验的单页段落选区；记录为带版本、上限 64 KiB、不保存页面几何的本地 JSON 文件，列切换或重启恢复时必须通过唯一严格解析与精确投影，陈旧、缺失、歧义、资源不符或不支持的选区均报告原因且不跳转。位置文件只留在本地、仅在明确操作时读写，并提示摘录和上下文可能含敏感文字。旧 `.typ` 路径保持不变。
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path examples/viewer/Cargo.toml -- --headless
@@ -218,7 +218,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 | 在 Rust 里导入 Typst 整页 | [编译](crates/import-typst/src/lib.rs)可信工程，按从 1 开始的物理页序号调用 [Document::import](crates/import-typst/src/import.rs)。[完整样例](examples/chord.typ)包含原生公式、矢量路径和透明 PNG。`Document::label_positions()` 以纯数据提供 1 起始物理页码和页内左上坐标，供内容锚点附加位置。 |
 | 查看物理页文字 | `Document::page_size_pt(n)` 只读页尺寸。`Document::page_text(n)` 返回[独立持有的文字与字形簇](docs/decisions/0017-page-text-index.md)，包含选择带四角、可选墨迹界和标签证据。使用前检查 `coverage()` 和各段连接类型。页内字节范围只适用于该次排版。 |
 | 逐字定位与复制 | [页面查询](crates/import-typst/src/text_query.rs)按完整字形簇返回选区和四角。调用 `PageText::search`、`hit_test`、`select_rect` 和 `select_between`。全文查询 `Document::search` 逐页匹配字面量，需检查续查游标和覆盖缺口。单次命中限同一物理页。 |
-| 保存范围书签 | 用 `Bookmark::from_range` 和 `resolve_strict` 按稳定 ID、资源和修订恢复书签。标记段落使用 `emit_typst_indexed`，先[核对整段文字](crates/content/tests/text_locations.rs)再绘制高亮。行内数学的可访问名称只能整体定位。 |
+| 保存范围书签 | 用 `Bookmark::from_range` 和 `resolve_strict` 按稳定 ID、资源和修订恢复书签。标记段落使用 `emit_typst_indexed`，先[核对整段文字](crates/content/tests/text_locations.rs)再绘制高亮。`LayoutMap::logical_text` 与 `Bookmark::from_layout_range` 暴露经验证的布局范围，可选阅读器通过显式本地 **Save location**/**Load location** 控件保存一个已核验段落选区为有界本地 JSON 记录，恢复时要求唯一严格解析与精确投影，不提供 OCR 或外部阅读器同步。行内数学的可访问名称只能整体定位。 |
 | 用 `inkfacet-content` 生成纸面、Web 与 EPUB 版式 | 解析带显式 ID 的[受限中文文档](crates/content/src/lib.rs)，块公式与[行内公式](docs/decisions/0016-inline-math.md)都解析为有界 AST 并保留优先级所需的可见括号。以目标专用转义导出纸面 Typst、语义 HTML 或确定性的 [EPUB 3.3 包](docs/decisions/0019-epub3-edition.md)，可通过 `LayoutMap` 附加来自 Typst 导入层的纯数据 `PageLocation` 锚点，再在单双栏、字号、版式和段落插入变化后恢复[书签](crates/content/src/locator.rs)。定位停留在内容层，浏览器排版与 EPUB 阅读仍不属于该 crate。 |
 | 验证移动端版式 | 在可选 Playwright 环境中运行 [check-mobile.py](scripts/check-mobile.py)，用 Chromium 和 WebKit 测量 320～430 CSS 像素、100%/150%/200% 网页字号下的版式；见[移动端浏览器验证](docs/mobile-validation.md)。 |
 | 在 Rust 中读取章节输入 | 尚未发布的 [inkfacet-edition-input](crates/edition-input/src/lib.rs) 提供 `decode`/`decode_with_limits`、`parse_chapter`/`parse_chapter_with_limits`（支持 `InputFormat::JsonStrict`、`InputFormat::JsonContentNewlines` 和 `InputFormat::HtmlFragment`），以及用于受控根静态 PNG/JPEG 快照、预算和显式静态字体 `cmap` 预检的 `load_chapter_file`、`AssetLoader` 与 `check_font_coverage`。默认限制包括源 64 MiB、解码正文 16 MiB、跨度映射 32 MiB、JSON 深度 32 以及 HTML 深度 16、词法与文本预算；重复键、未知可见元素、不安全标记、有歧义的图像源、软链接、媒体类型不符与超预算资源会被拒绝，类型化错误只报告原因和跨度而不回显输入。`inkfacet inspect` 暴露只读检查；`inkfacet-content` 的 `emit_chapter_html`、`emit_chapter_typst` 与 `emit_chapter_epub` 使用 `ChapterDocument` 与调用方校验的值；`inkfacet edition --input-format chapter-html|chapter-json` 复用这些宿主辅助与一组已校验资源快照交付 HTML、PNG 与 EPUB。 |

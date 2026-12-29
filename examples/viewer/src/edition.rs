@@ -221,6 +221,10 @@ pub struct PreparedEdition {
 }
 
 impl PreparedEdition {
+    pub(crate) fn page_texts(&self) -> &[PageText] {
+        &self.page_texts
+    }
+
     pub fn project(&self) -> Project {
         Project::generated(self.file.clone(), Some(self.font_dir.clone()))
     }

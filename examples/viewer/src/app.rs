@@ -3,11 +3,13 @@ use crate::{
     Measurement, VIEW_PIXELS, chapter,
     edition::{Columns, DEFAULT_QUOTE, EditionShowcase, ExportedHtml, WebScale},
     host::{Host, Key, Project},
-    project::{LocalEdition, LocalEditionOptions, MemoryReport},
+    location::{self, LocationError, LocationIdentity, ReadingLocation, ResolvedLocation},
+    project::{LocalEdition, LocalEditionOptions, MemoryReport, PreparedLocalLayout},
     texture::{MAX_PIXELS, Texture},
     viewport::{Camera, Viewport},
 };
 use eframe::egui::{self, Button, Color32, Context, FontId, Rect, RichText, Ui, pos2, vec2};
+use inkfacet_import_typst::PageText;
 use std::{path::Path, time::Instant};
 
 const TEAL: Color32 = Color32::from_rgb(0, 102, 99);
@@ -18,10 +20,14 @@ const CHORD: &str = "圆与弦";
 const EDITION: &str = "Bridge editions";
 const MARGIN: f64 = 20.;
 
+type AnchorJump = (usize, (f32, f32));
+
 enum EditionAction {
     Columns(Columns),
     WebScale(WebScale),
     Relocate,
+    SaveLocation,
+    LoadLocation,
     Export,
     CopyPath,
     OpenBrowser,
@@ -31,6 +37,8 @@ enum LocalAction {
     Columns(Columns),
     WebScale(WebScale),
     Jump(usize),
+    SaveLocation,
+    LoadLocation,
     Export,
     CopyPath,
     OpenBrowser,
@@ -47,6 +55,17 @@ fn queue_copy_path(ctx: &Context, export: &ExportedHtml) -> Result<(), String> {
     }
     ctx.copy_text(export.copy_text());
     Ok(())
+}
+
+fn local_page_texts(prepared: &PreparedLocalLayout) -> Result<Vec<PageText>, LocationError> {
+    (1..=prepared.pages)
+        .map(|physical| {
+            prepared
+                .document
+                .page_text(physical)
+                .map_err(|_| LocationError::Unavailable)
+        })
+        .collect()
 }
 
 fn configure(ctx: &Context) {
@@ -161,6 +180,12 @@ struct Reader {
     document_title: String,
     ui_font_error: Option<String>,
     export_path: String,
+    bridge_location_path: String,
+    local_location_path: String,
+    reading_location: Option<ReadingLocation>,
+    resolved_location: Option<ResolvedLocation>,
+    location_error: Option<String>,
+    location_message: String,
     ui_message: String,
     launch: Instant,
     measure: Option<Measurement>,
@@ -231,6 +256,12 @@ impl Reader {
             document_title,
             ui_font_error,
             export_path: "target/bridge-edition.html".to_string(),
+            bridge_location_path: "target/bridge-location.json".to_string(),
+            local_location_path: "target/local-location.json".to_string(),
+            reading_location: None,
+            resolved_location: None,
+            location_error: None,
+            location_message: String::new(),
             ui_message,
             launch,
             measure: timing.then(Measurement::default),
@@ -252,7 +283,15 @@ impl Reader {
         self.camera.offset = [MARGIN; 2];
     }
 
+    fn clear_reading_location(&mut self) {
+        self.reading_location = None;
+        self.resolved_location = None;
+        self.location_error = None;
+        self.location_message.clear();
+    }
+
     fn select(&mut self, name: &'static str) {
+        self.clear_reading_location();
         if self.title == EDITION
             && name != EDITION
             && let Some(edition) = self.edition.as_mut()
@@ -359,6 +398,160 @@ impl Reader {
         }
     }
 
+    fn capture_current_selection(
+        &self,
+    ) -> Result<(ReadingLocation, ResolvedLocation), LocationError> {
+        let selection = self.text.selection().ok_or(LocationError::NoSelection)?;
+        match self.title {
+            EDITION => {
+                let edition = self.edition.as_ref().ok_or(LocationError::StaleSelection)?;
+                let prepared = edition.prepared().ok_or(LocationError::StaleSelection)?;
+                let identity =
+                    LocationIdentity::from_pair(prepared.revision.0, prepared.revision.1);
+                let captured = location::capture_selection(
+                    &prepared.layout,
+                    prepared.page_texts(),
+                    prepared.revision,
+                    &identity,
+                    selection,
+                )?;
+                Ok((captured.location, captured.resolved))
+            }
+            "Local" => {
+                let edition = self
+                    .local_edition
+                    .as_ref()
+                    .ok_or(LocationError::StaleSelection)?;
+                let prepared = edition.prepared();
+                let pages = local_page_texts(prepared.as_ref())?;
+                let identity = location::local_identity(&prepared.layout);
+                let captured = location::capture_selection(
+                    &prepared.layout,
+                    &pages,
+                    prepared.revision,
+                    &identity,
+                    selection,
+                )?;
+                Ok((captured.location, captured.resolved))
+            }
+            _ => Err(LocationError::UnsupportedMode),
+        }
+    }
+
+    fn resolve_saved_location(
+        &self,
+        saved: &ReadingLocation,
+    ) -> Result<ResolvedLocation, LocationError> {
+        match self.title {
+            EDITION => {
+                let edition = self.edition.as_ref().ok_or(LocationError::StaleSelection)?;
+                let prepared = edition.prepared().ok_or(LocationError::StaleSelection)?;
+                let identity =
+                    LocationIdentity::from_pair(prepared.revision.0, prepared.revision.1);
+                location::resolve(
+                    &prepared.layout,
+                    prepared.page_texts(),
+                    prepared.revision,
+                    &identity,
+                    saved,
+                )
+            }
+            "Local" => {
+                let edition = self
+                    .local_edition
+                    .as_ref()
+                    .ok_or(LocationError::StaleSelection)?;
+                let prepared = edition.prepared();
+                let pages = local_page_texts(prepared.as_ref())?;
+                let identity = location::local_identity(&prepared.layout);
+                location::resolve(
+                    &prepared.layout,
+                    &pages,
+                    prepared.revision,
+                    &identity,
+                    saved,
+                )
+            }
+            _ => Err(LocationError::UnsupportedMode),
+        }
+    }
+
+    fn save_reading_location(&mut self, path: &Path) {
+        self.resolved_location = None;
+        self.location_error = None;
+        match self.capture_current_selection() {
+            Ok((location, resolved)) => match location::save_location(path, &location) {
+                Ok(bytes) => {
+                    let summary = resolved.summary();
+                    self.reading_location = Some(location);
+                    self.resolved_location = Some(resolved);
+                    self.location_message = format!(
+                        "Saved verified location {summary} ({bytes} B); file contains excerpt and context that may be sensitive"
+                    );
+                }
+                Err(error) => {
+                    self.reading_location = None;
+                    self.location_message = format!("Location not saved: {error}");
+                    self.location_error = Some(self.location_message.clone());
+                }
+            },
+            Err(error) => {
+                self.reading_location = None;
+                self.location_message = format!("Selection not saved: {error}");
+                self.location_error = Some(self.location_message.clone());
+            }
+        }
+    }
+
+    fn load_reading_location(&mut self, path: &Path) {
+        self.reading_location = None;
+        self.resolved_location = None;
+        self.location_error = None;
+        let saved = match location::load_location(path) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.location_message = format!("Location not restored: {error}; no jump");
+                self.location_error = Some(self.location_message.clone());
+                return;
+            }
+        };
+        match self.resolve_saved_location(&saved) {
+            Ok(resolved) => {
+                let summary = resolved.summary();
+                let (page, point) = (resolved.page, resolved.point);
+                self.reading_location = Some(saved);
+                self.resolved_location = Some(resolved);
+                self.location_message = format!("Restored verified location {summary}");
+                self.jump_to_anchor(page, point);
+            }
+            Err(error) => {
+                self.location_message = format!("Location not restored: {error}; no jump");
+                self.location_error = Some(self.location_message.clone());
+            }
+        }
+    }
+
+    fn relocate_reading_location(&mut self) -> Option<Result<AnchorJump, LocationError>> {
+        let saved = self.reading_location.clone()?;
+        match self.resolve_saved_location(&saved) {
+            Ok(resolved) => {
+                let page = resolved.page;
+                let point = resolved.point;
+                let summary = resolved.summary();
+                self.resolved_location = Some(resolved);
+                self.location_error = None;
+                self.location_message = format!("Re-resolved location {summary}");
+                Some(Ok((page, point)))
+            }
+            Err(error) => {
+                self.resolved_location = None;
+                self.location_message = format!("Location not restored: {error}; no jump");
+                self.location_error = Some(self.location_message.clone());
+                Some(Err(error))
+            }
+        }
+    }
+
     fn jump_to_anchor(&mut self, page: usize, point: (f32, f32)) {
         if page == 0 {
             return;
@@ -405,7 +598,24 @@ impl Reader {
                 self.center = true;
                 self.camera.offset = [MARGIN; 2];
                 self.project = project;
-                self.ui_message = message;
+                self.ui_message = message.clone();
+                self.resolved_location = None;
+                if self.reading_location.is_some() {
+                    match self.relocate_reading_location() {
+                        Some(Ok((page, point))) => {
+                            let location_message = self.location_message.clone();
+                            self.ui_message = format!("{message}; {location_message}");
+                            self.jump_to_anchor(page, point);
+                        }
+                        Some(Err(error)) => {
+                            self.ui_message = format!("{message}; location: {error}; no jump");
+                            self.resolved_location = None;
+                            self.page(0);
+                        }
+                        None => {}
+                    }
+                    return;
+                }
                 if let Some(anchor) = anchor {
                     self.jump_to_anchor(anchor.page, anchor.point);
                 } else {
@@ -554,7 +764,23 @@ impl Reader {
                 self.camera.offset = [MARGIN; 2];
                 self.project = project;
                 self.local_error = None;
-                self.ui_message = message;
+                self.ui_message = message.clone();
+                self.resolved_location = None;
+                if self.reading_location.is_some() {
+                    match self.relocate_reading_location() {
+                        Some(Ok((page, point))) => {
+                            let location_message = self.location_message.clone();
+                            self.ui_message = format!("{message}; {location_message}");
+                            self.jump_to_anchor(page, point);
+                        }
+                        Some(Err(error)) => {
+                            self.ui_message = format!("{message}; location: {error}; no jump");
+                            self.resolved_location = None;
+                            self.page(0);
+                        }
+                        None => {}
+                    }
+                }
             }
             Err(error) => {
                 let message = format!("Layout switch failed: {error}; previous layout kept");
@@ -724,7 +950,11 @@ impl Reader {
         let memory = edition.memory_report(self.tile_retained).summary();
         let local_error = self.local_error.clone();
         let ui_message = self.ui_message.clone();
+        let location_error = self.location_error.clone();
+        let location_message = self.location_message.clone();
+        let has_location = self.resolved_location.is_some();
         let export_path = &mut self.local_export_path;
+        let location_path = &mut self.local_location_path;
         let mut action = None;
         egui::Frame::new()
             .fill(Color32::WHITE)
@@ -806,6 +1036,34 @@ impl Reader {
                         ui.label(RichText::new(export.clone()).size(13.));
                     }
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Location path:").strong());
+                    ui.add(egui::TextEdit::singleline(location_path).desired_width(260.));
+                    if ui.button("Save location").clicked() {
+                        action = Some(LocalAction::SaveLocation);
+                    }
+                    if ui.button("Load location").clicked() {
+                        action = Some(LocalAction::LoadLocation);
+                    }
+                    if has_location {
+                        ui.label(RichText::new("location highlight active").size(13.).color(TEAL));
+                    }
+                });
+                ui.label(
+                    RichText::new("Location files stay local and may contain excerpt and context with sensitive text.")
+                        .size(12.)
+                        .color(Color32::from_rgb(150, 94, 20)),
+                );
+                if let Some(error) = &location_error {
+                    ui.label(
+                        RichText::new(error)
+                            .size(13.)
+                            .color(Color32::from_rgb(143, 47, 22)),
+                    );
+                }
+                if !location_message.is_empty() {
+                    ui.label(RichText::new(location_message.clone()).size(13.));
+                }
                 ui.label(
                     RichText::new(format!(
                         "parse {parse_count}, anchors {anchors}, print compiles {print_compiles}, layout generation {generation} | {memory}"
@@ -836,6 +1094,14 @@ impl Reader {
             Some(LocalAction::Columns(columns)) => self.switch_local_columns(columns),
             Some(LocalAction::WebScale(scale)) => self.set_local_web_scale(scale),
             Some(LocalAction::Jump(index)) => self.local_jump(index),
+            Some(LocalAction::SaveLocation) => {
+                let path = self.local_location_path.trim().to_string();
+                self.save_reading_location(Path::new(&path));
+            }
+            Some(LocalAction::LoadLocation) => {
+                let path = self.local_location_path.trim().to_string();
+                self.load_reading_location(Path::new(&path));
+            }
             Some(LocalAction::Export) => {
                 let path = self.local_export_path.trim().to_string();
                 self.export_local_html(Path::new(&path));
@@ -1039,6 +1305,10 @@ impl Reader {
             .prepared()
             .map_or(0, |prepared| prepared.labels.len());
         let export_path = &mut self.export_path;
+        let location_path = &mut self.bridge_location_path;
+        let location_error = self.location_error.clone();
+        let location_message = self.location_message.clone();
+        let has_location = self.resolved_location.is_some();
         let ui_message = self.ui_message.clone();
         let mut action = None;
         egui::Frame::new()
@@ -1119,6 +1389,34 @@ impl Reader {
                         ui.label(RichText::new(export).size(13.));
                     }
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Location path:").strong());
+                    ui.add(egui::TextEdit::singleline(location_path).desired_width(260.));
+                    if ui.button("Save location").clicked() {
+                        action = Some(EditionAction::SaveLocation);
+                    }
+                    if ui.button("Load location").clicked() {
+                        action = Some(EditionAction::LoadLocation);
+                    }
+                    if has_location {
+                        ui.label(RichText::new("location highlight active").size(13.).color(TEAL));
+                    }
+                });
+                ui.label(
+                    RichText::new("Location files stay local and may contain excerpt and context with sensitive text.")
+                        .size(12.)
+                        .color(Color32::from_rgb(150, 94, 20)),
+                );
+                if let Some(error) = &location_error {
+                    ui.label(
+                        RichText::new(error)
+                            .size(13.)
+                            .color(Color32::from_rgb(143, 47, 22)),
+                    );
+                }
+                if !location_message.is_empty() {
+                    ui.label(RichText::new(location_message.clone()).size(13.));
+                }
                 ui.label(
                     RichText::new(format!(
                         "parse {parse_count}, {} sections / {} IDs / {} inline / {} display, labels {labels}, print compiles {print_compiles}, layout generation {generation} | {ui_message}",
@@ -1132,6 +1430,14 @@ impl Reader {
             Some(EditionAction::Columns(columns)) => self.switch_edition_columns(columns),
             Some(EditionAction::WebScale(scale)) => self.set_edition_web_scale(scale),
             Some(EditionAction::Relocate) => self.relocate_edition_quote(),
+            Some(EditionAction::SaveLocation) => {
+                let path = self.bridge_location_path.trim().to_string();
+                self.save_reading_location(Path::new(&path));
+            }
+            Some(EditionAction::LoadLocation) => {
+                let path = self.bridge_location_path.trim().to_string();
+                self.load_reading_location(Path::new(&path));
+            }
             Some(EditionAction::Export) => {
                 let path = self.export_path.trim().to_string();
                 self.export_bridge_html(Path::new(&path));
@@ -1351,6 +1657,53 @@ impl Reader {
         }
     }
 
+    fn draw_reading_location(
+        &self,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        target: Rect,
+        view: Viewport,
+        origin: [f64; 2],
+    ) {
+        if self.measure.is_some() {
+            return;
+        }
+        let Some(resolved) = &self.resolved_location else {
+            return;
+        };
+        let physical = self.index as usize + 1;
+        let clipped = painter.with_clip_rect(target);
+        for fragment in resolved.fragments_on(physical) {
+            let corners = [
+                fragment.quad.top_left,
+                fragment.quad.top_right,
+                fragment.quad.bottom_right,
+                fragment.quad.bottom_left,
+            ];
+            let points: Vec<egui::Pos2> = corners
+                .into_iter()
+                .map(|(x, y)| {
+                    let [ux, uy] = view.to_ui([x.into(), y.into()], origin);
+                    pos2(
+                        response.rect.min.x + ux as f32,
+                        response.rect.min.y + uy as f32,
+                    )
+                })
+                .collect();
+            let mut outline = points.clone();
+            outline.push(points[0]);
+            clipped.add(egui::Shape::convex_polygon(
+                points,
+                Color32::from_rgba_unmultiplied(196, 116, 20, 55),
+                egui::Stroke::new(1.5, Color32::from_rgb(160, 88, 12)),
+            ));
+            clipped.add(egui::Shape::line(
+                outline,
+                egui::Stroke::new(1.5, Color32::from_rgb(160, 88, 12)),
+            ));
+        }
+    }
+
     fn canvas(&mut self, ui: &mut Ui) {
         let dpr = f64::from(ui.pixels_per_point());
         let (response, painter) =
@@ -1398,6 +1751,7 @@ impl Reader {
                         .poll(ui, &mut self.host, &self.project, self.index);
                     self.text.overlay(&response, &painter, target, view, origin);
                     self.draw_edition_anchor(&response, &painter, target, view, origin);
+                    self.draw_reading_location(&response, &painter, target, view, origin);
                 }
                 if let Some(p) = response.hover_pos().filter(|p| target.contains(*p)) {
                     ui.ctx().set_cursor_icon(if !self.text.left_pans() {
@@ -1800,6 +2154,320 @@ mod tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+    fn quote_occurrence_on_label(
+        edition: &LocalEdition,
+        page_number: usize,
+        label: &str,
+        quote: &str,
+    ) -> usize {
+        use inkfacet_import_typst::text_query::QueryLimits;
+        let page = edition.prepared().document.page_text(page_number).unwrap();
+        let scope = page
+            .scopes()
+            .iter()
+            .find(|scope| scope.label == label)
+            .unwrap();
+        let bounds = scope.page_bytes.clone().unwrap();
+        let hits = page.search(quote, QueryLimits::default()).unwrap().hits;
+        hits.iter()
+            .position(|hit| {
+                hit.selection.fragments.iter().all(|fragment| {
+                    bounds.start <= fragment.page_bytes.start
+                        && fragment.page_bytes.end <= bounds.end
+                })
+            })
+            .expect("quote inside label scope")
+    }
+
+    #[test]
+    fn local_reading_location_saves_restores_columns_relaunch_and_rejects_bad_files() {
+        let ctx = Context::default();
+        configure(&ctx);
+        let temp = edition_test_dir();
+        let fixture = temp.join("fixture");
+        let fonts = temp.join("fonts");
+        copy_local_fixture(&fixture, &fonts);
+        let options = local_options(fixture.join("chapter.json"), fonts.clone());
+        let quote = "再复核一次";
+        let edition = LocalEdition::new(options.clone()).unwrap();
+        let second_page = edition.prepared().label_location("p3135").unwrap().0;
+        let occurrence = quote_occurrence_on_label(&edition, second_page, "p3135", quote);
+        let project = edition.project();
+        let mut reader = Reader::from_parts(
+            &ctx,
+            project,
+            false,
+            false,
+            Instant::now(),
+            Some(edition),
+            None,
+        );
+        wait_uploads(&ctx, &mut reader, 1);
+        wait_text_index(&ctx, &mut reader);
+        if reader.index != second_page as i64 - 1 {
+            let uploads = reader.texture.uploads;
+            reader.page(second_page as i64 - 1);
+            wait_uploads(&ctx, &mut reader, uploads + 1);
+            wait_text_index(&ctx, &mut reader);
+        }
+        assert_eq!(reader.index, second_page as i64 - 1);
+        assert!(reader.text.test_select_quote(quote, occurrence));
+        assert!(reader.text.test_has_selection());
+        assert!(reader.resolved_location.is_none());
+
+        let path = temp.join("local-location.json");
+        reader.save_reading_location(&path);
+        assert!(
+            reader.location_error.is_none(),
+            "{:?}",
+            reader.location_error
+        );
+        assert!(reader.location_message.contains("Saved verified location"));
+        assert!(reader.location_message.contains("sensitive"));
+        assert!(!reader.location_message.contains(quote));
+        let saved = reader.reading_location.clone().unwrap();
+        assert_eq!(saved.bookmark.node_id.as_str(), "p3135");
+        assert_eq!(saved.bookmark.quote, quote);
+        let resolved = reader.resolved_location.clone().unwrap();
+        assert_eq!(resolved.page, second_page);
+        assert_eq!(resolved.quote, quote);
+        let file_text = std::fs::read_to_string(&path).unwrap();
+        assert!(!file_text.contains(temp.to_str().unwrap()));
+
+        reader.switch_local_columns(Columns::Two);
+        assert!(reader.local_error.is_none(), "{:?}", reader.local_error);
+        assert_eq!(
+            reader.local_edition.as_ref().unwrap().columns(),
+            Columns::Two
+        );
+        let uploads = reader.texture.uploads;
+        let two_columns = reader.resolved_location.clone().unwrap();
+        assert_eq!(two_columns.node_id, "p3135");
+        assert_eq!(two_columns.quote, quote);
+        assert!(reader.location_message.contains("Re-resolved location"));
+        assert_eq!(reader.index, two_columns.page as i64 - 1);
+        wait_uploads(&ctx, &mut reader, uploads + 1);
+        wait_text_index(&ctx, &mut reader);
+        assert_eq!(reader.pages, 3);
+        assert_eq!(reader.index, two_columns.page as i64 - 1);
+
+        let relaunch = LocalEdition::new(options.clone()).unwrap();
+        let launch_page = relaunch.prepared().label_location("p3135").unwrap().0;
+        let mut relaunched = Reader::from_parts(
+            &ctx,
+            relaunch.project(),
+            false,
+            false,
+            Instant::now(),
+            Some(relaunch),
+            None,
+        );
+        wait_uploads(&ctx, &mut relaunched, 1);
+        wait_text_index(&ctx, &mut relaunched);
+        let before_index = relaunched.index;
+        relaunched.load_reading_location(&path);
+        assert!(
+            relaunched.location_error.is_none(),
+            "{:?}",
+            relaunched.location_error
+        );
+        assert!(
+            relaunched
+                .location_message
+                .contains("Restored verified location")
+        );
+        assert!(!relaunched.location_message.contains(quote));
+        let restored = relaunched.resolved_location.clone().unwrap();
+        assert_eq!(restored.node_id, "p3135");
+        assert_eq!(restored.quote, quote);
+        assert_eq!(restored.page, launch_page);
+        assert_ne!(restored.page, before_index as usize + 1);
+        assert_eq!(relaunched.index, restored.page as i64 - 1);
+        let uploads = relaunched.texture.uploads;
+        wait_uploads(&ctx, &mut relaunched, uploads + 1);
+        wait_text_index(&ctx, &mut relaunched);
+        assert_eq!(relaunched.pages, 5);
+        assert_eq!(relaunched.index, restored.page as i64 - 1);
+
+        let mut wrong = saved.clone();
+        wrong.resource_key = "0000000000000000".into();
+        let wrong_path = temp.join("wrong-resource.json");
+        std::fs::write(&wrong_path, location::encode_location(&wrong).unwrap()).unwrap();
+        let index_before_wrong = relaunched.index;
+        relaunched.load_reading_location(&wrong_path);
+        assert!(relaunched.reading_location.is_none());
+        assert!(relaunched.resolved_location.is_none());
+        assert_eq!(relaunched.index, index_before_wrong);
+        assert!(
+            relaunched
+                .location_error
+                .as_deref()
+                .is_some_and(|error| error.contains("different resource")),
+            "{:?}",
+            relaunched.location_error
+        );
+        assert!(!relaunched.location_message.contains(quote));
+
+        let corrupt_path = temp.join("corrupt.json");
+        std::fs::write(&corrupt_path, b"{not json").unwrap();
+        relaunched.load_reading_location(&corrupt_path);
+        assert!(relaunched.reading_location.is_none());
+        assert!(relaunched.resolved_location.is_none());
+        assert_eq!(relaunched.index, index_before_wrong);
+        assert!(
+            relaunched
+                .location_error
+                .as_deref()
+                .is_some_and(|error| error.contains("invalid location record")),
+            "{:?}",
+            relaunched.location_error
+        );
+        let huge_path = temp.join("huge.json");
+        std::fs::write(&huge_path, vec![b' '; location::MAX_LOCATION_BYTES + 1]).unwrap();
+        relaunched.load_reading_location(&huge_path);
+        assert!(relaunched.reading_location.is_none());
+        assert!(relaunched.resolved_location.is_none());
+        assert_eq!(relaunched.index, index_before_wrong);
+        assert!(
+            relaunched
+                .location_error
+                .as_deref()
+                .is_some_and(|error| error.contains("64 KiB")),
+            "{:?}",
+            relaunched.location_error
+        );
+
+        let index_before_switch = relaunched.index;
+        relaunched.load_reading_location(&path);
+        assert!(relaunched.resolved_location.is_some());
+        relaunched.select(LESSON);
+        assert!(relaunched.reading_location.is_none());
+        assert!(relaunched.resolved_location.is_none());
+        assert!(relaunched.location_error.is_none());
+        assert!(relaunched.location_message.is_empty());
+        assert_ne!(relaunched.index, index_before_switch);
+        let lesson_uploads = relaunched.texture.uploads;
+        wait_uploads(&ctx, &mut relaunched, lesson_uploads + 1);
+        assert_eq!(relaunched.pages, 5);
+        assert!(!reader.local_location_path.is_empty() && !reader.bridge_location_path.is_empty());
+        let _ = tick(&ctx, &mut reader);
+        <Reader as eframe::App>::on_exit(&mut reader, None);
+        <Reader as eframe::App>::on_exit(&mut relaunched, None);
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn bridge_reading_location_offers_save_restore_columns_and_web_scales_without_private_text() {
+        let ctx = Context::default();
+        configure(&ctx);
+        let project = Project::new(chapter().join("chapter.typ"), Some(chapter()));
+        let mut reader = Reader::new(&ctx, project, false, false, Instant::now());
+        wait_uploads(&ctx, &mut reader, 1);
+        reader.select(EDITION);
+        assert!(reader.texture.handle.is_none());
+        wait_uploads(&ctx, &mut reader, 2);
+        wait_text_index(&ctx, &mut reader);
+        let anchor_page = reader.edition.as_ref().unwrap().verified().unwrap().page;
+        if reader.index != anchor_page as i64 - 1 {
+            let uploads = reader.texture.uploads;
+            reader.page(anchor_page as i64 - 1);
+            wait_uploads(&ctx, &mut reader, uploads + 1);
+            wait_text_index(&ctx, &mut reader);
+        }
+        let quote = "再走到拱顶";
+        assert!(reader.text.test_select_quote(quote, 0));
+        let root = edition_test_dir();
+        let path = root.join("bridge-location.json");
+        reader.save_reading_location(&path);
+        assert!(
+            reader.location_error.is_none(),
+            "{:?}",
+            reader.location_error
+        );
+        assert!(reader.location_message.contains("Saved verified location"));
+        assert!(reader.location_message.contains("sensitive"));
+        let saved = reader.reading_location.clone().unwrap();
+        assert_eq!(
+            saved.bookmark.node_id.as_str(),
+            crate::edition::DEFAULT_NODE
+        );
+        assert_eq!(saved.bookmark.quote, quote);
+        assert!(reader.resolved_location.is_some());
+
+        reader.switch_edition_columns(Columns::Two);
+        assert!(
+            reader.location_error.is_none(),
+            "{:?}",
+            reader.location_error
+        );
+        let uploads = reader.texture.uploads;
+        let two_columns = reader.resolved_location.clone().unwrap();
+        assert_eq!(two_columns.node_id, crate::edition::DEFAULT_NODE);
+        assert_eq!(two_columns.quote, quote);
+        assert_eq!(reader.index, two_columns.page as i64 - 1);
+        wait_uploads(&ctx, &mut reader, uploads + 1);
+        wait_text_index(&ctx, &mut reader);
+        assert_eq!(reader.pages, 4);
+        assert_eq!(reader.index, two_columns.page as i64 - 1);
+
+        for scale in [WebScale::Percent150, WebScale::Percent200] {
+            let before = reader.resolved_location.clone().unwrap();
+            let before_index = reader.index;
+            let before_pages = reader.pages;
+            reader.set_edition_web_scale(scale);
+            assert_eq!(reader.resolved_location.as_ref(), Some(&before));
+            assert_eq!(reader.index, before_index);
+            assert_eq!(reader.pages, before_pages);
+            let _ = tick(&ctx, &mut reader);
+            assert_eq!(reader.resolved_location.as_ref(), Some(&before));
+        }
+
+        let mut wrong = saved.clone();
+        wrong.resource_key = "0000000000000000".into();
+        let wrong_path = root.join("wrong.json");
+        std::fs::write(&wrong_path, location::encode_location(&wrong).unwrap()).unwrap();
+        let index_before = reader.index;
+        reader.load_reading_location(&wrong_path);
+        assert!(reader.reading_location.is_none());
+        assert!(reader.resolved_location.is_none());
+        assert_eq!(reader.index, index_before);
+        assert!(
+            reader
+                .location_error
+                .as_deref()
+                .is_some_and(|error| error.contains("different resource")),
+            "{:?}",
+            reader.location_error
+        );
+
+        reader.load_reading_location(&path);
+        assert!(
+            reader.location_error.is_none(),
+            "{:?}",
+            reader.location_error
+        );
+        assert_eq!(
+            reader
+                .reading_location
+                .as_ref()
+                .map(|saved| &saved.bookmark),
+            Some(&saved.bookmark)
+        );
+        let uploads = reader.texture.uploads;
+        wait_uploads(&ctx, &mut reader, uploads + 1);
+        wait_text_index(&ctx, &mut reader);
+        assert_eq!(reader.index, two_columns.page as i64 - 1);
+
+        reader.select(LESSON);
+        assert!(reader.reading_location.is_none());
+        assert!(reader.resolved_location.is_none());
+        assert!(reader.location_error.is_none());
+        let uploads = reader.texture.uploads;
+        wait_uploads(&ctx, &mut reader, uploads + 1);
+        assert_eq!(reader.pages, 5);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn repository_fonts_cover_the_controls() {
         let ctx = Context::default();
@@ -1807,7 +2475,7 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.fonts_mut(|fonts| {
                 let font = FontId::proportional(16.);
-                let controls = "Local InkFacet Diagnostics Hide details Prev Next Fit width Reset - + / 0123456789% Print: Web: 1 column 2 columns 100% 150% 200% Quote: Re-locate quote HTML path: Export HTML Copy path Open browser Bridge editions";
+                let controls = "Local InkFacet Diagnostics Hide details Prev Next Fit width Reset - + / 0123456789% Print: Web: 1 column 2 columns 100% 150% 200% Quote: Re-locate quote HTML path: Export HTML Copy path Open browser Bridge editions Location path: Save location Load location location highlight active Location files stay local and may contain excerpt and context with sensitive text.";
                 for text in [LESSON, CHORD, EDITION, DEFAULT_QUOTE, controls] {
                     assert!(fonts.has_glyphs(&font,text),"{text}");
                 }

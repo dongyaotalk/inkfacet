@@ -203,6 +203,25 @@ impl Interaction {
     pub(crate) fn test_has_selection(&self) -> bool {
         self.selection.is_some()
     }
+    pub fn selection(&self) -> Option<&Selection> {
+        self.selection.as_ref()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_select_quote(&mut self, quote: &str, occurrence: usize) -> bool {
+        let Some(index) = self.index.as_ref() else {
+            return false;
+        };
+        let Ok(found) = index.search(quote, limits()) else {
+            return false;
+        };
+        let Some(hit) = found.hits.into_iter().nth(occurrence) else {
+            return false;
+        };
+        self.mode = Mode::Text;
+        self.selection = Some(hit.selection);
+        self.debug = true;
+        true
+    }
     #[cfg(test)]
     pub(crate) fn test_query_is_empty(&self) -> bool {
         self.query.is_empty()
