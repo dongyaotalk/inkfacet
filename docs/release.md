@@ -228,3 +228,107 @@ T43 adds only validation tooling, tests and documentation inside the declared wr
 - Viewer commands in the independent `target/viewer` directory: `cargo fmt --all -- --check` exit 0; warning-denied `cargo clippy --locked --all-targets --all-features` exit 0; `cargo build --locked --features desktop` exit 0; `cargo test --locked --all-features` 47 passed; `cargo test --locked` 17 passed; `cargo run --locked -- --headless` exit 0 with 10 delivered frames; release desktop build exit 0.
 - Viewer dependency policy: the workflow's exact three-exception mirror check against `deny.toml` exited 0. `cargo-deny` is not installed on this host, so the local `cargo-deny` run is skipped and left to the `Viewer dependency policy` CI job; no workflow changed, so no `actionlint` rerun was required.
 - Real reading system: Thorium Reader 3.5.1 on macOS imported the generated chapter EPUB, jumped from its nested TOC to `content.xhtml#s3038`, and displayed table 2's caption plus both continuation images in order. This is one desktop reader on macOS; physical mobile devices, other readers, Windows/Linux native viewer UI and assistive technology remain unverified. No release approval is implied by this local validation.
+
+## T44 documentation rehearsal (local, 2026-12-30)
+
+T44 is a documentation and capture-only task on code baseline
+`9388619929ca13bbf90157dcef7aa5998aac76f3`: it changes both READMEs, the
+changelog, roadmap, architecture, showcase and validation notes, four example
+READMEs, two `docs/images` captures and `scripts/check-project.py`. It changes
+no production crate, Cargo manifest, lockfile, CLI flag, workflow, protection
+rule, fixture, version, tag, archive or release. The version/release update is
+deferred to T45; `--version` therefore still prints `inkfacet 0.1.0` on current
+main as well as the v0.1.0 archive, and this section does not authorize a new
+release. The v0.1.0 date (2026-12-28), tag, download instructions and historical
+measurements remain in their original sections above.
+
+### Repeatable pre-release documentation rehearsal
+
+Use this sequence before any future release to prove that the landing pages are
+executable from an empty directory and do not conflate unreleased main with a
+published archive:
+
+1. From an empty temporary directory, clone the authorized candidate commit (or
+   unpack the candidate source archive); record `git rev-parse HEAD`, confirm the
+   worktree is clean, and check `cargo run --locked -- --version` together with
+   the `--help` option list. Do not use the numeric version alone to identify
+   main because T44 intentionally leaves it at `0.1.0`.
+2. From the checkout root with no pre-existing `target/`, execute every `sh`
+   block in both READMEs with `bash -euo pipefail` into new output names. Expect
+   `inspect` to create nothing; HTML, strict JSON, book/EPUB, Typst, Markdown,
+   headless viewer, deterministic chapter check and `scripts/check.sh` blocks to
+   exit 0; HTML and PNG outputs of the HTML and strict-JSON carriers to compare
+   byte-identical; and the book's `index.html` to match the single-page HTML.
+3. Confirm `python3 scripts/check-project.py` passes on the final tracked tree
+   (local links, registered fixture and capture digests, README command parity),
+   `git diff --check` is clean, and `--help` still has no option missing from the
+   README table. Re-check the public fixture's title and first image, table 2
+   caption plus continuation, illegal-input failures and missing continuation
+   image as recorded in [chapter validation](chapter-validation.md).
+4. Inspect the two capture images against their recorded hashes and provenance in
+   [showcase](showcase.md); ensure no private document, screenshot, personal path
+   or generated mock-up was added. Compare the changelog Unreleased section and
+   both READMEs against the actual `--help`; verify v0.1.0's date, tag and old
+   measurements were not rewritten. Publication remains a separate authorized
+   decision (and version updates belong to T45).
+
+### T44 observed results
+
+- Fresh empty-directory rehearsal: a copy of the staged working tree without
+  `target/` was placed at `target/t44-work/fresh/inkfacet`; all ten README `sh`
+  blocks were run from its root with Bash `-euo pipefail`. Blocks 1–4 (inspect,
+  HTML, strict JSON, book/EPUB), 5 (`--help`, `--version`, check-project,
+  `git diff --check`, `scripts/check.sh`), 6 (deterministic chapter check), 7–8
+  (Typst render and Markdown edition) and 9 (headless viewer), plus 10
+  (workspace tests and `scripts/check.sh`), exited 0. The fresh
+  copy's `check.sh` passed 51 Python tests and the deterministic chapter checks.
+  Outputs from the fresh copy: `target/chapter-html.html` and
+  `target/chapter-json.html` both 9853 bytes SHA-256
+  `ebbd03c64cbf6cb55de9557a56cac74cb0eb3de4e4b24b105cb5832e035d5510`,
+  both PNGs 177723 bytes SHA-256
+  `2ee756fa8eb92052255b95216a67616c39588d3cce9082cff52adf3cccf3124b`,
+  `target/chapter-book/` 3 pages with `publication.epub` 13790 bytes
+  (independent `check-epub.py` PASS), `target/chord.png` 23542 bytes,
+  `target/lesson.png` 193937 bytes and `target/chord-note.png` 159419 bytes
+  SHA-256 `66b090bd0419ce8ca0d3faa7f6b12f91f5c29ffbbecec3e03cba7a31cc1e78a3`.
+  The help output contains 26 long options, all present in the README option
+  table. This copy was taken before the final documentation edits; the final
+  tracked tree below was checked separately.
+- Public captures (details, commands, crops, geometry and hashes in
+  [showcase](showcase.md)): `docs/images/inkfacet-chapter-print.png` (742 × 800,
+  42548 bytes, SHA-256
+  `a76abf6715891e047570b16621991fa5e533f4fab26e7974445b0f668f5400f8`)
+  compares native crops of real 1.25× and 2× two-column page 2 with the caption,
+  first part and continuation; `docs/images/inkfacet-chapter-web.png` (780 × 1688,
+  186657 bytes, SHA-256
+  `926cf15e0c0f00c47078edf187c41b263b6ad4fbcf6e9322e7aec5e0e9ec4915`)
+  is a real Chromium 161.0.8219.4 viewport capture at 390 × 844 CSS px, DPR 2,
+  150% Web type from offline `file://`. Neither is a mock-up, native book spread
+  or physical-device capture; both are derived only from the public
+  `examples/edition/chapter-html` fixture.
+- Capture/negative checks (full record in [chapter validation](chapter-validation.md)):
+  the HTML title is `1 量一块圆石板上的弦`, first `figcaption`/`alt` is
+  `表 1 测点与弦线` with `tables/a.png`, and page-1 2× output contains the
+  green/blue table marker pixels; table 2 shows its caption once before
+  `b1.jpg` and continuation `b2.jpg`; injected `<script>` exits 3, conflicting
+  `--allow-content-newlines` with chapter HTML exits 2, raw-newline JSON without
+  the flag exits 3, and a controlled root missing `tables/b2.jpg` exits 3 with
+  `missing: group="024" part=2 path="tables/b2.jpg"` and no outputs.
+- Final tracked-tree checks on this branch: `python3 scripts/check-project.py`
+  reports 968 local links, 22 fixture digests and README command parity (the
+  two new captures are registered); `cargo run --locked -- --help` and
+  `cargo run --locked -- --version` exit 0; `git diff --check` is clean. The
+  final local runs: `bash scripts/check.sh` exit 0 (51 Python tests; deterministic
+  chapter check PASS; 968 local links and 22 fixture digests);
+  `CARGO_TARGET_DIR="$PWD/target/reference" cargo test --locked --manifest-path
+  tools/reference/Cargo.toml` 10 passed; independent viewer `cargo fmt --check`,
+  warning-denied clippy, desktop build and tests passed 47 all-feature tests and
+  17 default tests, and `--headless` delivered 10 frames (5 pages at 1.25 and 2
+  px/pt). Full results and reuse notes are also recorded in
+  [chapter validation](chapter-validation.md). Reused evidence: because no
+  production or viewer code changed from T43, the independent viewer fmt,
+  warning-denied clippy, desktop build, all-feature/default tests, headless
+  run, EPUBCheck and real-reading-system smoke results remain the T43 evidence
+  recorded above; T44 performed no new desktop GUI interaction and adds no
+  claim about it. `cargo-deny` is still absent locally, so the dependency-policy
+  check is left to CI; no workflow changed, so actionlint is not applicable.

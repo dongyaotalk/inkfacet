@@ -1,4 +1,21 @@
-# Circle and Chord / 圆与弦
+# InkFacet examples
+
+These public examples are original project material under MIT OR Apache-2.0 unless a file says otherwise. All commands in the bilingual [README](../README.md) and [README.zh-CN.md](../README.zh-CN.md) run from a fresh source checkout on current main; v0.1.0 predates some of these entry points.
+
+## Start with a chapter
+
+[examples/edition/chapter-html](edition/chapter-html/README.md) is the shortest current-main path from one trusted chapter to print, offline HTML and EPUB. It provides the same original seven-section chapter as an HTML fragment (`chapter.html`), strict JSON envelope (`chapter.json`) and opt-in multiline JSON (`multiline.txt`), plus `expected.json` and four original table images. The [chapter fixture guide](edition/chapter-html/README.md) records the carriers, negative controls and hashes; the landing-page commands run `inspect`, then export HTML, strict JSON, a complete book and EPUB.
+
+The two T44 landing-page captures are derived only from this public fixture. [inkfacet-chapter-print.png](../docs/images/inkfacet-chapter-print.png) compares the page-2 table 2 caption, first part and continuation at 1.25× and 2× print scales; [inkfacet-chapter-web.png](../docs/images/inkfacet-chapter-web.png) shows real Chromium 390 × 844 CSS px reflow at 150% Web type. Commands, crop offsets, browser geometry and hashes are in [showcase provenance](../docs/showcase.md); [chapter validation](../docs/chapter-validation.md) records the evidence layers and limits.
+
+## Other entry points
+
+- [Restricted Markdown editions](edition/README.md): the original chord lesson and six-section bridge lesson, with single-page HTML/PNG, complete-book and optional EPUB examples.
+- [Optional desktop viewer](viewer/README.md): headless and native OpenGL preview, fixed Bridge editions showcase, Local chapter HTML/JSON and restricted Markdown editions, and explicit saved/loaded reading locations on current main.
+- [Typst examples](chord.typ): the original chord page and the unchanged five-page Chinese bridge lesson under [examples/chapter](chapter/README.md); both work from a fresh checkout.
+
+## Hand-built circle and chord exercise
+
 
 [Source](../crates/cli/src/demo.rs) · [Font and license](fonts/README.md) · [Rendered example](circle-and-chord.png)
 

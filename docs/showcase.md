@@ -1,6 +1,6 @@
 # Release showcase captures
 
-This page records how the three project-front-page captures were made and how to reproduce them. Every image is an actual capture of the release-profile desktop viewer or a real Chromium rendering of the portable Web edition. No AI-generated imagery, redrawn UI, phone frame or third-party product screenshot is used.
+This page records how the project-front-page captures were made and how to reproduce them. The v0.1.0 release captures and the T44 chapter captures are actual captures of the release-profile desktop viewer, real Chromium renderings or real CLI output. No AI-generated imagery, redrawn UI, phone frame or third-party product screenshot is used; the chapter print comparison is two separate CLI renders, not a native book spread.
 
 ## Capture environment and repository baseline
 
@@ -65,6 +65,98 @@ CARGO_BUILD_JOBS=1 cargo run --locked -- edition examples/edition/bridge.md --ht
 - Browser setup: viewport `390 × 844` CSS pixels, device scale factor 2 (physical screenshots 780 × 1688), locale `zh-CN`, headless Chromium `161.0.8219.4` via Playwright 1.66.1, `file://` offline only. Each page made exactly one request (the local HTML file); there were no external requests or uploads. This is browser viewport emulation: no phone frame or mobile OS UI was added, and this is not a physical iPhone/Android test.
 - Verified measurements in both real engines: 23 MathML elements (18 inline, 5 block); page `clientWidth` and `scrollWidth` both 390 CSS pixels. Chromium body sizes are 16 px at 100% and 24 px at 150%; at 150% the longest formula `#eq-error` has a 347 px container with 367 px content, and the right panel captures it at maximum local `scrollLeft = 20`. WebKit `27.2` also opened both offline files with 23 MathML elements, page width 390 / 390, and longer local overflow at 150% (`#eq-error` 347 / 420, `#eq-height` 347 / 374). The 100% and 150% centered panels both anchor at `#eq-pythagoras`; the right panel anchors near `#eq-error` at 150% and scrolls its container to the right end.
 - Processing and output: three 780 × 1688 browser viewport screenshots were resized to 440 pixels wide, flattened and placed side by side on `#eef2f4` with the explicit browser/viewport banner, per-panel labels and a footer boundary statement. Final size 1408 × 1146 pixels, 769,564 bytes, SHA-256 `5d642a8ac37e871911a2a4fb707ff5c7522cf57bab77be1d0252efbe30477617`.
+
+## T44 chapter showcase captures
+
+Capture date: 2026-12-30 (CST, UTC+8). Repository code baseline:
+`9388619929ca13bbf90157dcef7aa5998aac76f3` (`origin/main` after T43); the T44
+change is documentation and these two PNG captures only, with no production code
+or fixture change. Host: Intel Mac `x86_64`, macOS 15.8.5 (`24H350`), fixed Rust
+`1.100.1` (`rustc 1.100.1`, `cargo 1.100.1`). Release CLI:
+`target/release/inkfacet`, 47,495,896 bytes, SHA-256
+`9de72f9038db7f7e6cf08a29d0db987df878a25bbd98edbd4630c78089908769`.
+ImageMagick 7.1.2-39 performed only crop/compose/strip operations; Playwright
+1.66.1 supplied headless Chromium `161.0.8219.4`.
+
+Public inputs are the original fixture files under
+[examples/edition/chapter-html](../examples/edition/chapter-html/README.md), all
+project-original content under MIT OR Apache-2.0: `chapter.json` (5651 bytes,
+SHA-256 `5f4048c26711794e49171cff2657fd3db634885a19d3c4aeade432f1e3b17020`),
+`chapter.html` (5245 bytes, SHA-256
+`475770f5ba69aade2f5090cbd66d96ed2a986fac4b4163a210d8575c14105e84`), and the
+four original table images `tables/a.png`, `tables/b1.jpg`, `tables/b2.jpg` and
+`tables/c.png` whose hashes are registered in
+[scripts/check-project.py](../scripts/check-project.py). No private document,
+path or screenshot is used.
+
+### 1. Real caption and continuation at two print scales — `docs/images/inkfacet-chapter-print.png`
+
+![Two real 2-column InkFacet CLI renders of the public chapter.json fixture at 1.25x and 2x print scales, each cropped to page 2's right column showing the table 2 caption, first part, continuation and following paragraph.](images/inkfacet-chapter-print.png)
+
+- Reproduce from the repository root with new book directories (the T44 run used
+  ignored `target/t44-work/`):
+
+```sh
+target/release/inkfacet edition examples/edition/chapter-html/chapter.json --input-format chapter-json --book-dir target/t44-work/c2-s125 --columns 2 --scale 1.25 --font-dir examples/chapter --body-font "InkFacet Chapter"
+target/release/inkfacet edition examples/edition/chapter-html/chapter.json --input-format chapter-json --book-dir target/t44-work/c2-s2 --columns 2 --scale 2 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+- Both books have 3 pages. Their `index.html` files are 9853 bytes with SHA-256
+  `bb3b907234824ddcc1d491d951d1e76a0a4e6cf834bd1aa7f3641e717f19779e`. The source
+  page 2 files are `page-0002.png` at 525 × 744, 68,511 bytes, SHA-256
+  `1a842033c9b4f7cca80d1fc8497411481783ca1e9fd503754032f18bc1487a05`
+  (1.25×) and 840 × 1190, 123,067 bytes, SHA-256
+  `c790fec8f4b7bc9458b96ddfca70db18cd729623f66138b97f099a0c1824f0c9`
+  (2×). Page 2 shows the caption `表 2 上下片的复核图`, first part `b1.jpg`
+  (orange corner/red band), continuation part `b2.jpg` (purple corner/teal band,
+  no repeated caption) and the following paragraph on both scales. Sample pixels
+  in the 2× page confirm the orange `[242,153,0]`, red `[179,38,29]` and purple
+  `[122,31,162]` table markers.
+- Processing: exact native-pixel crops without rescaling: 1.25× crop
+  `252 × 410 + 260 + 25` (SHA-256
+  `6e092a7d1e6150c1721c42489d5227524f1a99de4e5e1d959939b263aeedd67f`) and 2×
+  crop `416 × 656 + 416 + 40` (SHA-256
+  `cf2ee59cf95ce39dfa9ef77a33b40f0ed1e89ea1b814711dd6cb7b1c96150c99`). The
+  crops are placed on a `742 × 800` `#eef2f4` canvas with a 1-pixel `#c8d2d8`
+  border, English Arial labels and footer, then stripped to an 8-bit RGB PNG:
+  42,548 bytes, SHA-256
+  `a76abf6715891e047570b16621991fa5e533f4fab26e7974445b0f668f5400f8`.
+- This is a side-by-side comparison of two separate CLI outputs with explicit
+  labels; it is not a native two-page spread, not a photo of a printed book, and
+  not a claim that the viewer has a dual-print window.
+
+### 2. Narrow-screen reflow in a real browser — `docs/images/inkfacet-chapter-web.png`
+
+![Real Chromium viewport at 390 by 844 CSS pixels and 150% Web type showing the offline chapter HTML reflowed with the table 2 caption and both ordered images.](images/inkfacet-chapter-web.png)
+
+- Generate the offline HTML from the same fixture with one new pair of outputs:
+
+```sh
+target/release/inkfacet edition examples/edition/chapter-html/chapter.json --input-format chapter-json --html target/t44-work/chapter-web.html --png target/t44-work/chapter-web.png --columns 2 --scale 2 --web-scale 1.5 --font-dir examples/chapter --body-font "InkFacet Chapter"
+```
+
+- Input HTML: 9853 bytes, SHA-256
+  `ebbd03c64cbf6cb55de9557a56cac74cb0eb3de4e4b24b105cb5832e035d5510`
+  (the same document at `--web-scale 1`, used by the print-book `index.html`
+  with no `--web-scale`, differs only in CSS type sizes). Its print PNG is
+  840 × 1190, 177,723 bytes, SHA-256
+  `2ee756fa8eb92052255b95216a67616c39588d3cce9082cff52adf3cccf3124b`.
+- Playwright 1.66.1 launched headless Chromium `161.0.8219.4` with viewport
+  `390 × 844` CSS px, device scale factor 2, locale `zh-CN`, and opened the HTML
+  as an offline `file://` URL. After `document.querySelector('#s3038').scrollIntoView()`
+  and `window.scrollBy(0, -16)`, `page.screenshot()` produced the viewport
+  capture at 780 × 1688 physical pixels. Measured values: `scrollWidth=390`
+  (no whole-document horizontal overflow), `scrollHeight=5253`, body
+  `font-size: 24px`, figure width `350px`, caption box height `35px`, first
+  image `128 × 80` CSS px and continuation image `128 × 96` CSS px, both
+  preserving natural proportions. The visible screenshot shows section `3.3 核对三组表图`,
+  wrapped paragraphs, `表 2 上下片的复核图`, the orange/red first part, the
+  purple/teal continuation and the following paragraph.
+- Processing: strip and save as 8-bit RGB PNG without changing pixels: 186,657
+  bytes, SHA-256
+  `926cf15e0c0f00c47078edf187c41b263b6ad4fbcf6e9322e7aec5e0e9ec4915`.
+  This is browser viewport emulation, not a physical phone, tablet or mobile OS
+  screenshot; no phone frame or browser chrome was added.
 
 ## Privacy and provenance checklist
 
