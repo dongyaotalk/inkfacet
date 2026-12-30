@@ -16,7 +16,7 @@ desktop = ["dep:eframe", "dep:inkfacet-content", "dep:inkfacet-edition-input", "
 
 [dependencies]
 base64 = { version = "0.23.1", optional = true, default-features = false, features = ["std"] }
-eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11", "clipboard"] }
+eframe = { version = "0.38.1", optional = true, default-features = false, features = ["glow", "x11", "clipboard", "system_fonts", "default_fonts"] }
 inkfacet-content = { path = "../../crates/content", optional = true }
 inkfacet-edition-input = { path = "../../crates/edition-input", optional = true }
 inkfacet-import-typst = { path = "../../crates/import-typst" }
