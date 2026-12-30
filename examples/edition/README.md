@@ -1,6 +1,6 @@
 # InkFacet 版式示例
 
-本目录包含当前主分支的受限 Markdown 版式示例。首次使用建议先看双语首页的[章节工作流](../../README.md#start-with-a-chapter)，或直接阅读[章节 HTML/JSON 夹具说明](chapter-html/README.md)：那里有 `inspect`、章节 HTML、严格 JSON、整篇书籍与 EPUB 的最短命令。v0.1.0 源码归档早于章节输入、`inspect`、EPUB 和下列部分选项；请用当前主分支源码构建运行。下面的 Markdown 命令、`--book-dir`、可选 `--epub` 预算和失败边界在未发布主分支上均可用，旧 Markdown 输出与 v0.1.0 保持逐字节一致。
+本目录包含当前主分支的受限 Markdown 版式示例。首次使用建议先看双语首页的[章节工作流](../../README.md#start-with-a-chapter)，或直接阅读[章节 HTML/JSON 夹具说明](chapter-html/README.md)：那里有 `inspect`、章节 HTML、严格 JSON、整篇书籍与 EPUB 的最短命令。v0.1.0 源码归档早于章节输入、`inspect`、EPUB 和下列部分选项；这些功能已包含在[发布的 v0.2.0 源码版](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0)；请用该版本源码或当前主分支构建运行。下面的 Markdown 命令、`--book-dir`、可选 `--epub` 预算和失败边界在 v0.2.0 源码版中均可用，旧 Markdown 输出与 v0.1.0 保持逐字节一致。
 
 ## 圆形木板上的弦
 

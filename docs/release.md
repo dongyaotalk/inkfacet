@@ -335,6 +335,8 @@ published archive:
 
 ## T45 v0.2.0 source-only release-candidate rehearsal (unreleased, 2026-12-30)
 
+*Historical record at T45, before T47 publication; current v0.2.0 results are recorded below.*
+
 T45 prepares the source-only v0.2.0 release candidate on baseline
 `f0b28573d4367b880c10b679a29ad9f3c359b855` without publishing it. All changes
 stay inside the 15 paths declared by issue #143. The workspace crates and
@@ -417,3 +419,124 @@ file; this task creates no tag, archive, draft, upload or registry change. If a
 published candidate later needs correction, document the affected version and
 issue a corrective patch or minor release without rewriting tags or published
 history.
+
+## v0.2.0 published source-only Developer Preview (2026-12-30)
+
+**Publication:** [InkFacet v0.2.0 · 2026-12-30](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0), public, non-prerelease, latest at publication. GitHub recorded `2026-12-30T05:32:31Z` (13:32:31 Beijing time, UTC+8). Only the reviewed tracked-source archive and its checksum companion were distributed; no binary, installer, registry package or container. Both the prior v0.1.0 tag/archive and the new v0.2.0 tag/archive remain immutable.
+
+| Identity | Verified value |
+| --- | --- |
+| Original T46 candidate C | `0a730b1b2d0b8d5927e1ca9b36badb37e4755998` |
+| T46.1 PR [#146](https://github.com/dongyaotalk/inkfacet/pull/146) head H | `8d72107d5437c7a18a3609de19f4edb5ae228f07` |
+| Frozen and tagged source commit C′ | [`8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5`](https://github.com/dongyaotalk/inkfacet/commit/8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5) |
+| Annotated tag object (peeled to C′) | `2372e3a21542ca14dc3ee7cb5fac496b6bd5cbfd` |
+| [Source archive](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/inkfacet-0.2.0-20261230-src.tar.gz) | `inkfacet-0.2.0-20261230-src.tar.gz` · 6,632,652 B |
+| Archive SHA-256 | `cf40681e39c89aa9487e51f7486cc2b78bb4bffe3fad56bd77be4284e35f0018` |
+| [SHA256SUMS.txt](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/SHA256SUMS.txt) | 101 B · SHA-256 `b53c65794877c13f8e8f59675646ad71a12ec3a691d8859c89da54c2c65831ac` |
+
+T46.1 changed exactly one non-code README version statement in the old T46
+candidate; the PR head and merged C′ share the same Git tree
+`a1c9c073f4157ad3178f2438d5889dcd5accb663`. Old full-tree and tools-free
+production-only offline workspace tests/builds (dependencies prefetched before
+offline build) were retained as equivalent evidence, not newly repeated cold
+builds. Local T46.1 candidate checks on Intel macOS 15.8.5 x86_64 with pinned Rust/Cargo
+1.100.1 passed 342 Rust tests, 51 Python tests, root and Viewer dependency-policy
+checks and deterministic delivery checks. The final freeze separately checked
+the revised tree and independently replayed the public fixture using the
+verified equivalent CLI. Historical T43/T44 and original T46 records retain
+their own platform and method, including 24 chapter browser cells/444 assertions,
+72 mobile browser cells/1,912 assertions, seven EPUBCheck 5.4.0 packages,
+native macOS Viewer evidence and one Thorium Reader 3.5.1 smoke test. They
+are not additional new executions on C′.
+
+### Exact tagged-commit remote checks
+
+The PR head passed the applicable protected checks, including PR Contract.
+The final main C′ had five successful workflows, seven actual successful
+jobs, with no skipped job counted as a pass:
+
+| Workflow | Job results | Exact C′ run |
+| --- | --- | --- |
+| CI | Linux checks; Tests on windows-latest | [52684180987](https://github.com/dongyaotalk/inkfacet/actions/runs/52684180987) |
+| Dependencies | Licenses, sources and advisories | [52684181037](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181037) |
+| Viewer example | Viewer dependency policy; Desktop build and headless viewer on Linux | [52684181051](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181051) |
+| Reference experiments (manual) | Fixed Typst fixtures | [52684288850](https://github.com/dongyaotalk/inkfacet/actions/runs/52684288850) |
+| macOS compatibility (manual) | Tests on macos-latest | [52684294909](https://github.com/dongyaotalk/inkfacet/actions/runs/52684294909) |
+
+PR [#146](https://github.com/dongyaotalk/inkfacet/pull/146) merged on
+2026-12-30, closing [#145](https://github.com/dongyaotalk/inkfacet/issues/145).
+The manual reference and macOS runs are on C′, not the PR head. The exact PR
+head had four workflows and six passing jobs (PR Contract, CI, Dependencies
+and Viewer); reference/macOS were not triggered there.
+
+### T47 actual publication and independent download
+
+The local archive was produced with `git archive --format=tar
+--prefix=inkfacet-0.2.0/ C′` and `gzip -n`. T47 renamed only the file to
+the actual Beijing publication date and regenerated its filename-relative
+checksum, then created the annotated tag and a draft, verified its assets
+and published. Anonymous independent downloads matched both approved local
+assets and the server-reported SHA-256 digests, and
+`shasum -a 256 -c SHA256SUMS.txt` passed. The archive has one safe root
+`inkfacet-0.2.0/`, 308 unique members (264 regular files, 44 directories),
+no links/special entries, no `private/`, `target/` or `.git/`, and matches
+the tagged Git objects. It includes all three locks, public examples, both
+licenses, font notices, independent reference tool and optional viewer.
+
+From the anonymously downloaded and extracted archive, T47 replayed
+`--version` (printed `inkfacet 0.2.0`), `--help`, strict HTML, strict JSON,
+and Content-only multiline-compatible JSON using the byte-equivalent
+verified T46 CLI (SHA-256
+`60e6cc1a5c16f92cf4b126e89aa42f2af04e5dd1900f9b8afa93a1a976c106fb`).
+Inspect reported 7 sections, 39 nodes, 4 unique images, 220 unique
+characters with 0 missing glyphs, and the compatibility warning count of
+22. Each carrier emitted the same verified public-fixture bytes:
+
+| Output | Size (B) | SHA-256 |
+| --- | ---: | --- |
+| HTML | 9853 | `ebbd03c64cbf6cb55de9557a56cac74cb0eb3de4e4b24b105cb5832e035d5510` |
+| PNG | 177723 | `2ee756fa8eb92052255b95216a67616c39588d3cce9082cff52adf3cccf3124b` |
+| EPUB | 13789 | `21b840df666ebce90a43598a0180ab4a8c9e09b60f32cdff0ec24c0a8ba6a538` |
+
+The independent EPUB structure check passed, and exits 2/3/4/5
+(argument conflict, strict JSON/missing continuation, output budget,
+protected destination) produced no new partial outputs or overwritten
+sentinels. This was fresh replay, not a new cold build. Physical mobile
+devices, actual pinch gestures, readers other than the recorded Thorium
+smoke and native Windows/Linux viewer interaction remain unverified.
+
+### T48 post-publication documentation and identity
+
+The immutable source archive retains pre-publication candidate text because
+C′ was frozen before release. T48 records the actual title, date, tag, assets,
+checksums and download instructions on live main in a separate
+[claimed documentation task #147](https://github.com/dongyaotalk/inkfacet/issues/147).
+Its PR head and eventual squash-main commit are distinct from the tagged
+C′; the native linked PR records their exact SHAs and checks. No self-referential
+commit ID, future pass or publication claim is entered in advance. T48
+does not retag, repack, modify released assets, change production code or
+authorize another release.
+
+On T48 the two public assets were downloaded again into a fresh directory,
+verified against the server and original checksums, and all 308 archive
+members matched the frozen file manifest. The corrected English and Chinese
+README shell blocks match. Sixteen example/help commands replayed on the
+newly extracted public inputs using the already verified T46 CLI and Viewer
+builds: all three chapter carriers, normal and selected-page delivery,
+complete book (3 pages), Typst and Markdown samples, independent EPUB checks
+and both legacy and local-edition headless Viewer modes. The root CLI
+`--version` is supported; the Viewer package version is recorded in its own
+manifest and lockfile rather than a Viewer `--version` flag. These replays did
+not rebuild the released archive or claim another cold build. Git-only
+checks belong to the T48 checkout, and the PR records its own actual results. If an engineering regression is found, document
+the affected version and use a separately authorized new corrective release,
+not a rewrite of the published history.
+
+GitHub release language navigation was corrected to use version-specific
+anchors without altering title, tag, assets or timestamps:
+[v0.2.0 English](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0#user-content-inkfacet-v020-english),
+[v0.2.0 简体中文](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0#user-content-inkfacet-v020-zh-cn),
+[v0.1.0 English](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0#user-content-inkfacet-v010-english)
+and [v0.1.0 简体中文](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0#user-content-inkfacet-v010-zh-cn).
+The releases list truncates long bodies; the old release uses its full-page
+links so the Chinese heading remains reachable.
