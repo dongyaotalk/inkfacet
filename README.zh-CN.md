@@ -8,15 +8,32 @@
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-> **发布状态。** 已发布的最新版本是**仅源码的 v0.1.0 Developer Preview（2026-12-28）**。它早于章节 HTML/JSON 交付、`inspect`、EPUB 输出、静态 JPEG 输入、有界虚线描边与解析式形状渐变，以及桌面阅读器的本地版式和保存位置功能。
->
-> **当前 v0.2.0 源码候选（未发布）。** 本检出是版本为 `0.2.0` 的工作区与可选阅读器候选，也是下文命令和示例图的对应版本；它不是 v0.1.0 源码归档。目前没有 v0.2.0 标签、源码归档、预编译二进制或软件仓库发行物；此处 `--version` 打印 `inkfacet 0.2.0`，而 v0.1.0 归档打印 `0.1.0`。详见[已发布 v0.1.0 与 v0.2.0 源码候选](#已发布-v010-与-v020-源码候选)及 [v0.2.0 发布说明](docs/release-notes-0.2.0.md)。
+> **最新发布：[v0.2.0 Developer Preview](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0)（北京时间 2026-12-30）。** 13:32:31（UTC+8）正式发布，仅提供源码。包含章节 HTML/JSON 输入、`inspect`、纸面/Web/EPUB 交付、JPEG、有界虚线与解析式渐变、Viewer 本地版式与阅读位置。不提供预编译应用、安装器、二进制、软件仓库包或容器。
 
-克隆仓库后，请在检出根目录运行下面每个 shell 代码块。第一次 `cargo run` 会按固定 Rust 工具链构建 Typst 等依赖，样例字体已随仓库提供；命令行不需要窗口工具包。以下所有输出路径都必须是新路径：CLI 拒绝覆盖已有文件或目录，重复运行时请换用新文件名或新目录。
+## 下载并构建 v0.2.0
+
+- [源码归档 — inkfacet-0.2.0-20261230-src.tar.gz](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/inkfacet-0.2.0-20261230-src.tar.gz)（6,632,652 字节）
+- [SHA256SUMS.txt](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/SHA256SUMS.txt)
+- 标签对应源码提交：[`8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5`](https://github.com/dongyaotalk/inkfacet/commit/8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5)
+- 归档 SHA-256：`cf40681e39c89aa9487e51f7486cc2b78bb4bffe3fad56bd77be4284e35f0018`
+- 精确标签提交 CI（5 个工作流、7 个作业均通过）：[Linux/Windows CI](https://github.com/dongyaotalk/inkfacet/actions/runs/52684180987) · [依赖检查](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181037) · [Viewer](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181051) · [固定 Typst 夹具](https://github.com/dongyaotalk/inkfacet/actions/runs/52684288850) · [macOS](https://github.com/dongyaotalk/inkfacet/actions/runs/52684294909)
+
+将两份文件下载到新目录，先校验再解压，然后进入归档唯一顶层目录；Linux 如无 `shasum`，可改用 `sha256sum -c SHA256SUMS.txt`。
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+tar -xzf inkfacet-0.2.0-20261230-src.tar.gz
+cd inkfacet-0.2.0
+cargo run --locked -- --version
+```
+
+预期输出 `inkfacet 0.2.0`。从源码构建需要固定 Rust/Cargo 1.100.1 和原生链接器；首次 Cargo 调用会获取尚未缓存的依赖并编译，样例字体已随仓库提供，CLI 不需要窗口工具包。归档保持不可变，内含冻结时的**发布前**文档，其中某些说明仍标记为「未发布候选」。当前网页文档是发布后更新的记录，标签和归档字节未改。详见[发布说明](docs/release-notes-0.2.0.md)与[经核验的发布记录](docs/release.md#v020-published-source-only-developer-preview-2026-12-30)。若想检出精确 Git 标签，可执行 `git clone --branch v0.2.0 https://github.com/dongyaotalk/inkfacet.git`；当前 `main` 之后可能包含新的工作。
+
+以下章节及构建示例从解压或克隆后的源码根目录运行。依赖 Git 元数据的检查（`check-project.py`、`git diff --check` 和 `check.sh`）应在 Git 检出而非解包归档中运行。CLI 拒绝覆盖已有文件或目录，重复运行请换新输出路径。
 
 ## 从一章开始
 
-v0.2.0 源码候选的最短路径，是把一份可信章节从显式 HTML 片段或 JSON 封套变成三种交付物：只读结构检查、语义化离线 HTML 与纸面 PNG，以及可选的 EPUB 3.3 包。[examples/edition/chapter-html](examples/edition/chapter-html/README.md) 中的公开七节夹具是 MIT OR Apache-2.0 下的原创项目内容，含 39 个语义锚点、三组带题表图和四个图像分片，并提供三个等价载体。
+v0.2.0 的最短路径，是把一份可信章节从显式 HTML 片段或 JSON 封套变成三种交付物：只读结构检查、语义化离线 HTML 与纸面 PNG，以及可选的 EPUB 3.3 包。[examples/edition/chapter-html](examples/edition/chapter-html/README.md) 中的公开七节夹具是 MIT OR Apache-2.0 下的原创项目内容，含 39 个语义锚点、三组带题表图和四个图像分片，并提供三个等价载体。
 
 ![两张由公开 chapter.json 夹具通过真实 InkFacet CLI 双栏渲染的纸面图，分别使用 1.25 倍与 2 倍倍率。每个裁剪都显示同一页第 2 页的题名「表 2 上下片的复核图」、橙角红条的第一片、紫角青绿带的续片，以及其后的说明段。](docs/images/inkfacet-chapter-print.png)
 
@@ -26,7 +43,7 @@ v0.2.0 源码候选的最短路径，是把一份可信章节从显式 HTML 片�
 
 同一公开夹具在真实 Chromium `161.0.8219.4`、`390 × 844` CSS 像素视口、设备倍率 2、`150%` 网页字号（正文 `24 px`）下的实际画面。页面宽度保持 `390` CSS 像素，文字在题名和两张有序图片旁自然重排。这是浏览器视口模拟，不是实体手机。来源和实测几何见 [docs/showcase.md](docs/showcase.md)，完整浏览器、纸面、预算与阅读系统矩阵见 [docs/chapter-validation.md](docs/chapter-validation.md)。
 
-**换了版式，也能找回原来的阅读位置。** 在 Mac 原生阅读器里，先打开单栏的 JSON 章节（5 页），保存「先记下读数，再复核一次。」中的「记」。退出后用同一章节的 HTML 重新打开，切成双栏（3 页），点击 **Load location**，高亮回到同一个字，而不只是跳回第 1 页。下面是未发布 v0.2.0 候选的两个独立窗口状态，不是 v0.1.0 发行包截图。
+**换了版式，也能找回原来的阅读位置。** 在 Mac 原生阅读器里，先打开单栏的 JSON 章节（5 页），保存「先记下读数，再复核一次。」中的「记」。退出后用同一章节的 HTML 重新打开，切成双栏（3 页），点击 **Load location**，高亮回到同一个字，而不只是跳回第 1 页。下面是v0.2.0 发布前实测的两个独立窗口状态，不是 v0.1.0 发行包截图。
 
 | 保存 · JSON · 单栏 | 重启后恢复 · HTML · 双栏 |
 | --- | --- |
@@ -42,7 +59,7 @@ cargo run --locked -- inspect examples/edition/chapter-html/chapter.json --input
 cargo run --locked -- inspect examples/edition/chapter-html/multiline.txt --input-format chapter-json --allow-content-newlines --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-这三条命令分别检查 HTML 片段、严格 JSON 封套和仅在 Content 内允许换行的 multiline JSON 载体。它们都会打印 `structure: ok`、`levels: 3`、`sections: 7`、`nodes: 39`、`paragraphs: 29`、`groups: 3`、`references: 4`、`unique_resources: 4`、七项目录，以及内置静态字体 `InkFacet Chapter` 的 `unique_chars=220 missing_chars=0`；multiline 载体还会在 stderr 报告换行规范化警告。`inspect` 不创建输出文件、不访问网络、不打印完整章节正文。`--structure-only` 不打开图片或字体，并报告 `assets=unchecked`、`fonts=unchecked`；缺失或无效资源会按组键、分片序号和相对路径列出。
+这三条命令分别检查 HTML 片段、严格 JSON 封套和仅在 Content 内允许换行的 multiline JSON 载体。它们都会打印 `structure: ok`、`levels: 3`、`sections: 7`、`nodes: 39`、`paragraphs: 29`、`groups: 3`、`references: 4`、`unique_resources: 4`、七项目录，以及内置静态字体 `InkFacet Chapter` 的 `unique_chars=220 missing_chars=0`；multiline 载体还会在 stdout 检查报告中显示 `newline-warning: count=22 first=bytes 177..178`。`inspect` 不创建输出文件、不访问网络、不打印完整章节正文。`--structure-only` 不打开图片或字体，并报告 `assets=unchecked`、`fonts=unchecked`；缺失或无效资源会按组键、分片序号和相对路径列出。
 
 ### 2. 一次导出 HTML、纸面 PNG 与 EPUB
 
@@ -83,13 +100,13 @@ python3 scripts/check-epub.py target/chapter-book/publication.epub
 - **载体必须显式。** 章节模式必须提供 `--input-format chapter-html|chapter-json`，不会从后缀猜测，也不会在解析失败后自动换通道。省略 `--input-format` 或写 `--input-format markdown` 时保持 Markdown 默认。`--allow-content-newlines` 只允许与 `chapter-json` 搭配，冲突参数退出 2。
 - **只用静态字体。** 章节模式要求成对的 `--font-dir DIR --body-font FAMILY`，只扫描该显式目录中的静态 OTF/TTF/TTC/OTC 字体；系统字体发现和网络包下载均被禁用。覆盖预检只检查 `cmap` 成员关系，不代表塑形或排版；内置 `InkFacet Chapter` 是有限子集，超出覆盖范围的文字请提供自己的静态字体。
 - **受控图片根。** 相对图片路径默认从输入文件父目录解析，也可用 `--assets-dir DIR` 指定受控根。夹具把每个表图分片写成 `data-image="true"` 包装内的一张图片，图片带 `data-src="tables/a.png"`（`data-src` 非空时 `src=""` 可行；两者冲突或同时为空则失败）。路径必须是安全的相对写法：绝对路径、URL、反斜杠、空段/点段/百分号段、符号链接、非常规文件、大小写冲突和保留名 `edition.typ` 都会被拒绝。静态 PNG 与 8 位基线/渐进 JPEG 会验证到最后一个块或扫描；动画、内嵌 ICC、媒体类型不匹配、截断或尾部多余数据均失败。每个被引用资源都会在编译或发布前检查，即使它不在所选纸面页上；缺失任何后续分片会以退出码 3 失败且不留下新输出。
-- **JSON 换行。** 严格 `chapter-json` 拒绝 `Data.Data.Content` 内的裸换行。`--allow-content-newlines` 只在该 JSON 字符串值内接受裸 LF 或 CRLF，统一规范化为 LF，并在 stderr 报告数量和首个区间，不改变输出字节。仓库中的 `multiline.txt` 就是该兼容变体；`--allow-content-newlines` 不能用于 `chapter-html`。
+- **JSON 换行。** 严格 `chapter-json` 拒绝 `Data.Data.Content` 内的裸换行。`--allow-content-newlines` 只在该 JSON 字符串值内接受裸 LF 或 CRLF，统一规范化为 LF，在 `inspect` stdout 中报告数量和首个区间、在 `edition` stderr 中发出警告，不改变输出字节。仓库中的 `multiline.txt` 就是该兼容变体；`--allow-content-newlines` 不能用于 `chapter-html`。
 
 章节命令共享一次解析、同一组已校验资源快照和一次纸面编译。退出码：`2` 为无效或冲突参数，`3` 为输入、内容、资源、字体、编译、页数或导入失败，`4` 为绘制或输出字节预算失败，`5` 为受保护目标或文件系统发布失败。三个载体、错误示例和来源见[章节夹具说明](examples/edition/chapter-html/README.md)。
 
 ## 命令行选项与退出码
 
-以 `cargo run --locked -- --help` 为准。v0.2.0 源码候选选项如下：
+以 `cargo run --locked -- --help` 为准。v0.2.0 选项如下：
 
 | 分组 | 选项 | 含义与默认值 |
 | --- | --- | --- |
@@ -105,7 +122,7 @@ python3 scripts/check-epub.py target/chapter-book/publication.epub
 
 支持的章节与 Markdown 内容是刻意受限的：章节 HTML 使用并列的 `section` 结构（`h1`–`h3`）、带键段落、由题名 `h4`、一个空占位 `h4` 和有序 `data-image="true"` 包装组成的图组；未知可见元素、活动标记、脚本、样式、事件属性、外部链接和不安全资源路径都会被拒绝。确切配置与预算见[决策 0022](docs/decisions/0022-chapter-input.md)、[决策 0024](docs/decisions/0024-chapter-assets.md) 和[决策 0025](docs/decisions/0025-chapter-print.md)。Typst 导入只覆盖受信静态本地项目的文档化子集；PDF、EPUB、LaTeX 和任意 HTML/Markdown 输入、通用浏览器排版引擎、GPU 绘制与不可信文档隔离不在范围内。
 
-## 验证本检出
+## 验证 Git 检出
 
 ```sh
 cargo run --locked -- --help
@@ -115,7 +132,7 @@ git diff --check
 bash scripts/check.sh
 ```
 
-`--version` 在当前未发布的 v0.2.0 源码候选上打印 `inkfacet 0.2.0`，在已发布的 v0.1.0 归档上打印 `inkfacet 0.1.0`；请结合 `--help` 与 Git 提交区分二者。`check.sh` 在依赖可用后运行确定性离线检查（包括章节夹具、已记录的文本/纸面版式以及移动端/EPUB 脚本测试）。浏览器与阅读系统检查是可选的独立步骤：
+`--version` 在已发布的 v0.2.0 归档和本版本工作区上打印 `inkfacet 0.2.0`，在已发布的 v0.1.0 归档上打印 `inkfacet 0.1.0`；请结合 `--help` 与 Git 提交区分二者；版本号本身不能区分发布后的文档提交。`check.sh` 在依赖可用后运行确定性离线检查（包括章节夹具、已记录的文本/纸面版式以及移动端/EPUB 脚本测试）。浏览器与阅读系统检查是可选的独立步骤：
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p inkfacet-cli
@@ -162,18 +179,18 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 
 不发布预编译 `.app`、安装器或二进制。原生 Windows/Linux 阅读器界面、实体移动设备、真实双指缩放，以及除已记录的 macOS Thorium 冒烟之外的阅读系统均未验证。
 
-## 已发布 v0.1.0 与 v0.2.0 源码候选
+## 已发布 v0.1.0 与 v0.2.0
 
-| 方面 | 已发布 v0.1.0 源码归档（2026-12-28） | v0.2.0 源码候选（未发布） |
+| 方面 | 已发布 v0.1.0 源码归档（2026-12-28） | 已发布 v0.2.0 源码归档（2026-12-30） |
 | --- | --- | --- |
 | Typst 渲染与演示 | `render`、`demo`、PNG 页面、实心路径、原生数学、PNG 图片 | 增加静态 JPEG 输入、有界虚线/点线描边与解析式形状渐变 |
 | 受限 Markdown 版式 | `edition` 输出 HTML、单张纸面 PNG、`--book-dir` 与预算 | 增加可选 `--epub` 与 `publication.epub`；旧 Markdown 输出保持逐字节一致 |
 | 章节 HTML/JSON | 不存在；没有 `inspect`、`--input-format`、章节模型或章节发射器 | 提供 `inspect`、三载体章节解析、章节 HTML、纸面排版、EPUB 导航、单页与整篇交付 |
 | 桌面阅读器 | Typst 课文/弦课预览、固定 Bridge 展示、搜索与选择 | 增加显式 Local 章节 HTML/JSON 与 Markdown 版式、缓存网页字号、显式导出和保存/加载位置 |
 | 验证报告 | 移动端 Chromium/WebKit 72 格基线及更早发布证据 | 增加章节 24 格矩阵、EPUBCheck 5.4.0、阅读器 headless RSS/取消测量及 macOS Thorium 3.5.1 冒烟 |
-| 版本与产物 | [v0.1.0 发布页](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0)上的源码归档 `inkfacet-0.1.0-20261228-src.tar.gz` 与 `SHA256SUMS.txt` | 工作区与阅读器 manifest/lockfile 为 `0.2.0`；`--version` 打印 `inkfacet 0.2.0`；未打标签且未发布：没有 v0.2.0 源码归档、标签、二进制、安装器或软件仓库包 |
+| 版本与产物 | [v0.1.0 发布页](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0)上的源码归档 `inkfacet-0.1.0-20261228-src.tar.gz` 与 `SHA256SUMS.txt` | [v0.2.0 发布页](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0)上的源码归档 [inkfacet-0.2.0-20261230-src.tar.gz](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/inkfacet-0.2.0-20261230-src.tar.gz) 与 [SHA256SUMS.txt](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/SHA256SUMS.txt)；无二进制、安装器或软件仓库包 |
 
-v0.1.0 源码归档是仅源码的 Developer Preview：请从 v0.1.0 发布页下载归档和 `SHA256SUMS.txt`，用 `sha256sum -c SHA256SUMS.txt`（macOS 可用 `shasum -a 256 -c SHA256SUMS.txt`）核验，解压其唯一的 `inkfacet-0.1.0/` 目录并在该目录构建。不要据此推断旧归档支持章节、`inspect`、EPUB、JPEG、虚线/渐变或 Local 阅读器；这些功能只存在于未发布的 v0.2.0 源码候选，直到另行授权发布。本候选只更新带版本的 manifest、锁文件、文档和发布说明；不创建标签、源码归档、二进制或 Release。详见 [v0.2.0 发布说明](docs/release-notes-0.2.0.md)与[发布检查清单](docs/release.md#t45-v020-source-only-release-candidate-rehearsal-unreleased-2026-12-30)。
+两个版本均为仅源码 Developer Preview。[v0.1.0 归档及校验文件](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0)解压后唯一顶层目录为 `inkfacet-0.1.0/`。不要从这份历史归档推断其支持章节、`inspect`、EPUB、JPEG、虚线/渐变或 Local 阅读器；这些能力已包含在 v0.2.0 中。精确标签提交、验收与归档不可变规则见[发布记录](docs/release.md#v020-published-source-only-developer-preview-2026-12-30)。
 
 ## 限制、字体、隐私与发布边界
 
@@ -182,7 +199,7 @@ v0.1.0 源码归档是仅源码的 Developer Preview：请从 v0.1.0 发布页�
 - **资源与输出。** 图片只接受静态 PNG 或 8 位基线/渐进 JPEG；动画、ICC、SVG 和内嵌 PDF 不支持。HTML 以 data URL 内嵌原始图片字节（包括图片中可能已有的元数据），因此导出的 HTML 应按源文档同样保管。EPUB 与 HTML 会包含原始图片、注释和正文；输出只写入新路径，强制终止或文件系统失败时可能留下部分文件（多文件发布不宣称崩溃原子性）。只有 `manifest.tsv` 是整篇完成标记，缺少它的目录属于未完成输出。
 - **浏览器、阅读器与阅读系统边界。** Chromium 与 WebKit 结果来自模拟视口的真实桌面引擎，不是实体 iPhone/Android 测试。桌面阅读器需要带 OpenGL 的图形会话，原生 Windows/Linux 阅读器界面未验证。唯一真实阅读系统冒烟使用 macOS Thorium Reader 3.5.1，只验证一次目录跳转与表图续片；其他阅读器、辅助技术和移动阅读应用未验证。不宣称跨平台性能保证。
 - **隐私。** 构建、渲染、检查和测试不上传内容；浏览器验证只从 `127.0.0.1` 提供单个本地 HTML 文件并中止非精确请求。Inspect 只打印结构和有界诊断，不输出完整章节正文，错误消息不回显整篇文档。阅读器位置文件只在显式 Save 时以独占新建写入，并提示摘录和上下文可能含敏感文字。本仓库的示例图和夹具均为原创公开项目材料，不包含私人文档、文件名、路径、截图或对话。
-- **发布边界。** 当前检出是未发布的 v0.2.0 源码候选；测试和文档不授权发布二进制、标签、Release、软件仓库包或修改保护规则。人工发布门槛与历史证据见[发布检查清单](docs/release.md)。
+- **发布边界。** v0.2.0 是仅源码 Developer Preview；测试和文档不授权未来发布二进制、标签、Release、软件仓库包或修改保护规则。人工发布门槛与历史证据见[发布检查清单](docs/release.md)。
 
 ## 架构与 API 入口
 
@@ -213,17 +230,17 @@ v0.1.0 源码归档是仅源码的 Developer Preview：请从 v0.1.0 发布页�
 
 [长页测量](docs/decisions/0006-long-page.md)比较 512 行页面的首帧、远距跳转与连续缩放。[真实页面检查](docs/decisions/0011-m0c.md)覆盖五页中文、数学、图片和内存峰值；28 组页面/倍率组合全部精确重组。加入[有界字形缓存](docs/decisions/0012-glyph-cache.md)后，第 4 页 2 倍重复 CPU 绘制中位数为 2.33 ms，同机保留 Typst 页面为 1.48 ms；冷绘制、CLI 耗时和峰值内存取舍保留在两份报告中。
 
-[章节验收](docs/chapter-validation.md)记录 v0.2.0 源码候选证据：Chromium/WebKit 24 格（444 项断言）、四种纸面栏数/倍率组合、重复资源与 25 节长章节、刚好/超过输入/页数/输出预算、缺续片失败、七个包的 EPUBCheck v5.4.0 结果、阅读器 headless 首帧/暖帧/跳转/缩放耗时、峰值 RSS、受管缓冲与 SIGTERM 取消，以及独立的 macOS Thorium Reader 3.5.1 冒烟。[移动端验证](docs/mobile-validation.md)记录 72 格 Chromium/WebKit 基线（1912 项断言）；[示例图来源](docs/showcase.md)记录每张 README 示例图的制作过程；[发布检查清单](docs/release.md)把 v0.1.0 历史演练与当前验证记录分开保留。
+[章节验收](docs/chapter-validation.md)记录 v0.2.0 发布前验收证据：Chromium/WebKit 24 格（444 项断言）、四种纸面栏数/倍率组合、重复资源与 25 节长章节、刚好/超过输入/页数/输出预算、缺续片失败、七个包的 EPUBCheck v5.4.0 结果、阅读器 headless 首帧/暖帧/跳转/缩放耗时、峰值 RSS、受管缓冲与 SIGTERM 取消，以及独立的 macOS Thorium Reader 3.5.1 冒烟。[移动端验证](docs/mobile-validation.md)记录 72 格 Chromium/WebKit 基线（1912 项断言）；[示例图来源](docs/showcase.md)记录每张 README 示例图的制作过程；[发布检查清单](docs/release.md)把 v0.1.0 历史演练与当前验证记录分开保留。
 
 ## 路线、贡献、许可与安全
 
-里程碑与工程方向见[路线图](docs/roadmap.md)，候选证据和发布记录见[发布检查清单](docs/release.md)。版本 `0.1.0` 是已发布的最新仅源码 Developer Preview；版本 `0.2.0` 是未发布的仅源码候选，说明见[发布说明](docs/release-notes-0.2.0.md)，不意味着新版本已经发布。
+里程碑与工程方向见[路线图](docs/roadmap.md)，候选和发布证据见[发布检查清单](docs/release.md)，另见[v0.2.0 发布说明](docs/release-notes-0.2.0.md)。版本 `0.2.0` 是最新已发布的仅源码 Developer Preview；`main` 后续提交由各自 Git SHA 标识，不是该归档。
 
 ### 版本政策
 
-- 稳定版本与标签遵循 SemVer：已发布的 Cargo 版本 `0.1.0` 对应 Git 标签 `v0.1.0`；候选 `0.2.0` 只有在另行授权、打标签并发布后才对应 Git 标签 `v0.2.0`。0.x 期间，不兼容变更使用次版本号，兼容修复使用补丁版本；不承诺 1.0 前完整 API 稳定性。
+- 稳定版本与标签遵循 SemVer：Cargo 版本 `0.1.0` 对应 Git 标签 `v0.1.0`，`0.2.0` 对应 `v0.2.0`。0.x 期间，不兼容变更使用次版本号，兼容修复使用补丁版本；不承诺 1.0 前完整 API 稳定性。
 - 开发快照使用合法 SemVer 预发布版本，例如 `0.2.0-dev.YYYYMMDD.N`，其中 `YYYYMMDD` 是 Asia/Shanghai 构建或快照日期，`N` 是该基础版本和日期从 1 开始的正整数序列号，不带前导零。若另行授权，快照标签可使用 `v0.2.0-dev.YYYYMMDD.N`。已发布版本绝不覆盖或复用；普通提交仍由 Git SHA 标识，不自动改版本或创建日期标签。
-- 发布标题使用正式 SemVer 与实际北京时间日期，例如 `InkFacet v0.1.0 · 2026-12-28`。v0.1.0 是用固定 Rust 工具链和原生链接器从源码构建的仅源码 Developer Preview，不是 API 稳定性承诺。v0.2.0 仍为候选时，本检出不预填其标题、发布日期、标签、归档 URL 或校验和。
+- 发布标题使用正式 SemVer 与实际北京时间日期，例如 `InkFacet v0.2.0 · 2026-12-30`。两个已发布版本都是用固定 Rust 工具链与原生链接器从源码构建的仅源码 Developer Preview，不是 API 稳定性承诺。后续发布仍需另行授权。
 
 ### 参与开发与可选的 AI 工具
 

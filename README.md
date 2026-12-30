@@ -8,15 +8,32 @@ An open-source document rendering engine written in Rust.
 [![CI](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/ci.yml)
 [![Dependencies](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml/badge.svg)](https://github.com/dongyaotalk/inkfacet/actions/workflows/dependencies.yml)
 
-> **Release status.** The latest published release is the source-only **v0.1.0 Developer Preview (2026-12-28)**. It predates chapter HTML/JSON delivery, `inspect`, EPUB output, static JPEG input, bounded dashed strokes and analytic shape gradients, and the desktop viewer's local-edition and saved-location features.
->
-> **Current v0.2.0 source candidate (unreleased).** This checkout carries the version `0.2.0` workspace and optional viewer candidate, and is the subject of the commands and captures below. It is not the v0.1.0 source archive. No v0.2.0 tag, source archive, prebuilt binary or registry package has been published; `--version` prints `inkfacet 0.2.0` here, while the v0.1.0 archive prints `0.1.0`. See [Published v0.1.0 versus the v0.2.0 source candidate](#published-v010-versus-the-v020-source-candidate) and the [v0.2.0 release notes](docs/release-notes-0.2.0.md).
+> **Latest release: [v0.2.0 Developer Preview](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0) (2026-12-30, Beijing).** Source only, published at 13:32:31 UTC+8. Chapter HTML/JSON input, `inspect`, paper/Web/EPUB delivery, JPEG, bounded dashed strokes and analytic gradients, and local Viewer editions and reading locations are included. No prebuilt application, installer, binary, registry package or container is distributed.
 
-Clone the repository and run every shell block below from the checkout root. The first `cargo run` builds the pinned Rust toolchain, Typst and other dependencies; sample fonts are bundled. The CLI needs no window toolkit. Every output path below is a new path: the CLI refuses to overwrite existing files or directories, so choose fresh names on repeat runs.
+## Download v0.2.0 and build
+
+- [Source archive — inkfacet-0.2.0-20261230-src.tar.gz](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/inkfacet-0.2.0-20261230-src.tar.gz) (6,632,652 bytes)
+- [SHA256SUMS.txt](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/SHA256SUMS.txt)
+- Tagged source commit: [`8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5`](https://github.com/dongyaotalk/inkfacet/commit/8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5)
+- Archive SHA-256: `cf40681e39c89aa9487e51f7486cc2b78bb4bffe3fad56bd77be4284e35f0018`
+- Exact tagged-commit CI (5 workflows, 7 jobs passed): [Linux/Windows CI](https://github.com/dongyaotalk/inkfacet/actions/runs/52684180987) · [Dependencies](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181037) · [Viewer](https://github.com/dongyaotalk/inkfacet/actions/runs/52684181051) · [Fixed Typst fixtures](https://github.com/dongyaotalk/inkfacet/actions/runs/52684288850) · [macOS](https://github.com/dongyaotalk/inkfacet/actions/runs/52684294909)
+
+Download both files to a fresh directory, verify before extraction, and enter the archive's single root. On Linux use `sha256sum -c SHA256SUMS.txt` in place of `shasum` if needed.
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+tar -xzf inkfacet-0.2.0-20261230-src.tar.gz
+cd inkfacet-0.2.0
+cargo run --locked -- --version
+```
+
+Expect `inkfacet 0.2.0`. Build from source with pinned Rust/Cargo 1.100.1 and a native linker; the first Cargo invocation retrieves missing dependencies and builds them. Sample fonts are bundled; the CLI needs no window toolkit. The archive is immutable and contains the frozen **pre-publication** documentation, so some archive text still says “unreleased candidate.” This website's post-release documentation differs from that archived record; the tag and bytes have not been changed. See the [release notes](docs/release-notes-0.2.0.md) and [verified release record](docs/release.md#v020-published-source-only-developer-preview-2026-12-30). For a Git checkout of the exact tag, use `git clone --branch v0.2.0 https://github.com/dongyaotalk/inkfacet.git`; current `main` may later contain newer work.
+
+Run the chapter/build examples below from the extracted or cloned source root. Repository-specific checks that require Git metadata (`check-project.py`, `git diff --check` and `check.sh`) must use a Git checkout, not the unpacked archive. Choose a new output path on repeat runs; existing files and directories are protected.
 
 ## Start with a chapter
 
-The shortest path through the v0.2.0 source candidate takes one trusted chapter from an explicit HTML fragment or JSON envelope to three deliverables: a read-only structure check, a semantic offline HTML edition and print PNGs, and an optional EPUB 3.3 package. The public seven-section fixture in [examples/edition/chapter-html](examples/edition/chapter-html/README.md) is original project content under MIT OR Apache-2.0. It has 39 semantic anchors, three captioned tables and four image parts across three carriers.
+The shortest path through v0.2.0 takes one trusted chapter from an explicit HTML fragment or JSON envelope to three deliverables: a read-only structure check, a semantic offline HTML edition and print PNGs, and an optional EPUB 3.3 package. The public seven-section fixture in [examples/edition/chapter-html](examples/edition/chapter-html/README.md) is original project content under MIT OR Apache-2.0. It has 39 semantic anchors, three captioned tables and four image parts across three carriers.
 
 ![Two real 2-column InkFacet CLI renders of the public chapter.json fixture at 1.25x and 2x print scales. Each crop shows the same page-2 caption 表 2 上下片的复核图, the orange/red first part and the purple/teal continuation part, followed by their explanatory paragraph.](docs/images/inkfacet-chapter-print.png)
 
@@ -26,7 +43,7 @@ Both panels are crops of separate real CLI renders of `chapter.json` with `--col
 
 The same public fixture in a real Chromium `161.0.8219.4` viewport at `390 × 844` CSS pixels, device scale factor 2, `150%` Web type (`24 px` body text). The page width stays `390` CSS pixels and the text reflows beside the caption and both ordered images. This is browser viewport emulation, not a physical phone. Provenance and measured geometry are in [docs/showcase.md](docs/showcase.md); the full browser, print, budget and reading-system matrix is in [docs/chapter-validation.md](docs/chapter-validation.md).
 
-**A reading position survives a layout change.** In the native Mac viewer, the five-page, one-column JSON edition saves the selected character `记` in the sentence `先记下读数，再复核一次。`. After quitting and opening the equivalent HTML fixture in two columns (three pages), **Load location** highlights the same character, not just page 1. These are separate windows from the unreleased v0.2.0 candidate, not screenshots of the v0.1.0 archive.
+**A reading position survives a layout change.** In the native Mac viewer, the five-page, one-column JSON edition saves the selected character `记` in the sentence `先记下读数，再复核一次。`. After quitting and opening the equivalent HTML fixture in two columns (three pages), **Load location** highlights the same character, not just page 1. These are separate windows from the recorded v0.2.0 pre-release validation, not screenshots of the v0.1.0 archive.
 
 | Save · JSON · 1 column | Restore after relaunch · HTML · 2 columns |
 | --- | --- |
@@ -42,7 +59,7 @@ cargo run --locked -- inspect examples/edition/chapter-html/chapter.json --input
 cargo run --locked -- inspect examples/edition/chapter-html/multiline.txt --input-format chapter-json --allow-content-newlines --font-dir examples/chapter --body-font "InkFacet Chapter"
 ```
 
-These three commands inspect the HTML fragment, strict JSON envelope and Content-only multiline JSON carrier. Each prints `structure: ok`, `levels: 3`, `sections: 7`, `nodes: 39`, `paragraphs: 29`, `groups: 3`, `references: 4`, `unique_resources: 4`, the seven-entry outline and the font summary `unique_chars=220 missing_chars=0` for the bundled static `InkFacet Chapter` face; the multiline carrier additionally reports its newline normalization warning on stderr. `inspect` creates no output files, fetches no network resources and prints no full chapter text. `--structure-only` opens no images or fonts and reports `assets=unchecked` and `fonts=unchecked`; missing or invalid assets are listed with group key, part ordinal and relative path.
+These three commands inspect the HTML fragment, strict JSON envelope and Content-only multiline JSON carrier. Each prints `structure: ok`, `levels: 3`, `sections: 7`, `nodes: 39`, `paragraphs: 29`, `groups: 3`, `references: 4`, `unique_resources: 4`, the seven-entry outline and the font summary `unique_chars=220 missing_chars=0` for the bundled static `InkFacet Chapter` face; the multiline carrier additionally reports `newline-warning: count=22 first=bytes 177..178` in the stdout inspection report. `inspect` creates no output files, fetches no network resources and prints no full chapter text. `--structure-only` opens no images or fonts and reports `assets=unchecked` and `fonts=unchecked`; missing or invalid assets are listed with group key, part ordinal and relative path.
 
 ### 2. Export HTML, print PNG and EPUB in one run
 
@@ -83,13 +100,13 @@ python3 scripts/check-epub.py target/chapter-book/publication.epub
 - **Explicit carrier.** `--input-format chapter-html|chapter-json` is required for chapter mode and is never guessed from a suffix; parse failures never fall back to another carrier. Markdown stays the default when `--input-format` is omitted or `--input-format markdown` is given. `--allow-content-newlines` is valid only with `chapter-json`; conflicting flags exit 2.
 - **Static fonts only.** Chapter modes require paired `--font-dir DIR --body-font FAMILY`. Only static OTF/TTF/TTC/OTC faces in that explicit directory are scanned; system fonts and network packages are disabled. The coverage preflight checks `cmap` membership only, not shaping or layout, and the bundled `InkFacet Chapter` face is a limited subset. Supply your own static fonts for text outside its coverage.
 - **Controlled image root.** Relative image paths resolve under the input file's parent by default, or under `--assets-dir DIR` when supplied. The fixture encodes each table part as an image with `data-src="tables/a.png"` inside an ordered `data-image="true"` wrapper (an empty `src=""` is allowed when `data-src` is non-empty; a conflicting pair or two empty sources fails). Paths must be safe relative spellings: absolute paths, URLs, backslash spellings, empty/dot/percent segments, symlinks, non-regular entries, case conflicts and the reserved `edition.typ` name are rejected. Static PNG and 8-bit baseline/progressive JPEG files are validated to their final chunk/scan; animations, embedded ICC profiles, media-type mismatches and truncated or trailing data fail. Every referenced asset is checked before compilation or publication, even if it is not on the selected print page; missing later parts fail with exit 3 and leave no new outputs.
-- **JSON newlines.** Strict `chapter-json` rejects raw line breaks inside `Data.Data.Content`. `--allow-content-newlines` accepts raw LF or CRLF only inside that JSON string, normalizes each to LF and emits a count/first-interval warning on stderr without changing rendered bytes. The committed `multiline.txt` fixture carries the compatible variant; `--allow-content-newlines` is not valid for `chapter-html`.
+- **JSON newlines.** Strict `chapter-json` rejects raw line breaks inside `Data.Data.Content`. `--allow-content-newlines` accepts raw LF or CRLF only inside that JSON string, normalizes each to LF and reports the count and first interval in `inspect` stdout and emits an `edition` warning on stderr, without changing rendered bytes. The committed `multiline.txt` fixture carries the compatible variant; `--allow-content-newlines` is not valid for `chapter-html`.
 
 The chapter commands share the same parse, checked asset snapshot map and print compilation. Exit status is `2` for invalid or conflicting arguments, `3` for input, content, asset, font, compile, page-limit or import failures, `4` for render or output-byte budgets and `5` for protected targets or filesystem publication failures. See [the chapter fixture guide](examples/edition/chapter-html/README.md) for the three carriers, error examples and provenance.
 
 ## Command-line options and exit status
 
-Run `cargo run --locked -- --help` for the authoritative help. The v0.2.0 source-candidate options are:
+Run `cargo run --locked -- --help` for the authoritative help. The v0.2.0 options are:
 
 | Group | Options | Meaning and defaults |
 | --- | --- | --- |
@@ -105,7 +122,7 @@ Run `cargo run --locked -- --help` for the authoritative help. The v0.2.0 source
 
 Supported chapter and Markdown content is deliberately restricted: chapter HTML uses sibling `section` landmarks (`h1`–`h3`), keyed paragraphs, figure groups with one caption `h4`, one empty placeholder `h4` and ordered `data-image="true"` wrappers; unknown visible elements, active markup, scripts, styles, event attributes, external links and unsafe asset paths are rejected. The exact profile and budgets are in [decision 0022](docs/decisions/0022-chapter-input.md), [decision 0024](docs/decisions/0024-chapter-assets.md) and [decision 0025](docs/decisions/0025-chapter-print.md). Typst import covers trusted static local projects within the documented subset; PDF, EPUB, LaTeX and arbitrary HTML/Markdown input, a general browser layout engine, GPU drawing and untrusted-document isolation are outside scope.
 
-## Verify this checkout
+## Verify a Git checkout
 
 ```sh
 cargo run --locked -- --help
@@ -115,7 +132,7 @@ git diff --check
 bash scripts/check.sh
 ```
 
-`--version` prints `inkfacet 0.2.0` for this unreleased v0.2.0 source candidate and `inkfacet 0.1.0` for the published v0.1.0 archive; compare `--help` and the Git commit to tell them apart. `check.sh` runs deterministic offline checks (including the chapter fixture, captured text/print layout and mobile/EPUB script tests) after dependencies are available. Browser and reading-system checks are optional and separate:
+`--version` prints `inkfacet 0.2.0` for the published v0.2.0 archive and this version of the workspace and `inkfacet 0.1.0` for the published v0.1.0 archive; compare `--help` and the Git commit to tell them apart; the version string alone does not identify a post-release commit. `check.sh` runs deterministic offline checks (including the chapter fixture, captured text/print layout and mobile/EPUB script tests) after dependencies are available. Browser and reading-system checks are optional and separate:
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p inkfacet-cli
@@ -162,18 +179,18 @@ The fixed **Bridge editions** view switches one/two-column print layouts (five/f
 
 No prebuilt `.app`, installer or binary is distributed. Native Windows/Linux viewer UI, physical mobile devices, real pinch zoom and readers other than the recorded macOS Thorium smoke test remain unverified.
 
-## Published v0.1.0 versus the v0.2.0 source candidate
+## Published v0.1.0 versus v0.2.0
 
-| Area | Published v0.1.0 source archive (2026-12-28) | v0.2.0 source candidate (unreleased) |
+| Area | Published v0.1.0 source archive (2026-12-28) | Published v0.2.0 source archive (2026-12-30) |
 | --- | --- | --- |
 | Typst render and demo | `render`, `demo`, PNG pages, solid paths, native math, PNG images | Adds static JPEG input, bounded dashed/dotted strokes and analytic shape gradients |
 | Restricted Markdown edition | `edition` with HTML, one print PNG, `--book-dir` and budgets | Adds optional `--epub` and `publication.epub`; legacy Markdown output remains byte-identical |
 | Chapter HTML/JSON | Not present; no `inspect`, `--input-format`, chapter model or chapter emitters | `inspect`, three-carrier chapter parsing, chapter HTML, print layout, EPUB navigation, single-page and book delivery |
 | Desktop viewer | Typst chapter/chord preview, fixed Bridge showcase, search and selection | Adds explicit Local chapter HTML/JSON and Markdown editions, cached Web scales, explicit export and Save/Load location |
 | Verification reports | Mobile Chromium/WebKit 72-cell baseline and earlier release evidence | Adds chapter 24-cell matrix, EPUBCheck 5.4.0, headless viewer RSS/cancellation and a macOS Thorium 3.5.1 smoke test |
-| Version and artifacts | `0.1.0` source archive `inkfacet-0.1.0-20261228-src.tar.gz` plus `SHA256SUMS.txt` on the [v0.1.0 release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0) | Workspace and viewer manifests/lockfiles at `0.2.0`; `--version` prints `inkfacet 0.2.0`; untagged and unreleased: no v0.2.0 source archive, tag, binary, installer or registry package |
+| Version and artifacts | `0.1.0` source archive `inkfacet-0.1.0-20261228-src.tar.gz` plus `SHA256SUMS.txt` on the [v0.1.0 release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0) | `0.2.0` source archive [inkfacet-0.2.0-20261230-src.tar.gz](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/inkfacet-0.2.0-20261230-src.tar.gz) and [SHA256SUMS.txt](https://github.com/dongyaotalk/inkfacet/releases/download/v0.2.0/SHA256SUMS.txt) on the [v0.2.0 release](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0); no binary, installer or registry package |
 
-The v0.1.0 source archive is a source-only Developer Preview: download the archive and `SHA256SUMS.txt` from the v0.1.0 release, verify with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c SHA256SUMS.txt` on macOS), extract its single `inkfacet-0.1.0/` directory and build from that directory. Do not infer chapter, `inspect`, EPUB, JPEG, dashed/gradient or Local-viewer support from the old archive; those features exist only in the unreleased v0.2.0 source candidate until a later release is separately authorized. This candidate updates versioned manifests, lockfiles, documentation and release notes only; it creates no tag, source archive, binary or release. See the [v0.2.0 release notes](docs/release-notes-0.2.0.md) and the [release checklist](docs/release.md#t45-v020-source-only-release-candidate-rehearsal-unreleased-2026-12-30).
+Both versions are source-only Developer Previews. The [v0.1.0 archive and verification file](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.1.0) unpack to `inkfacet-0.1.0/`. Do not infer chapter, `inspect`, EPUB, JPEG, dashed/gradient or Local-viewer support from that historical archive; those features are part of v0.2.0. Refer to the [release record](docs/release.md#v020-published-source-only-developer-preview-2026-12-30) for the exact tagged commit, verification and unchanged-archive policy.
 
 ## Limits, fonts, privacy and release boundaries
 
@@ -182,7 +199,7 @@ The v0.1.0 source archive is a source-only Developer Preview: download the archi
 - **Assets and outputs.** Images are validated static PNG or 8-bit baseline/progressive JPEG resources; animations, ICC profiles, SVG and embedded PDF are unsupported. HTML embeds the original image bytes as data URLs (including any image metadata), so treat an exported HTML like the source document. EPUB and HTML outputs contain the original images, notes and text; output files are created at new paths and may be partially present after forced termination or filesystem failure (multi-file publication is not crash-atomic). The manifest is the only completed-book marker; a directory without `manifest.tsv` is incomplete.
 - **Browser, viewer and reader limits.** Chromium and WebKit observations are real desktop engines in emulated viewports, not physical iPhone/Android tests. The desktop viewer requires a graphical OpenGL session; native Windows/Linux viewer UI is unverified. The single real reading-system smoke test used Thorium Reader 3.5.1 on macOS for one TOC jump and table continuation; other readers, assistive technology and mobile reader apps are unverified. No portable performance guarantee is claimed.
 - **Privacy.** Building, rendering, inspecting and testing perform no upload; browser validation serves the single local HTML file from `127.0.0.1` with non-exact requests aborted. Inspect prints structure and bounded diagnostics, never full chapter text, and error messages do not echo whole documents. Saved viewer location files stay local, are written only on explicit Save, use exclusive creation and warn that excerpts/context may contain sensitive text. The showcase images and fixtures in this repository are original public project material; no private document, filename, path, screenshot or conversation is included.
-- **Release boundary.** This checkout is the unreleased v0.2.0 source candidate; tests and documentation do not authorize publishing a binary, tag, release, registry package or altering protection rules. See the [release checklist](docs/release.md) for the manual gate and historical evidence.
+- **Release boundary.** v0.2.0 is a source-only Developer Preview. Tests and documentation do not authorize a future binary, tag, release, registry package or protection-rule change. See the [release checklist](docs/release.md) for the manual gate and historical evidence.
 
 ## Architecture and API entry points
 
@@ -213,17 +230,17 @@ Only measurements with a recorded baseline, platform and method are quoted here.
 
 [Long-page measurements](docs/decisions/0006-long-page.md) compare first draw, distant jumps and continuous zoom on a 512-row page. [Real-page checks](docs/decisions/0011-m0c.md) cover five Chinese pages, math, images and memory peaks; all 28 page/scale combinations reassembled exactly. After the [bounded glyph cache](docs/decisions/0012-glyph-cache.md), median repeated CPU drawing of the fourth page at 2× was 2.33 ms here versus 1.48 ms with the retained Typst page on one Intel Mac; cold draws, CLI timings and peak-memory trade-offs remain in the two reports.
 
-[Chapter validation](docs/chapter-validation.md) records the v0.2.0 source candidate evidence: 24 Chromium/WebKit cells (444 assertions), four print column/scale layouts, repeated-asset and 25-section long-chapter runs, exact/over input/page/output budgets, missing continuation-image failure, EPUBCheck v5.4.0 results for seven packages, headless viewer first/warm/jump/zoom timings, peak RSS, managed buffers and SIGTERM cancellation, and a separate macOS Thorium Reader 3.5.1 smoke test. [Mobile validation](docs/mobile-validation.md) records the 72-cell Chromium/WebKit baseline (1912 assertions); [showcase provenance](docs/showcase.md) records how every README capture was produced; [release checklist](docs/release.md) keeps the v0.1.0 historical rehearsals and current validation records separate.
+[Chapter validation](docs/chapter-validation.md) records the pre-publication validation evidence for v0.2.0: 24 Chromium/WebKit cells (444 assertions), four print column/scale layouts, repeated-asset and 25-section long-chapter runs, exact/over input/page/output budgets, missing continuation-image failure, EPUBCheck v5.4.0 results for seven packages, headless viewer first/warm/jump/zoom timings, peak RSS, managed buffers and SIGTERM cancellation, and a separate macOS Thorium Reader 3.5.1 smoke test. [Mobile validation](docs/mobile-validation.md) records the 72-cell Chromium/WebKit baseline (1912 assertions); [showcase provenance](docs/showcase.md) records how every README capture was produced; [release checklist](docs/release.md) keeps the v0.1.0 historical rehearsals and current validation records separate.
 
 ## Roadmap, contributing, license and security
 
-See the [roadmap](docs/roadmap.md) for milestones and engineering direction, and the [release checklist](docs/release.md) for candidate evidence and release records. Version `0.1.0` is the latest published source-only Developer Preview; version `0.2.0` is an unreleased source-only candidate under [its release notes](docs/release-notes-0.2.0.md) and does not imply a new release.
+See the [roadmap](docs/roadmap.md) for milestones and engineering direction, the [release checklist](docs/release.md) for candidate and publication evidence, and the [v0.2.0 release notes](docs/release-notes-0.2.0.md). Version `0.2.0` is the latest published source-only Developer Preview. Later commits on `main` are identified by their own Git SHA and are not that archive.
 
 ### Versioning policy
 
-- Stable releases and tags follow SemVer: published Cargo version `0.1.0` pairs with Git tag `v0.1.0`; the candidate `0.2.0` will pair with Git tag `v0.2.0` only if separately authorized, tagged and released. During 0.x, incompatible changes use minor versions and compatible fixes use patch releases; complete API stability before 1.0 is not promised.
+- Stable releases and tags follow SemVer: Cargo `0.1.0` pairs with Git tag `v0.1.0`, and `0.2.0` with `v0.2.0`. During 0.x, incompatible changes use minor versions and compatible fixes use patch releases; complete API stability before 1.0 is not promised.
 - Development snapshots use a valid SemVer prerelease such as `0.2.0-dev.YYYYMMDD.N`, where `YYYYMMDD` is the Asia/Shanghai build or snapshot date and `N` is a positive serial starting at 1 for that base version and day, without leading zeros. Snapshot tags, if separately authorized, may use `v0.2.0-dev.YYYYMMDD.N`. Published versions are never overwritten or reused; ordinary commits stay identified by Git SHA and do not automatically change versions or create date tags.
-- Release titles use the formal SemVer and actual Beijing release date, for example `InkFacet v0.1.0 · 2026-12-28`. The v0.1.0 release is a source-only Developer Preview built from source with the pinned Rust toolchain and native linker; it is not an API-stability promise. No v0.2.0 title, release date, tag, archive URL or checksum is assigned while it remains a candidate in this checkout.
+- Release titles use the formal SemVer and actual Beijing date, for example `InkFacet v0.2.0 · 2026-12-30`. Both published versions are source-only Developer Previews built from source with the pinned Rust toolchain and native linker; neither is an API-stability promise. Publication of later versions requires separate authorization.
 
 ### Contribute with or without AI
 
