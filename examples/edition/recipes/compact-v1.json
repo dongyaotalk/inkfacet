@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "compact-v1",
+  "base": "builtin:compact@1",
+  "roles": {
+    "body": {
+      "size_cpt": 1050,
+      "first_line_cem": 150,
+      "space_after_cem": 40
+    },
+    "heading": {
+      "size_cpt": 1600
+    },
+    "caption": {
+      "size_cpt": 850
+    }
+  },
+  "print": {
+    "page_w_cpt": 42000,
+    "page_h_cpt": 59500,
+    "margin_cpt": 2700,
+    "columns": 2
+  },
+  "web": {
+    "measure_em": 44
+  }
+}

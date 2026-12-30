@@ -123,3 +123,7 @@ T45 prepared the pre-release `0.2.0` source-only release candidate: workspace cr
 T46 prepared a verified source-only archive. T46.1 corrected only the fixture README version statement and froze `8d6bf588200ef9e0a7e1d51ae4e7b48f532cc2b5` after exact-commit verification. T47 published [v0.2.0](https://github.com/dongyaotalk/inkfacet/releases/tag/v0.2.0) at 13:32:31 Beijing time on 2026-12-30; the returned source archive and checksum passed independent verification. T48 records the actual release in the live documentation without changing the tagged source or archive. See [the verified release record](release.md#v020-published-source-only-developer-preview-2026-12-30) for checks, SHA-256, limitations and rollback policy. This closes the v0.2.0 plan; future milestones and publications are separate tasks.
 
 中文发布结论：v0.2.0 于北京时间 2026-12-30 13:32:31 正式仅源码发布。T46/T46.1 完成精确候选冻结，T47 完成公开回下载验收，T48 只回填发布记录；发布标签、归档和历史测量不变。后续里程碑需要另行任务与发布授权。
+
+### T49 · Layout-recipe contract and frozen v0.2.0 control
+
+[Decision 0026](decisions/0026-layout-recipes.md) fixes two original recipe specimens and the [cross-target acceptance protocol](layout-recipes.md). They are data contracts, **not** current CLI or Viewer features. Before introducing the value model, the Viewer must separately demonstrate system-font fallback for dynamic UI text (T49.1) and usable native navigation/export at the target window sizes (T49.2). The old screenshot/paper/web paths remain controls; no third recipe or held-out book is published here.
