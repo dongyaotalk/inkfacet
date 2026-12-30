@@ -7,6 +7,8 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
+    "examples/edition/recipes/compact-v1.json": "3b56267f471d3f04723b0c5d5770c161d274322b54fd2a6ea00095c63b2155f6",
+    "examples/edition/recipes/reading-v1.json": "752ee029606ad6be070bc5b01927c8b19595afe63c871e376247c44ffc8044bb",
     "examples/chapter/chapter.typ": "d816ea75c2679d8fead35c250ee0709d482fab03cf806bcb8c04fc038cbd76b5",
     "examples/chapter/plate.typ": "2d2a36e28382f22df86b4bf276d56d65511d7ad4acbd700f9a56f2ec2cb67bde",
     "examples/chapter/InkFacetChapter.otf": "6e91571452320041ceab063e4324df2b2b1ba1f282218789f7698395ba3c63a4",
