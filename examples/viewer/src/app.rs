@@ -10,7 +10,11 @@ use crate::{
 };
 use eframe::egui::{self, Button, Color32, Context, FontId, Rect, RichText, Ui, pos2, vec2};
 use inkfacet_import_typst::PageText;
-use std::{path::Path, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Instant,
+};
 
 const TEAL: Color32 = Color32::from_rgb(0, 102, 99);
 const INK: Color32 = Color32::from_rgb(23, 45, 56);
@@ -68,26 +72,184 @@ fn local_page_texts(prepared: &PreparedLocalLayout) -> Result<Vec<PageText>, Loc
         .collect()
 }
 
-fn configure(ctx: &Context) {
-    let mut fonts = egui::FontDefinitions::empty();
-    for (name, bytes) in [
-        (
-            "Chapter",
-            include_bytes!("../../chapter/InkFacetChapter.otf").as_slice(),
-        ),
-        (
-            "Sample",
-            include_bytes!("../../fonts/InkFacetSample.otf").as_slice(),
-        ),
-    ] {
-        fonts
-            .font_data
-            .insert(name.into(), egui::FontData::from_static(bytes).into());
-        for family in fonts.families.values_mut() {
-            family.push(name.into());
+// The pinned provider completes discovery synchronously at glyph lookup, blocking on
+// its own initial background enumeration if necessary. No Viewer font queue or
+// guessed readiness counter: inspect visible UI galleys *after* layout.
+// These bounds apply only to our diagnostic work/storage, not the provider cache.
+const UI_CHECKS_PER_FRAME: usize = 4096;
+const UI_MISSING_PER_CATEGORY: usize = 64;
+
+#[derive(Default)]
+struct UiFontDiagnostics {
+    // Remember observed failures for this window, even after scrolling away.
+    // Neither the input strings nor OS font names/paths are retained.
+    missing: BTreeMap<&'static str, BTreeSet<(egui::FontFamily, char)>>,
+    capped: BTreeSet<&'static str>,
+    remaining: usize,
+    changed: bool,
+}
+
+fn paint_mark(ui: &Ui) -> usize {
+    ui.ctx().graphics(|layers| {
+        layers
+            .get(ui.layer_id())
+            .map_or(0, |list| list.next_idx().0)
+    })
+}
+
+// This is a scalar-coverage diagnostic, not a cluster/shaping validator.
+// Skip whitespace, controls and known non-standalone sequence components.
+fn diagnostic_component(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
+        | 0xFE20..=0xFE2F | 0x200C..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F
+        | 0xFE00..=0xFE0F | 0xE0100..=0xE01EF | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F)
+}
+
+fn visible_ui_chars(
+    shape: &egui::Shape,
+    clip: Rect,
+    remaining: &mut usize,
+    output: &mut Vec<(FontId, char)>,
+) {
+    if *remaining == 0 {
+        return;
+    }
+    match shape {
+        egui::Shape::Text(text)
+            if clip.intersects(text.galley.rect.translate(text.pos.to_vec2())) =>
+        {
+            // The LayoutJob contains the actual per-section FontId. A clipped
+            // label may contain a longer string than its visible portion; this
+            // checks the shown control, not offscreen outline entries or paper.
+            for section in &text.galley.job.sections {
+                let mut previous_join = false;
+                let range = section.byte_range.start.0..section.byte_range.end.0;
+                let Some(value) = text.galley.job.text.get(range) else {
+                    continue;
+                };
+                let mut chars = value.chars().peekable();
+                while *remaining > 0 {
+                    let Some(c) = chars.next() else {
+                        break;
+                    };
+                    *remaining -= 1;
+                    let next_component =
+                        chars.peek().is_some_and(|&next| diagnostic_component(next));
+                    if !c.is_control()
+                        && !c.is_whitespace()
+                        && !diagnostic_component(c)
+                        && !previous_join
+                        && !next_component
+                    {
+                        output.push((section.format.font_id.clone(), c));
+                    }
+                    previous_join = matches!(c, '\u{200c}' | '\u{200d}');
+                }
+            }
+        }
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                visible_ui_chars(shape, clip, remaining, output);
+                if *remaining == 0 {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+impl UiFontDiagnostics {
+    fn begin(&mut self) {
+        self.remaining = UI_CHECKS_PER_FRAME;
+        self.changed = false;
+    }
+
+    fn observe(&mut self, ui: &Ui, start: usize, category: &'static str) {
+        if self.remaining == 0 {
+            return;
+        }
+        let mut candidates = Vec::new();
+        ui.ctx().graphics(|layers| {
+            if let Some(list) = layers.get(ui.layer_id()) {
+                for clipped in list.all_entries().skip(start) {
+                    let clip = clipped.clip_rect.intersect(ui.clip_rect());
+                    if clip.is_positive() {
+                        visible_ui_chars(
+                            &clipped.shape,
+                            clip,
+                            &mut self.remaining,
+                            &mut candidates,
+                        );
+                    }
+                    if self.remaining == 0 {
+                        break;
+                    }
+                }
+            }
+        });
+        // Coverage is family/character based in epaint and cached by upstream.
+        // Use the real FontId, rather than assume a single custom face/size.
+        let mut seen = BTreeSet::new();
+        let misses = ui.fonts_mut(|fonts| {
+            candidates
+                .into_iter()
+                .filter_map(|(id, c)| {
+                    (seen.insert((id.family.clone(), c)) && !fonts.has_glyph(&id, c))
+                        .then_some((id.family, c))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (family, c) in misses {
+            let entries = self.missing.entry(category).or_default();
+            if entries.contains(&(family.clone(), c)) {
+                continue;
+            }
+            if entries.len() == UI_MISSING_PER_CATEGORY {
+                self.changed |= self.capped.insert(category);
+                continue;
+            }
+            // Emit only the unsupported scalar/category, not its source text or
+            // the font path. The ASCII notice remains legible without CJK.
+            eprintln!("UI missing U+{:04X} ({category})", c as u32);
+            entries.insert((family, c));
+            self.changed = true;
         }
     }
-    ctx.set_fonts(fonts);
+
+    fn summary(&self) -> Option<String> {
+        self.missing.iter().find_map(|(category, entries)| entries.iter().next().map(|(_, c)| {
+            format!("UI missing U+{:04X} ({category}). Install an authorized system font and reopen Viewer. Document text is unchanged.", *c as u32)
+        }))
+    }
+
+    fn details(&self) -> String {
+        self.missing
+            .iter()
+            .flat_map(|(category, entries)| {
+                entries.iter().map(move |(family, c)| {
+                    let family = match family {
+                        egui::FontFamily::Proportional => "proportional",
+                        egui::FontFamily::Monospace => "monospace",
+                        egui::FontFamily::Name(_) => "named family",
+                    };
+                    format!("UI missing U+{:04X} ({category}, {family})", *c as u32)
+                })
+            })
+            .chain(
+                self.capped
+                    .iter()
+                    .map(|category| format!("More missing glyphs ({category}); report capped.")),
+            )
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn configure(ctx: &Context) {
+    // eframe installs its native system font provider before this callback.
+    // Keep its default definitions; document fixture fonts belong to Typst only.
     ctx.set_theme(egui::Theme::Light);
     ctx.options_mut(|o| {
         o.zoom_with_keyboard = false;
@@ -117,14 +279,9 @@ pub fn open(input: OpenInput, timing: bool) -> Result<(), String> {
             (project, false, Some(edition), title)
         }
     };
-    let document_title = local_edition
-        .as_ref()
-        .map(|edition| edition.title().to_string())
-        .unwrap_or_else(|| window_title.clone());
-    let ui_font_error =
-        crate::project::check_ui_font_coverage_at(&chapter(), &document_title).err();
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
+        system_font_fallback: true,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([920., 820.])
             .with_min_inner_size([690., 360.]),
@@ -147,7 +304,6 @@ pub fn open(input: OpenInput, timing: bool) -> Result<(), String> {
                 timing,
                 launch,
                 local_edition,
-                ui_font_error,
             )))
         }),
     )
@@ -178,7 +334,7 @@ struct Reader {
     local_error: Option<String>,
     tile_retained: u64,
     document_title: String,
-    ui_font_error: Option<String>,
+    ui_fonts: UiFontDiagnostics,
     export_path: String,
     bridge_location_path: String,
     local_location_path: String,
@@ -194,7 +350,7 @@ struct Reader {
 impl Reader {
     #[cfg(test)]
     fn new(ctx: &Context, project: Project, local: bool, timing: bool, launch: Instant) -> Self {
-        Self::from_parts(ctx, project, local, timing, launch, None, None)
+        Self::from_parts(ctx, project, local, timing, launch, None)
     }
 
     fn from_parts(
@@ -204,7 +360,6 @@ impl Reader {
         timing: bool,
         launch: Instant,
         local_edition: Option<LocalEdition>,
-        ui_font_error: Option<String>,
     ) -> Self {
         let repaint = ctx.clone();
         let title = if local_edition.is_some() || local {
@@ -254,7 +409,7 @@ impl Reader {
             local_error: None,
             tile_retained: 0,
             document_title,
-            ui_font_error,
+            ui_fonts: UiFontDiagnostics::default(),
             export_path: "target/bridge-edition.html".to_string(),
             bridge_location_path: "target/bridge-location.json".to_string(),
             local_location_path: "target/local-location.json".to_string(),
@@ -955,12 +1110,14 @@ impl Reader {
         let has_location = self.resolved_location.is_some();
         let export_path = &mut self.local_export_path;
         let location_path = &mut self.local_location_path;
+        let ui_fonts = &mut self.ui_fonts;
         let mut action = None;
         egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(6)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let start = paint_mark(ui);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("{title} ({format})")).strong());
                     ui.label(
@@ -972,6 +1129,8 @@ impl Reader {
                         .size(13.),
                     );
                 });
+                ui_fonts.observe(ui, start, "title");
+                let start = paint_mark(ui);
                 if let Some(warning) = &warning {
                     ui.label(
                         RichText::new(format!("warning: {warning}"))
@@ -1072,6 +1231,8 @@ impl Reader {
                     .color(TEAL),
                 );
                 ui.label(RichText::new(ui_message.clone()).size(13.));
+                ui_fonts.observe(ui, start, "edition, paths, bookmark or error");
+                let start = paint_mark(ui);
                 ui.label(RichText::new("Contents:").strong());
                 egui::ScrollArea::vertical()
                     .id_salt("local-contents")
@@ -1089,6 +1250,7 @@ impl Reader {
                             });
                         }
                     });
+                ui_fonts.observe(ui, start, "outline");
             });
         match action {
             Some(LocalAction::Columns(columns)) => self.switch_local_columns(columns),
@@ -1113,6 +1275,9 @@ impl Reader {
     }
 
     fn controls(&mut self, ui: &mut Ui) {
+        self.ui_fonts.begin();
+        let report = self.ui_fonts.summary();
+        let start = paint_mark(ui);
         egui::Frame::new()
             .fill(INK)
             .inner_margin(12)
@@ -1165,7 +1330,8 @@ impl Reader {
                     });
                 });
             });
-        if let Some(error) = self.ui_font_error.clone() {
+        self.ui_fonts.observe(ui, start, "window controls or title");
+        if let Some(error) = report {
             egui::Frame::new()
                 .fill(Color32::from_rgb(255, 242, 224))
                 .inner_margin(4)
@@ -1174,9 +1340,13 @@ impl Reader {
                         RichText::new(error)
                             .size(13.)
                             .color(Color32::from_rgb(143, 47, 22)),
-                    );
+                    )
+                    .on_hover_ui(|ui| {
+                        ui.label(self.ui_fonts.details());
+                    });
                 });
         }
+        let start = paint_mark(ui);
         egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(10)
@@ -1236,8 +1406,10 @@ impl Reader {
                     });
                 });
             });
+        self.ui_fonts.observe(ui, start, "navigation");
         self.edition_toolbar(ui);
         self.local_edition_toolbar(ui);
+        let start = paint_mark(ui);
         let jump = egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(6)
@@ -1246,6 +1418,8 @@ impl Reader {
                 self.text.toolbar(ui, &self.host)
             })
             .inner;
+        self.ui_fonts
+            .observe(ui, start, "search input, result or error");
         if let Some((page, point)) = jump {
             if self.index != page {
                 self.page(page)
@@ -1311,6 +1485,7 @@ impl Reader {
         let has_location = self.resolved_location.is_some();
         let ui_message = self.ui_message.clone();
         let mut action = None;
+        let start = paint_mark(ui);
         egui::Frame::new()
             .fill(Color32::WHITE)
             .inner_margin(6)
@@ -1426,6 +1601,8 @@ impl Reader {
                     .color(TEAL),
                 );
             });
+        self.ui_fonts
+            .observe(ui, start, "bridge edition, quote, paths or bookmark");
         match action {
             Some(EditionAction::Columns(columns)) => self.switch_edition_columns(columns),
             Some(EditionAction::WebScale(scale)) => self.set_edition_web_scale(scale),
@@ -1775,6 +1952,7 @@ impl Reader {
             eprintln!("Viewer: {e}");
             self.error = Some(e);
         }
+        let start = paint_mark(ui);
         if let Some(e) = &self.error {
             let message = format!(
                 "Could not draw this view. Select a sample or retry.\n{}",
@@ -1796,12 +1974,14 @@ impl Reader {
                 TEAL,
             );
         }
+        self.ui_fonts.observe(ui, start, "page error");
         if self.diagnostics {
             egui::Window::new("Diagnostics")
                 .resizable(false)
                 .collapsible(false)
                 .anchor(egui::Align2::RIGHT_TOP, [-12., rect.top() + 12.])
                 .show(ui.ctx(), |ui| {
+                    let start = paint_mark(ui);
                     ui.label(format!(
                         "CPU / Glow    |    {} uploads    {}",
                         self.texture.uploads,
@@ -1843,6 +2023,10 @@ impl Reader {
                             ui.label(format!("Memory: {}", report.summary()));
                         }
                     }
+                    self.ui_fonts.observe(ui, start, "diagnostics or error");
+                    if let Some(summary) = self.ui_fonts.summary() {
+                        ui.label(summary).on_hover_ui(|ui| { ui.label(self.ui_fonts.details()); });
+                    }
                 });
         }
     }
@@ -1858,6 +2042,9 @@ impl eframe::App for Reader {
             self.controls(ui);
         }
         self.canvas(ui);
+        if self.ui_fonts.changed {
+            ui.ctx().request_repaint();
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -1990,15 +2177,8 @@ mod tests {
         let options = local_options(fixture.join("chapter.json"), fonts.clone());
         let edition = LocalEdition::new(options).unwrap();
         let project = edition.project();
-        let mut reader = Reader::from_parts(
-            &ctx,
-            project,
-            false,
-            false,
-            Instant::now(),
-            Some(edition),
-            None,
-        );
+        let mut reader =
+            Reader::from_parts(&ctx, project, false, false, Instant::now(), Some(edition));
         wait_uploads(&ctx, &mut reader, 1);
         assert_eq!(reader.title, "Local");
         assert_eq!(reader.document_title, "1 量一块圆石板上的弦");
@@ -2193,15 +2373,8 @@ mod tests {
         let second_page = edition.prepared().label_location("p3135").unwrap().0;
         let occurrence = quote_occurrence_on_label(&edition, second_page, "p3135", quote);
         let project = edition.project();
-        let mut reader = Reader::from_parts(
-            &ctx,
-            project,
-            false,
-            false,
-            Instant::now(),
-            Some(edition),
-            None,
-        );
+        let mut reader =
+            Reader::from_parts(&ctx, project, false, false, Instant::now(), Some(edition));
         wait_uploads(&ctx, &mut reader, 1);
         wait_text_index(&ctx, &mut reader);
         if reader.index != second_page as i64 - 1 {
@@ -2260,7 +2433,6 @@ mod tests {
             false,
             Instant::now(),
             Some(relaunch),
-            None,
         );
         wait_uploads(&ctx, &mut relaunched, 1);
         wait_text_index(&ctx, &mut relaunched);
@@ -2469,17 +2641,77 @@ mod tests {
     }
 
     #[test]
-    fn repository_fonts_cover_the_controls() {
+    fn default_ui_fonts_are_independent_and_report_real_missing_scalars() {
         let ctx = Context::default();
         configure(&ctx);
+        // This is a deterministic negative control, not a new runtime option.
+        ctx.set_font_providers(vec![]);
+        let mut diagnostics = UiFontDiagnostics::default();
+        diagnostics.begin();
         let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.fonts_mut(|fonts| {
-                let font = FontId::proportional(16.);
-                let controls = "Local InkFacet Diagnostics Hide details Prev Next Fit width Reset - + / 0123456789% Print: Web: 1 column 2 columns 100% 150% 200% Quote: Re-locate quote HTML path: Export HTML Copy path Open browser Bridge editions Location path: Save location Load location location highlight active Location files stay local and may contain excerpt and context with sensitive text.";
-                for text in [LESSON, CHORD, EDITION, DEFAULT_QUOTE, controls] {
-                    assert!(fonts.has_glyphs(&font,text),"{text}");
-                }
+                assert!(fonts.has_glyphs(
+                    &FontId::proportional(16.),
+                    "UI missing U+91CE. Install a system font and reopen Viewer."
+                ));
+                assert!(fonts.has_glyphs(&FontId::monospace(16.), "U+91CE"));
+                assert!(!fonts.has_glyph(&FontId::proportional(16.), '野'));
             });
+            let start = paint_mark(ui);
+            ui.label(RichText::new("ASCII").monospace());
+            diagnostics.observe(ui, start, "title");
+            assert!(diagnostics.summary().is_none());
+            let start = paint_mark(ui);
+            ui.label(RichText::new("12 野 𠀀").monospace());
+            diagnostics.observe(ui, start, "outline");
+            assert!(
+                diagnostics
+                    .details()
+                    .contains("UI missing U+91CE (outline, monospace)")
+            );
+            assert!(
+                diagnostics
+                    .details()
+                    .contains("UI missing U+20000 (outline, monospace)")
+            );
+            let start = paint_mark(ui);
+            ui.label("e\u{0301} 野\u{fe00} \u{200d}");
+            diagnostics.observe(ui, start, "sequence");
+            assert!(!diagnostics.details().contains("(sequence,"));
+            assert!(diagnostics.summary().unwrap().is_ascii());
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn missing_ui_diagnostics_are_bounded_and_ignore_clipped_controls() {
+        let ctx = Context::default();
+        configure(&ctx);
+        ctx.set_font_providers(vec![]);
+        let mut diagnostics = UiFontDiagnostics::default();
+        diagnostics.begin();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let start = paint_mark(ui);
+            let clip = ui.clip_rect();
+            // Entire label is outside the current clip, as for unshown outline rows.
+            ui.painter().text(
+                pos2(clip.right() + 100., clip.bottom() + 100.),
+                egui::Align2::LEFT_TOP,
+                "野",
+                FontId::proportional(15.),
+                INK,
+            );
+            diagnostics.observe(ui, start, "outline");
+            assert!(diagnostics.summary().is_none());
+            let many = (0x20000..0x20100)
+                .filter_map(char::from_u32)
+                .collect::<String>();
+            let start = paint_mark(ui);
+            ui.label(many);
+            diagnostics.observe(ui, start, "outline");
+            assert!(diagnostics.missing["outline"].len() <= UI_MISSING_PER_CATEGORY);
+            assert!(diagnostics.changed);
+            assert!(diagnostics.details().contains("report capped"));
         });
         output.textures_delta.clear();
     }

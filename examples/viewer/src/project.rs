@@ -18,8 +18,8 @@ use inkfacet_content::{
 };
 use inkfacet_edition_input::{
     AssetLimits, AssetLoader, AssetSnapshot, ChapterFormat, DEFAULT_MAX_INPUT_BYTES,
-    DEFAULT_MAX_RESOURCE_BYTES, FontCoverageLimits, Media, STAGING_ENTRY, VisibleNode,
-    check_font_coverage, compile_chapter_print_from_snapshots, load_chapter_file, read_limited,
+    DEFAULT_MAX_RESOURCE_BYTES, Media, STAGING_ENTRY, compile_chapter_print_from_snapshots,
+    load_chapter_file, read_limited,
 };
 use inkfacet_import_typst::{Document as CompiledDocument, LabelPosition, Options, compile};
 use std::{
@@ -658,30 +658,6 @@ impl LocalEdition {
     }
 }
 
-pub fn check_ui_font_coverage_at(font_dir: &Path, extra: &str) -> Result<(), String> {
-    let text = format!("从一段旧拱桥量出半径 圆与弦 {extra}");
-    let node = VisibleNode {
-        id: "viewer-ui".into(),
-        key: "viewer-ui".into(),
-        kind: "ui".into(),
-        text,
-    };
-    let report = check_font_coverage(
-        font_dir,
-        "InkFacet Chapter",
-        &[node],
-        FontCoverageLimits::default(),
-    )
-    .map_err(|error| format!("Chinese UI font unavailable: {error}"))?;
-    if let Some(missing) = report.missing.first() {
-        return Err(format!(
-            "Chinese UI font {} is missing glyph U+{:04X} {:?}",
-            report.font_file, missing.codepoint, missing.character
-        ));
-    }
-    Ok(())
-}
-
 fn label_locations(labels: &[LabelPosition]) -> impl Iterator<Item = (&str, PageLocation)> + '_ {
     labels.iter().map(|position| {
         (
@@ -1134,15 +1110,5 @@ mod tests {
         assert!(compared >= 8);
         let stats = host.shutdown();
         assert_eq!(stats.cancellations, 0);
-    }
-
-    #[test]
-    fn chinese_ui_font_missing_is_an_explicit_diagnostic() {
-        check_ui_font_coverage_at(&font_dir(), "1 量一块圆石板上的弦 第一节 弦的中点").unwrap();
-        let temp = Temp::new();
-        let error = check_ui_font_coverage_at(&temp.0, "").unwrap_err();
-        assert!(error.contains("Chinese UI font"), "{error}");
-        let missing = check_ui_font_coverage_at(&font_dir(), "打").unwrap_err();
-        assert!(missing.contains("missing glyph"), "{missing}");
     }
 }

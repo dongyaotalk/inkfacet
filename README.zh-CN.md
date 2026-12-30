@@ -86,6 +86,8 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 
 `desktop` 特性把同一套共享章节准备逻辑链接到阅读器的 Local 路径；`--headless` 在不打开窗口的情况下验证本地章节入口。去掉 `--headless` 并在支持 OpenGL 的图形会话中运行同一命令，可使用 Local 标签页的目录跳转、纸面栏数、网页字号、显式导出和保存/加载位置控件。headless 仍检查文档字形覆盖；真实原生窗口交互是独立的环境专项检查。
 
+v0.2.0 之后的开发主线中，原生 Viewer 的界面保留 eframe 基础字体，并通过官方系统字体回退显示动态内容，不再把文档示例子集注册为 UI 字体。未解析的界面字符单独提示；可在系统安装有授权的字体后重开。显式指定的正文字体、导出和已发布的 v0.2.0 归档不变。
+
 ### 5. 导出整篇书籍目录与 EPUB
 
 ```sh
