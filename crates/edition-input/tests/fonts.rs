@@ -1,8 +1,14 @@
+use inkfacet_content::{
+    BuiltinVersion, ChapterDocument, ChapterParagraph, ChapterSection, FormulaExpr, Inline,
+    SourceSpan, Theme, parse, resolve_builtin,
+};
 use inkfacet_edition_input::{
-    FontCheckErrorKind, FontCoverageLimits, InputFormat, VisibleNode, check_font_coverage,
-    collect_visible_nodes, parse_chapter,
+    AssetLimits, FontCheckErrorKind, FontCoverageLimits, FontSnapshot, InputFormat, VisibleNode,
+    check_font_coverage, collect_visible_nodes, compile_chapter_recipe_print_from_snapshots,
+    compile_document_recipe_print_from_snapshots, parse_chapter,
 };
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -271,4 +277,247 @@ fn non_font_entries_are_ignored_within_the_directory_entry_budget() {
     )
     .unwrap_err();
     assert_eq!(error.kind(), FontCheckErrorKind::Limit);
+}
+
+#[test]
+fn recipe_snapshot_uses_original_bytes_after_replacement_and_charges_two_families_once() {
+    let temp = Temp::new();
+    let sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fonts/InkFacetSample.otf");
+    let original = fs::read(font_file()).unwrap();
+    let other = fs::read(sample).unwrap();
+    fs::write(temp.0.join("a-body.otf"), &original).unwrap();
+    fs::write(temp.0.join("b-heading.otf"), &other).unwrap();
+    let total = original.len() + other.len();
+    let limits = FontCoverageLimits {
+        max_input_bytes: total as u64,
+        max_resource_bytes: total,
+        max_directory_entries: 2,
+        max_font_files: 2,
+        max_faces: 2,
+    };
+    assert_eq!(
+        FontSnapshot::from_directory(
+            &temp.0,
+            FontCoverageLimits {
+                max_input_bytes: total as u64 - 1,
+                ..limits
+            }
+        )
+        .unwrap_err()
+        .kind(),
+        FontCheckErrorKind::Limit
+    );
+    assert_eq!(
+        FontSnapshot::from_directory(
+            &temp.0,
+            FontCoverageLimits {
+                max_resource_bytes: total - 1,
+                ..limits
+            }
+        )
+        .unwrap_err()
+        .kind(),
+        FontCheckErrorKind::ResourceLimit
+    );
+    let snapshot = FontSnapshot::from_directory(&temp.0, limits).unwrap();
+    assert_eq!(snapshot.file_count(), 2);
+    assert_eq!(snapshot.face_count(), 2);
+    assert_eq!(snapshot.input_bytes(), total as u64);
+    assert_eq!(snapshot.copied_bytes(), total);
+    assert_eq!(snapshot.peak_working_bytes(), total);
+
+    // Replace a same-named font file after creating the snapshot.
+    let replacement = temp.0.join("replacement.tmp");
+    fs::write(&replacement, &other).unwrap();
+    // Windows rename does not overwrite an existing destination.
+    fs::remove_file(temp.0.join("a-body.otf")).unwrap();
+    fs::rename(replacement, temp.0.join("a-body.otf")).unwrap();
+    let staged_path;
+    {
+        let staged = snapshot.stage().unwrap();
+        staged_path = staged.dir().to_owned();
+        assert_eq!(staged.input_bytes(), total as u64);
+        assert_eq!(staged.temp_storage_bytes(), total);
+        assert_eq!(fs::read(staged.dir().join("a-body.otf")).unwrap(), original);
+        assert_eq!(fs::read(staged.dir().join("b-heading.otf")).unwrap(), other);
+        let report = staged
+            .check_coverage(
+                "InkFacet Chapter",
+                &nodes(&[("p", "p", "paragraph", "圆桥")]),
+            )
+            .unwrap();
+        assert_eq!(report.missing_chars, 0);
+        assert_eq!(report.font_file, "a-body.otf");
+        assert_eq!(report.face_index, 0);
+        let report = staged
+            .check_coverage("InkFacet Sample", &nodes(&[("s", "s", "section", "圆")]))
+            .unwrap();
+        assert_eq!(report.missing_chars, 0);
+        assert_eq!(report.font_file, "b-heading.otf");
+    }
+    assert!(!staged_path.exists());
+
+    let document = parse("## 圆 {#s1}\n\n圆桥 {#p1}\n").unwrap();
+    let theme = Theme {
+        body_family: "InkFacet Chapter".to_string(),
+        heading_family: "InkFacet Sample".to_string(),
+        ..Theme::default()
+    };
+    let recipe = resolve_builtin(BuiltinVersion::ReadingV1).unwrap();
+    let assets = HashMap::new();
+    let print_limits = AssetLimits {
+        max_input_bytes: total as u64,
+        max_resource_bytes: total,
+        ..AssetLimits::default()
+    };
+    let print = compile_document_recipe_print_from_snapshots(
+        &document,
+        &assets,
+        &snapshot,
+        &theme,
+        &recipe,
+        print_limits,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(print.budgets.input_bytes, total as u64);
+    assert_eq!(print.budgets.copied_resource_bytes, total);
+    assert!(print.budgets.temp_storage_bytes >= total as u64);
+    assert!(print.budgets.peak_working_bytes >= total);
+    assert!(print.document.warnings.is_empty());
+    let page_text = print.document.page_text(1).unwrap();
+    assert!(page_text.text().contains("圆桥"));
+    let err = compile_document_recipe_print_from_snapshots(
+        &document,
+        &assets,
+        &snapshot,
+        &theme,
+        &recipe,
+        AssetLimits {
+            max_resource_bytes: total - 1,
+            ..print_limits
+        },
+    )
+    .err()
+    .expect("one shared resource budget must not be exceeded");
+    assert!(err.contains("--max-resource-bytes"), "{err}");
+
+    let reloaded = FontSnapshot::from_directory(&temp.0, FontCoverageLimits::default()).unwrap();
+    let fresh = reloaded.stage().unwrap();
+    assert_eq!(fs::read(fresh.dir().join("a-body.otf")).unwrap(), other);
+    assert_eq!(
+        fresh
+            .check_coverage("InkFacet Chapter", &[])
+            .unwrap_err()
+            .kind(),
+        FontCheckErrorKind::UnknownFamily
+    );
+    drop(fresh);
+    let err = compile_document_recipe_print_from_snapshots(
+        &document,
+        &assets,
+        &reloaded,
+        &theme,
+        &recipe,
+        AssetLimits::default(),
+    )
+    .err()
+    .expect("explicit reload observes replacement");
+    assert!(err.contains("unknown font family"), "{err}");
+}
+
+#[test]
+fn chapter_recipe_checks_painted_body_not_hidden_inline_math_alt() {
+    let chapter_with = |body: &str| {
+        let paragraph = ChapterParagraph::new(
+            "p1",
+            SourceSpan::new(3, 9).unwrap(),
+            vec![
+                Inline::Text {
+                    text: body.to_owned(),
+                    span: SourceSpan::new(3, 6).unwrap(),
+                },
+                Inline::Math {
+                    source: "x".to_owned(),
+                    expr: FormulaExpr::Identifier("x".to_owned()),
+                    alt: "龘".to_owned(),
+                    span: SourceSpan::new(6, 9).unwrap(),
+                },
+            ],
+        )
+        .unwrap();
+        let section = ChapterSection::new(
+            "s1",
+            1,
+            None,
+            "圆",
+            SourceSpan::new(0, 9).unwrap(),
+            vec![paragraph.into()],
+        )
+        .unwrap();
+        ChapterDocument::new(SourceSpan::new(0, 9).unwrap(), vec![section]).unwrap()
+    };
+    let chapter = chapter_with("圆");
+    let visible = collect_visible_nodes(&chapter);
+    let legacy = check_font_coverage(
+        &font_dir(),
+        "InkFacet Chapter",
+        &visible,
+        FontCoverageLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(legacy.missing_chars, 1);
+    assert_eq!(legacy.missing[0].character, '龘');
+
+    let snapshot =
+        FontSnapshot::from_directory(&font_dir(), FontCoverageLimits::default()).unwrap();
+    let recipe = resolve_builtin(BuiltinVersion::ReadingV1).unwrap();
+    let theme = Theme {
+        body_family: "InkFacet Chapter".to_string(),
+        heading_family: "InkFacet Chapter".to_string(),
+        ..Theme::default()
+    };
+    let snapshots = HashMap::new();
+    let print = compile_chapter_recipe_print_from_snapshots(
+        &chapter,
+        &snapshots,
+        &snapshot,
+        &theme,
+        &recipe,
+        AssetLimits::default(),
+    )
+    .unwrap_or_else(|err| {
+        panic!("hidden math alternative must not trigger body cmap failure: {err}")
+    });
+    assert!(print.document.warnings.is_empty());
+    let text = print.document.page_text(1).unwrap();
+    assert!(text.text().contains('圆'));
+    // Native math can map an italic variable to mathematical italic small x.
+    assert!(
+        text.text().contains(['x', '𝑥']),
+        "missing rendered x in {:?}",
+        text.text()
+    );
+    assert!(!text.text().contains('龘'));
+    assert!(
+        print
+            .edition
+            .layout
+            .nodes
+            .iter()
+            .any(|node| node.text.contains('龘'))
+    );
+
+    let actual_missing = chapter_with("龘");
+    let err = compile_chapter_recipe_print_from_snapshots(
+        &actual_missing,
+        &snapshots,
+        &snapshot,
+        &theme,
+        &recipe,
+        AssetLimits::default(),
+    )
+    .err()
+    .expect("a painted character missing from the body font must still fail");
+    assert!(err.contains("U+9F98") && err.contains("p1"), "{err}");
 }

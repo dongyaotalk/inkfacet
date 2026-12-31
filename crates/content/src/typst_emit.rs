@@ -10,7 +10,7 @@ use crate::{
     BinaryOp, Block, CHAPTER_PRINT_COLUMN_GUTTER_RATIO, ChapterBlock, ChapterDocument,
     ChapterImageGeometry, ChapterImageTable, Document, EditionError, EditionKind, FormulaExpr,
     GroupDelimiter, ImagePath, Inline, LayoutMap, LayoutProfile, MIN_CHAPTER_TABLE_PART_HEIGHT_PT,
-    MIN_CHAPTER_TABLE_PART_WIDTH_PT, Theme,
+    MIN_CHAPTER_TABLE_PART_WIDTH_PT, Ratio, ResolvedRecipe, StyleRole, Theme,
 };
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -682,4 +682,524 @@ fn typst_string(value: &str) -> String {
     }
     escaped.push('"');
     escaped
+}
+
+/// Emit an opt-in recipe-driven print edition for a restricted Markdown document.
+///
+/// The resolved recipe supplies page geometry, role sizes, body leading and
+/// added paragraph spacing. Only explicit body paragraphs receive the first
+/// line indent and added spacing; headings, captions, footnotes and display
+/// formulas keep their own scoped styles. The legacy [`emit_typst`] and
+/// [`emit_typst_indexed`] entry points are unchanged.
+pub fn emit_recipe_typst(
+    document: &Document,
+    theme: &Theme,
+    recipe: &ResolvedRecipe,
+) -> Result<TypstEdition, EditionError> {
+    theme.validate()?;
+    document.validate().map_err(EditionError::InvalidDocument)?;
+    let metrics = RecipeMetrics::from_recipe(recipe);
+    let mut source = String::new();
+    write_recipe_header(&mut source, theme, &metrics);
+    writeln!(
+        source,
+        "#show heading.where(level: 2): set block(above: {}pt, below: {}pt, sticky: true)",
+        number(metrics.body_pt * 1.3),
+        number(metrics.body_pt * 0.75)
+    )
+    .expect("writing to a String cannot fail");
+
+    for section in &document.sections {
+        writeln!(
+            source,
+            "#heading(level: 2)[#text({}, font: {}, size: {}pt, fill: {})] <{}>",
+            typst_string(&section.title),
+            typst_string(&theme.heading_family),
+            number(metrics.heading1_pt),
+            theme.accent_color.typst_rgb(),
+            section.id
+        )
+        .expect("writing to a String cannot fail");
+        let mut previous_body = false;
+        for block in &section.blocks {
+            match block {
+                Block::Paragraph(paragraph) => {
+                    write_recipe_paragraph_gap(&mut source, &metrics, previous_body);
+                    let content = inline_content(&paragraph.content, false);
+                    writeln!(
+                        source,
+                        "#par(justify: true, leading: {}pt, spacing: {}pt, first-line-indent: (amount: {}pt, all: true))[{content}] <{}>",
+                        number(metrics.leading_pt),
+                        number(metrics.leading_pt),
+                        number(metrics.indent_pt),
+                        paragraph.id
+                    )
+                    .expect("writing to a String cannot fail");
+                }
+                Block::Note(note) => {
+                    let content = inline_content(&note.content, false);
+                    writeln!(
+                        source,
+                        "#footnote[#set par(justify: true, leading: {}pt, spacing: 0pt, first-line-indent: 0pt); #set text(size: {}pt); {content}] <{}>",
+                        number(metrics.note_pt * 0.75),
+                        number(metrics.note_pt),
+                        note.id
+                    )
+                    .expect("writing to a String cannot fail");
+                }
+                Block::Figure(figure) => {
+                    write_recipe_image(
+                        &mut source,
+                        &metrics,
+                        &figure.path,
+                        &figure.alt,
+                        &format!("node {} part 1", figure.id),
+                        Some((&figure.alt, theme)),
+                        Some(figure.id.as_str()),
+                    );
+                }
+                Block::Formula(formula) => {
+                    let math = typst_math(&formula.expr);
+                    let alternatives = recipe_math_alternatives(&formula.expr)
+                        .into_iter()
+                        .map(|expr| format!("$ {expr} $"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let alternatives = if alternatives.is_empty() {
+                        "()".to_owned()
+                    } else {
+                        format!("({alternatives},)")
+                    };
+                    writeln!(
+                        source,
+                        "#block(above: {}pt, below: {}pt)[#set par(justify: true, leading: {}pt, spacing: 0pt, first-line-indent: 0pt); #recipe-math($ {math} $, {alternatives}, {})#linebreak()#text({}, font: {}, size: {}pt, fill: {})] <{}>",
+                        number(metrics.leading_pt),
+                        number(metrics.leading_pt),
+                        number(metrics.note_pt * 0.75),
+                        typst_string(formula.id.as_str()),
+                        typst_string(&formula.alt),
+                        typst_string(&theme.body_family),
+                        number(metrics.note_pt),
+                        theme.muted_color.typst_rgb(),
+                        formula.id
+                    )
+                    .expect("writing to a String cannot fail");
+                }
+            }
+            previous_body = matches!(block, Block::Paragraph(_));
+        }
+    }
+
+    Ok(TypstEdition {
+        source,
+        layout: LayoutMap::from_document(
+            document,
+            EditionKind::PrintTypst,
+            theme,
+            recipe_profile(recipe),
+        ),
+    })
+}
+
+/// Emit an opt-in recipe-driven print edition for a validated chapter.
+///
+/// Captions use the resolved caption size `C`, headings use `H` and the
+/// rounded `h2`/`h3` roles, body paragraphs use `B` with `0.75em` leading and
+/// one explicit `space_after_cem` addition, and image groups are sized from
+/// the recipe's exact column geometry. Parts below the readable minimum or
+/// unable to fit the recipe column are rejected with their table node, part
+/// ordinal, path, required/available size and a concrete alternative; the
+/// page is never scaled as a whole.
+pub fn emit_chapter_recipe_typst(
+    chapter: &ChapterDocument,
+    theme: &Theme,
+    recipe: &ResolvedRecipe,
+    geometry: &HashMap<ImagePath, ChapterImageGeometry>,
+) -> Result<TypstEdition, EditionError> {
+    theme.validate()?;
+    let metrics = RecipeMetrics::from_recipe(recipe);
+    let mut source = String::new();
+    write_recipe_header(&mut source, theme, &metrics);
+    for (level, size_pt, above_factor, below_factor) in [
+        (1u8, metrics.heading1_pt, 0.0f32, 1.0f32),
+        (2, metrics.heading2_pt, 1.3, 0.75),
+        (3, metrics.heading3_pt, 1.0, 0.6),
+    ] {
+        writeln!(
+            source,
+            "#show heading.where(level: {level}): set text(font: {}, size: {}pt, fill: {})",
+            typst_string(&theme.heading_family),
+            number(size_pt),
+            theme.accent_color.typst_rgb()
+        )
+        .expect("writing to a String cannot fail");
+        writeln!(
+            source,
+            "#show heading.where(level: {level}): set block(above: {}pt, below: {}pt, sticky: true)",
+            number(metrics.body_pt * above_factor),
+            number(metrics.body_pt * below_factor)
+        )
+        .expect("writing to a String cannot fail");
+    }
+    for section in chapter.sections() {
+        writeln!(
+            source,
+            "#heading(level: {})[#text({})] <{}>",
+            section.level(),
+            typst_string(section.title()),
+            section.id()
+        )
+        .expect("writing to a String cannot fail");
+        let mut previous_body = false;
+        for block in section.blocks() {
+            match block {
+                ChapterBlock::Paragraph(paragraph) => {
+                    write_recipe_paragraph_gap(&mut source, &metrics, previous_body);
+                    let content = inline_content(paragraph.content(), false);
+                    writeln!(
+                        source,
+                        "#par(justify: true, leading: {}pt, spacing: {}pt, first-line-indent: (amount: {}pt, all: true))[{content}] <{}>",
+                        number(metrics.leading_pt),
+                        number(metrics.leading_pt),
+                        number(metrics.indent_pt),
+                        paragraph.id()
+                    )
+                    .expect("writing to a String cannot fail");
+                }
+                ChapterBlock::ImageTable(table) => {
+                    write_chapter_table_recipe(&mut source, table, theme, geometry, &metrics)?;
+                }
+            }
+            previous_body = matches!(block, ChapterBlock::Paragraph(_));
+        }
+    }
+
+    Ok(TypstEdition {
+        source,
+        layout: LayoutMap::from_chapter(
+            chapter,
+            EditionKind::PrintTypst,
+            theme,
+            recipe_profile(recipe),
+        ),
+    })
+}
+
+struct RecipeMetrics {
+    body_pt: f32,
+    heading1_pt: f32,
+    heading2_pt: f32,
+    heading3_pt: f32,
+    caption_pt: f32,
+    note_pt: f32,
+    leading_pt: f32,
+    paragraph_spacing_pt: f32,
+    indent_pt: f32,
+    page_width_pt: f32,
+    page_height_pt: f32,
+    margin_pt: f32,
+    columns: u8,
+    printable_height_pt: f32,
+    column_width_pt: f32,
+}
+
+impl RecipeMetrics {
+    fn from_recipe(recipe: &ResolvedRecipe) -> Self {
+        let plan = recipe.print_plan();
+        let roles = recipe.roles();
+        let body_style = roles.style(StyleRole::Body);
+        let body_pt = body_style.size_cpt as f32 / 100.0;
+        let leading_pt = body_pt * 0.75;
+        let space_after_pt = body_style.space_after_cem as f32 / 100.0 * body_pt;
+        Self {
+            body_pt,
+            heading1_pt: roles.style(StyleRole::Heading1).size_cpt as f32 / 100.0,
+            heading2_pt: roles.style(StyleRole::Heading2).size_cpt as f32 / 100.0,
+            heading3_pt: roles.style(StyleRole::Heading3).size_cpt as f32 / 100.0,
+            caption_pt: roles.style(StyleRole::Caption).size_cpt as f32 / 100.0,
+            note_pt: roles.style(StyleRole::NoteBody).size_cpt as f32 / 100.0,
+            leading_pt,
+            paragraph_spacing_pt: leading_pt + space_after_pt,
+            indent_pt: body_style.first_line_cem as f32 / 100.0 * body_pt,
+            page_width_pt: plan.page_width_cpt() as f32 / 100.0,
+            page_height_pt: plan.page_height_cpt() as f32 / 100.0,
+            margin_pt: plan.margin_cpt() as f32 / 100.0,
+            columns: plan.columns(),
+            printable_height_pt: plan.printable_height_cpt() as f32 / 100.0,
+            column_width_pt: ratio_cpt_to_pt(plan.column_width_cpt()),
+        }
+    }
+}
+
+fn ratio_cpt_to_pt(ratio: Ratio) -> f32 {
+    (ratio.numerator() as f64 / ratio.denominator() as f64 / 100.0) as f32
+}
+
+fn recipe_profile(recipe: &ResolvedRecipe) -> LayoutProfile {
+    let plan = recipe.print_plan();
+    LayoutProfile::Print {
+        paper_width_pt: plan.page_width_cpt() as f32 / 100.0,
+        paper_height_pt: plan.page_height_cpt() as f32 / 100.0,
+        margin_pt: plan.margin_cpt() as f32 / 100.0,
+        columns: plan.columns(),
+    }
+}
+
+fn write_recipe_header(source: &mut String, theme: &Theme, metrics: &RecipeMetrics) {
+    writeln!(
+        source,
+        "#set page(width: {}pt, height: {}pt, margin: {}pt, columns: {}, fill: {})",
+        number(metrics.page_width_pt),
+        number(metrics.page_height_pt),
+        number(metrics.margin_pt),
+        metrics.columns,
+        theme.background.typst_rgb()
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#set text(font: {}, size: {}pt, fill: {}, lang: \"zh\", fallback: false, overhang: false)",
+        typst_string(&theme.body_family),
+        number(metrics.body_pt),
+        theme.text_color.typst_rgb()
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#show math.equation: set text(font: {})",
+        typst_string(&theme.formula_family)
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#set par(justify: true, leading: 0.75em, spacing: 0pt, first-line-indent: 0pt)"
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(source, "#set heading(numbering: none, outlined: false)")
+        .expect("writing to a String cannot fail");
+    writeln!(
+        source,
+        "#let recipe-column-width = {}pt\n#let recipe-column-height = {}pt\n#let recipe-caption-gap = {}pt",
+        number(metrics.column_width_pt),
+        number(metrics.printable_height_pt),
+        number((metrics.caption_pt * 0.45).max(2.0)),
+    ).expect("writing to a String cannot fail");
+    source.push_str(r##"
+#let recipe-math(plain, alternatives, owner) = context {
+  let width = measure(plain).width
+  if width <= recipe-column-width {
+    plain
+  } else {
+    let candidate = alternatives.find(m => measure(m).width <= recipe-column-width)
+    assert(candidate != none, message: "recipe print formula node " + owner
+      + ": required width " + repr(width) + ", available " + repr(recipe-column-width)
+      + "; use one column or a wider page, or shorten the expression")
+    candidate
+  }
+}
+#let recipe-image(path, alt, owner, caption) = context {
+  let width = recipe-column-width
+  let cap = if caption == none { none } else {
+    align(center, block(width: width, above: 0pt, below: 0pt,
+      par(justify: false, leading: 0.75em, spacing: 0pt, first-line-indent: 0pt, caption)))
+  }
+  let reserve = if cap == none { 0pt } else {
+    measure(cap, width: width).height + recipe-caption-gap
+  }
+  let available = recipe-column-height - reserve
+  let natural = measure(image(path, width: width, alt: alt), width: width)
+  let max-scale = if available <= 0pt { 0 } else { calc.min(1, available / natural.height) }
+  let iw = natural.width * max-scale
+  let ih = natural.height * max-scale
+  let min-scale = calc.max(48pt / natural.width, 32pt / natural.height)
+  assert(iw >= 48pt and ih >= 32pt, message: "recipe print image " + owner + " (" + path + ")"
+    + ": required " + repr(natural.width * min-scale) + " x " + repr(natural.height * min-scale)
+    + ", available " + repr(width) + " x " + repr(available)
+    + "; minimum 48pt x 32pt; use one column, widen the page, reduce margins, or supply another image")
+  let part = align(center, image(path, width: iw, height: ih, fit: "contain", alt: alt))
+  if cap == none { part } else {
+    stack(dir: ttb, spacing: recipe-caption-gap, cap, part)
+  }
+}
+"##);
+}
+
+// Weak vertical spacing replaces (rather than adds to) Typst's implicit
+// paragraph spacing. The pinned flow distributor drops weak spacing at a
+// column/page boundary. Emit it only between adjacent ordinary paragraphs.
+fn write_recipe_paragraph_gap(source: &mut String, metrics: &RecipeMetrics, previous_body: bool) {
+    if previous_body {
+        writeln!(
+            source,
+            "#v({}pt, weak: true)",
+            number(metrics.paragraph_spacing_pt)
+        )
+        .expect("writing to a String cannot fail");
+    }
+}
+
+// Legal break candidates only: the typed AST guarantees that no operator,
+// grouping, script or operand is silently discarded.
+fn recipe_math_alternatives(expr: &FormulaExpr) -> Vec<String> {
+    match expr.unbraced() {
+        FormulaExpr::RelationChain { terms, relations } => {
+            let aligned = typst_relation_chain(terms, relations, true);
+            let mut unaligned = typst_operand(&terms[0], Position::Left(relations[0]));
+            for (index, op) in relations.iter().enumerate() {
+                write!(
+                    unaligned,
+                    " \\ {} {}",
+                    op.as_str(),
+                    typst_operand(&terms[index + 1], Position::Right(*op))
+                )
+                .expect("writing to a String cannot fail");
+            }
+            vec![aligned, unaligned]
+        }
+        FormulaExpr::Binary { op, left, right }
+            if matches!(
+                op,
+                BinaryOp::Equal
+                    | BinaryOp::Less
+                    | BinaryOp::Greater
+                    | BinaryOp::LessEqual
+                    | BinaryOp::GreaterEqual
+            ) =>
+        {
+            let left = typst_operand(left, Position::Left(*op));
+            let right = typst_operand(right, Position::Right(*op));
+            vec![
+                format!("{left} \\ {} {right}", op.as_str()),
+                format!("{left} {} \\ {right}", op.as_str()),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn write_chapter_table_recipe(
+    source: &mut String,
+    table: &ChapterImageTable,
+    theme: &Theme,
+    geometry: &HashMap<ImagePath, ChapterImageGeometry>,
+    metrics: &RecipeMetrics,
+) -> Result<(), EditionError> {
+    let parts = table.parts();
+    for (index, part) in parts.iter().enumerate() {
+        let path = part.path();
+        let Some(size) = geometry.get(path) else {
+            return Err(EditionError::MissingImageGeometry(path.clone()));
+        };
+        if size.width_px == 0 || size.height_px == 0 {
+            return Err(EditionError::InvalidImageGeometry {
+                path: path.clone(),
+                message: "width and height must be positive",
+            });
+        }
+        // Geometry alone can rule out a part; its final readable dimensions
+        // additionally depend on the measured caption. The actual staging
+        // image is measured again by Typst and cannot bypass this check.
+        let width_px = size.width_px as f32;
+        let height_px = size.height_px as f32;
+        let max_scale =
+            (metrics.column_width_pt / width_px).min(metrics.printable_height_pt / height_px);
+        if width_px * max_scale < MIN_CHAPTER_TABLE_PART_WIDTH_PT
+            || height_px * max_scale < MIN_CHAPTER_TABLE_PART_HEIGHT_PT
+        {
+            let min_scale = (MIN_CHAPTER_TABLE_PART_WIDTH_PT / width_px)
+                .max(MIN_CHAPTER_TABLE_PART_HEIGHT_PT / height_px);
+            return Err(recipe_image_overflow(
+                table,
+                index + 1,
+                path,
+                width_px * min_scale,
+                height_px * min_scale,
+                metrics.column_width_pt,
+                metrics.printable_height_pt,
+            ));
+        }
+        let caption = (index == 0).then_some((table.caption(), theme));
+        let alt = if parts.len() == 1 {
+            table.caption().to_owned()
+        } else {
+            format!("{} 第 {} 片", table.caption(), index + 1)
+        };
+        write_recipe_image(
+            source,
+            metrics,
+            path,
+            &alt,
+            &format!(
+                "node {} part {} (group key {:?})",
+                table.id(),
+                index + 1,
+                table.key()
+            ),
+            caption,
+            (index == 0).then_some(table.id().as_str()),
+        );
+    }
+    Ok(())
+}
+
+fn write_recipe_image(
+    source: &mut String,
+    metrics: &RecipeMetrics,
+    path: &ImagePath,
+    alt: &str,
+    owner: &str,
+    caption: Option<(&str, &Theme)>,
+    anchor: Option<&str>,
+) {
+    let (spacing, caption_arg) = if let Some((caption, theme)) = caption {
+        (
+            metrics.leading_pt,
+            format!(
+                "text({}, font: {}, size: {}pt, fill: {})",
+                typst_string(caption),
+                typst_string(&theme.body_family),
+                number(metrics.caption_pt),
+                theme.muted_color.typst_rgb(),
+            ),
+        )
+    } else {
+        ((metrics.caption_pt * 0.45).max(2.0), "none".to_owned())
+    };
+    write!(
+        source,
+        "#block(above: {}pt, below: {}pt, breakable: false)[#recipe-image({}, {}, {}, {})]",
+        number(spacing),
+        number(spacing),
+        typst_string(path.as_str()),
+        typst_string(alt),
+        typst_string(owner),
+        caption_arg,
+    )
+    .expect("writing to a String cannot fail");
+    if let Some(anchor) = anchor {
+        write!(source, " <{anchor}>").expect("writing to a String cannot fail");
+    }
+    source.push('\n');
+}
+
+fn recipe_image_overflow(
+    table: &ChapterImageTable,
+    part: usize,
+    path: &ImagePath,
+    required_width_pt: f32,
+    required_height_pt: f32,
+    available_width_pt: f32,
+    available_height_pt: f32,
+) -> EditionError {
+    const SUGGESTION: &str = "use one column, widen the page or reduce margins, or supply an image that fits at least 48pt x 32pt; whole-page scaling is not applied";
+    EditionError::RecipeImageOverflow {
+        table: table.id().clone(),
+        part,
+        path: path.clone(),
+        required_width_cpt: (required_width_pt * 100.0).round() as i32,
+        required_height_cpt: (required_height_pt * 100.0).round() as i32,
+        available_width_cpt: (available_width_pt * 100.0).round() as i32,
+        available_height_cpt: (available_height_pt * 100.0).round() as i32,
+        suggestion: SUGGESTION,
+    }
 }
