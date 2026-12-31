@@ -54,6 +54,7 @@ mod epub_zip;
 mod formula;
 mod html_emit;
 mod locator;
+pub mod recipe;
 mod typst_emit;
 
 pub use chapter::{
@@ -76,6 +77,7 @@ pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, LogicalPart, LogicalText,
     NodeKind, PageLocation, PartKind, RangeError, TextRange, resolve,
 };
+pub use recipe::*;
 pub use typst_emit::{TypstEdition, emit_chapter_typst, emit_typst, emit_typst_indexed};
 
 use std::{
@@ -1520,5 +1522,85 @@ fn syntax(span: SourceSpan, message: &str) -> Error {
         kind: ErrorKind::Syntax {
             message: message.to_string(),
         },
+    }
+}
+
+impl Document {
+    /// Roles actually present in this restricted Markdown document.
+    ///
+    /// The legacy model has one heading level (`h1` uses `H`), plus optional
+    /// figure captions, note bodies and standalone formula descriptions. It
+    /// never invents multi-level chapter heading roles.
+    pub fn recipe_roles(&self) -> recipe::DocumentRoleSet {
+        let mut roles = Vec::new();
+        roles.push(recipe::StyleRole::Body);
+        if !self.sections.is_empty() {
+            roles.push(recipe::StyleRole::Heading1);
+        }
+        let mut has_caption = false;
+        let mut has_note = false;
+        let mut has_formula = false;
+        for block in self.sections.iter().flat_map(|section| &section.blocks) {
+            match block {
+                Block::Figure(_) => has_caption = true,
+                Block::Note(_) => has_note = true,
+                Block::Formula(_) => has_formula = true,
+                Block::Paragraph(_) => {}
+            }
+        }
+        if has_caption {
+            roles.push(recipe::StyleRole::Caption);
+        }
+        if has_note {
+            roles.push(recipe::StyleRole::NoteBody);
+        }
+        if has_formula {
+            roles.push(recipe::StyleRole::DisplayMathDescription);
+        }
+        recipe::DocumentRoleSet::new(recipe::DocumentKind::Markdown, roles)
+    }
+}
+
+impl ChapterDocument {
+    /// Roles actually present in this hierarchical chapter document.
+    ///
+    /// Chapter headings use `h1`/`h2`/`h3`, image tables use their group
+    /// caption role, and the chapter carrier has no note or standalone formula
+    /// block role. A recipe never fabricates those absent roles for a chapter.
+    pub fn recipe_roles(&self) -> recipe::DocumentRoleSet {
+        let mut roles = Vec::new();
+        roles.push(recipe::StyleRole::Body);
+        let mut has_heading1 = false;
+        let mut has_heading2 = false;
+        let mut has_heading3 = false;
+        let mut has_caption = false;
+        for section in self.sections() {
+            match section.level() {
+                1 => has_heading1 = true,
+                2 => has_heading2 = true,
+                3 => has_heading3 = true,
+                _ => {}
+            }
+            for block in section.blocks() {
+                if matches!(block, ChapterBlock::Paragraph(_)) {
+                    // Body is already the base role.
+                } else if matches!(block, ChapterBlock::ImageTable(_)) {
+                    has_caption = true;
+                }
+            }
+        }
+        if has_heading1 {
+            roles.push(recipe::StyleRole::Heading1);
+        }
+        if has_heading2 {
+            roles.push(recipe::StyleRole::Heading2);
+        }
+        if has_heading3 {
+            roles.push(recipe::StyleRole::Heading3);
+        }
+        if has_caption {
+            roles.push(recipe::StyleRole::Caption);
+        }
+        recipe::DocumentRoleSet::new(recipe::DocumentKind::Chapter, roles)
     }
 }
