@@ -28,9 +28,12 @@
 //! ([`read_limited`]), validated PNG/JPEG snapshots under a controlled root
 //! ([`AssetLoader`]), explicit chapter file loading
 //! ([`load_chapter_file`]) and cmap-only static-font coverage preflight
-//! ([`check_font_coverage`]). No network, layout or rendering work happens in
-//! this crate; filesystem access is restricted to explicitly supplied local
-//! input, asset and font paths.
+//! ([`check_font_coverage`]). The separate [`recipe_io`] module provides
+//! bounded offline reading and canonical writing for v1 layout-recipe JSON
+//! without reusing the chapter envelope protocol or building a JSON `Value`
+//! tree. No network, layout or rendering work happens in this crate;
+//! filesystem access is restricted to explicitly supplied local input, asset
+//! and font paths.
 //!
 //! ```
 //! use inkfacet_edition_input::{InputFormat, decode};
@@ -47,6 +50,7 @@ mod fonts;
 mod html;
 mod normalize;
 mod project;
+mod recipe_io;
 mod source;
 
 pub use assets::{
@@ -79,5 +83,11 @@ pub use project::{
     ChapterFormat, CompiledChapterPrint, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_RESOURCE_BYTES,
     LoadedChapter, MAX_DIAGNOSTICS, compile_chapter_print, compile_chapter_print_from_snapshots,
     load_chapter_file, read_limited, read_snapshot,
+};
+pub use recipe_io::{
+    MAX_RECIPE_BYTES, MAX_RECIPE_DEPTH, MAX_RECIPE_KEYS, MAX_RECIPE_STRING_BYTES, RecipeIoError,
+    RecipeIoErrorKind, RecipeIoLimits, decode_recipe, decode_recipe_with_limits,
+    encode_recipe_canonical, read_recipe_bounded, read_recipe_bounded_with_limits,
+    write_recipe_canonical,
 };
 pub use source::{MapRangeError, MapSegment, SegmentKind, SourceMap, SourceSpan};

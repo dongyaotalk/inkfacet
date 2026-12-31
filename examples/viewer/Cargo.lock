@@ -1751,6 +1751,8 @@ dependencies = [
  "inkfacet-content",
  "inkfacet-import-typst",
  "png",
+ "serde",
+ "serde_json",
  "skrifa 0.50.0",
  "zune-core",
  "zune-jpeg",

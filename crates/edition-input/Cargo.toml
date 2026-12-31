@@ -13,6 +13,8 @@ workspace = true
 inkfacet-import-typst.workspace = true
 inkfacet-content = { path = "../content" }
 png = "0.18"
+serde = { version = "1.0.230", default-features = false, features = ["std"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 skrifa.workspace = true
 zune-core = { version = "0.5.5", default-features = false }
 zune-jpeg = { version = "0.5.17", default-features = false }
