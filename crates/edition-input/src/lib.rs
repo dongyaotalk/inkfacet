@@ -31,7 +31,9 @@
 //! ([`check_font_coverage`]). The separate [`recipe_io`] module provides
 //! bounded offline reading and canonical writing for v1 layout-recipe JSON
 //! without reusing the chapter envelope protocol or building a JSON `Value`
-//! tree. No network, layout or rendering work happens in this crate;
+//! tree. The opt-in print helpers stage immutable assets and fonts, delegate
+//! layout to the pinned Typst importer, then verify physical labels and text
+//! bounds. They neither rasterize nor consult a system font catalog. No network;
 //! filesystem access is restricted to explicitly supplied local input, asset
 //! and font paths.
 //!
@@ -65,8 +67,9 @@ pub use envelope::{
 };
 pub use fonts::{
     DEFAULT_MAX_FONT_DIR_ENTRIES, DEFAULT_MAX_FONT_FACES, DEFAULT_MAX_FONT_FILES, FontCheckError,
-    FontCheckErrorKind, FontCoverageLimits, FontCoverageReport, MissingChar, VisibleNode,
-    check_font_coverage, collect_visible_nodes,
+    FontCheckErrorKind, FontCoverageLimits, FontCoverageReport, FontSnapshot, MissingChar,
+    StagedFonts, VisibleNode, check_font_coverage, collect_document_visible_nodes,
+    collect_visible_nodes,
 };
 pub use html::{
     ChapterImportError, DEFAULT_MAX_CHAPTER_IMAGE_REFERENCES, DEFAULT_MAX_CHAPTER_KEY_BYTES,
@@ -80,9 +83,11 @@ pub use normalize::{
     normalize_text,
 };
 pub use project::{
-    ChapterFormat, CompiledChapterPrint, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_RESOURCE_BYTES,
-    LoadedChapter, MAX_DIAGNOSTICS, compile_chapter_print, compile_chapter_print_from_snapshots,
-    load_chapter_file, read_limited, read_snapshot,
+    ChapterFormat, CompiledChapterPrint, CompiledRecipePrint, DEFAULT_MAX_INPUT_BYTES,
+    DEFAULT_MAX_RESOURCE_BYTES, LoadedChapter, MAX_DIAGNOSTICS, PrintBudgetReport,
+    compile_chapter_print, compile_chapter_print_from_snapshots, compile_chapter_recipe_print,
+    compile_chapter_recipe_print_from_snapshots, compile_document_recipe_print,
+    compile_document_recipe_print_from_snapshots, load_chapter_file, read_limited, read_snapshot,
 };
 pub use recipe_io::{
     MAX_RECIPE_BYTES, MAX_RECIPE_DEPTH, MAX_RECIPE_KEYS, MAX_RECIPE_STRING_BYTES, RecipeIoError,

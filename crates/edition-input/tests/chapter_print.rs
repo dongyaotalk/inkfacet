@@ -505,3 +505,114 @@ fn input_budget_is_shared_with_font_files_and_staging_is_cleaned() {
     assert!(error.contains("remaining"), "{error}");
     assert_eq!(staging_entries(), before);
 }
+
+#[test]
+fn both_public_recipe_entry_points_compile_real_inputs_and_charge_actual_bytes() {
+    use inkfacet_content::{BuiltinVersion, parse, resolve_builtin};
+    use inkfacet_edition_input::{compile_chapter_recipe_print, compile_document_recipe_print};
+    let _guard = lock();
+    let chapter = load_fixture(ChapterFormat::ChapterHtml);
+    let expected_fonts = fs::metadata(font_dir().join("InkFacetChapter.otf"))
+        .unwrap()
+        .len();
+    let assets_bytes: u64 = TABLE_PARTS
+        .iter()
+        .map(|(_, path, _)| fs::metadata(fixture_root().join(path)).unwrap().len())
+        .sum();
+    let decoded_rgba: usize = TABLE_PARTS
+        .iter()
+        .map(|(_, _, (w, h))| *w as usize * *h as usize * 4)
+        .sum();
+    for preset in [BuiltinVersion::ReadingV1, BuiltinVersion::CompactV1] {
+        let recipe = resolve_builtin(preset).unwrap();
+        let chapter_result = compile_chapter_recipe_print(
+            &chapter.document,
+            &fixture_root(),
+            &font_dir(),
+            &print_theme(),
+            &recipe,
+            AssetLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            chapter_result.budgets.input_bytes,
+            expected_fonts + assets_bytes
+        );
+        assert_eq!(
+            chapter_result.budgets.copied_resource_bytes,
+            expected_fonts as usize + decoded_rgba
+        );
+        assert_eq!(
+            chapter_result.budgets.temp_storage_bytes,
+            chapter_result.edition.source.len() as u64 + expected_fonts + assets_bytes
+        );
+        assert!(
+            chapter_result
+                .located_layout()
+                .nodes
+                .iter()
+                .all(|node| node.page_location.is_some())
+        );
+        let mut images = Vec::new();
+        for page in 1..=chapter_result.document.pages() {
+            let imported = chapter_result
+                .document
+                .import(page, ImportLimits::default())
+                .unwrap();
+            page_images(&imported.scene, page, &mut images);
+        }
+        assert_eq!(images.len(), TABLE_PARTS.len());
+        for (image, (_, _, intrinsic)) in images.iter().zip(TABLE_PARTS) {
+            assert_eq!(image.intrinsic, intrinsic);
+            assert!(image.width >= 47.99 && image.height >= 31.99);
+        }
+        for source in [
+            include_str!("../../../examples/edition/bridge.md"),
+            include_str!("../../../examples/edition/chord-note.md"),
+        ] {
+            let doc = parse(source).unwrap();
+            let result = compile_document_recipe_print(
+                &doc,
+                fixture_root().parent().unwrap(),
+                &font_dir(),
+                &print_theme(),
+                &recipe,
+                AssetLimits::default(),
+            )
+            .unwrap();
+            let map = result.located_layout();
+            assert_eq!(
+                map.nodes.len(),
+                doc.sections.len()
+                    + doc
+                        .sections
+                        .iter()
+                        .map(|section| section.blocks.len())
+                        .sum::<usize>()
+            );
+            assert!(map.nodes.iter().all(|node| node.page_location.is_some()));
+        }
+    }
+}
+
+#[test]
+fn repeated_caption_text_in_a_paragraph_is_not_an_extra_figure() {
+    use inkfacet_content::{BuiltinVersion, resolve_builtin};
+    use inkfacet_edition_input::compile_chapter_recipe_print;
+    let _guard = lock();
+    let html = include_str!("../../../examples/edition/chapter-html/chapter.html");
+    let p = html.find("</p>").unwrap();
+    let mut html = html.to_owned();
+    html.insert_str(p, CAPTIONS[0]);
+    let doc = parse_chapter(html.as_bytes(), InputFormat::HtmlFragment).unwrap();
+    let compiled = compile_chapter_recipe_print(
+        &doc,
+        &fixture_root(),
+        &font_dir(),
+        &print_theme(),
+        &resolve_builtin(BuiltinVersion::ReadingV1).unwrap(),
+        AssetLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(compiled.located_layout().nodes.len(), 39);
+}

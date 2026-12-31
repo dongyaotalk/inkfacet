@@ -1,7 +1,9 @@
 use inkfacet_content::{
-    ChapterBlock, ChapterDocument, ChapterImageGeometry, ChapterImagePart, ChapterImageTable,
-    ChapterParagraph, ChapterSection, ContentId, EditionError, EditionKind, ImagePath, Inline,
-    LayoutProfile, SourceSpan, Theme, TypstEdition, emit_chapter_typst,
+    BuiltinVersion, ChapterBlock, ChapterDocument, ChapterImageGeometry, ChapterImagePart,
+    ChapterImageTable, ChapterParagraph, ChapterSection, ContentId, EditionError, EditionKind,
+    ImagePath, Inline, LayoutProfile, LayoutRecipe, RecipeField, RecipeId, ResolvedRecipe,
+    SourceSpan, StyleRole, Theme, TypstEdition, emit_chapter_recipe_typst, emit_chapter_typst,
+    resolve_recipe_with_defaults,
 };
 use inkfacet_import_typst::{Document, ImportLimits, Options, PageText, compile as compile_typst};
 use inkfacet_render_cpu::PreparedPage;
@@ -254,7 +256,7 @@ fn emit(chapter: &ChapterDocument, two: bool) -> TypstEdition {
     emit_chapter_typst(chapter, &print_theme(), &profile(two), &fixture_geometry()).unwrap()
 }
 
-fn compile(source: &str) -> Document {
+fn try_compile(source: &str) -> Result<Document, inkfacet_import_typst::Error> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let temp = std::env::temp_dir().join(format!(
         "inkfacet-chapter-print-{}-{}",
@@ -277,7 +279,11 @@ fn compile(source: &str) -> Document {
         },
     );
     fs::remove_dir_all(&temp).unwrap();
-    let document = result.expect("chapter print compiles");
+    result
+}
+
+fn compile(source: &str) -> Document {
+    let document = try_compile(source).expect("chapter print compiles");
     assert!(
         document.warnings.is_empty(),
         "warnings: {:?}",
@@ -1256,115 +1262,115 @@ fn render_scales_reassemble_viewports_and_preserve_image_marks() {
     for two in [false, true] {
         let edition = emit(&chapter, two);
         let doc = compile(&edition.source);
-        for page_number in 1..=doc.pages() {
-            let imported = doc.import(page_number, ImportLimits::default()).unwrap();
-            let prepared = PreparedPage::new(&imported.scene).unwrap();
-            let images: Vec<ImageBox> = {
-                let mut out = Vec::new();
-                collect_images_items(
-                    page_number,
-                    &imported.scene.items,
-                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                    false,
-                    &imported.scene,
-                    &mut out,
-                );
-                out
-            };
-            for (scale, expected_size) in [(1.25f32, (525u32, 744u32)), (2.0, (840, 1190))] {
-                let raster = prepared
-                    .render(Request {
-                        scale,
-                        ..Request::default()
-                    })
-                    .unwrap();
-                assert_eq!(raster.size(), expected_size);
-                let pixels = raster.pixels();
-                let (width, height) = (expected_size.0 as usize, expected_size.1 as usize);
-                // Margins remain blank and the two-column gutter is blank.
-                let safe_px = (20.0 * scale).floor() as usize;
-                for y in 0..height {
-                    for x in 0..width {
-                        if x < safe_px
-                            || x >= width - safe_px
-                            || y < safe_px
-                            || y >= height - safe_px
-                        {
-                            assert!(
-                                white(pixel_at(pixels, width, x, y)),
-                                "margin ink page {page_number} {scale}x at ({x},{y})"
-                            );
-                        }
-                    }
-                }
-                if two {
-                    let gutter_start = (205.0 * scale).ceil() as usize;
-                    let gutter_end = (215.0 * scale).floor() as usize;
-                    for y in 0..height {
-                        for x in gutter_start..=gutter_end {
-                            assert!(
-                                white(pixel_at(pixels, width, x, y)),
-                                "gutter ink page {page_number} {scale}x at ({x},{y})"
-                            );
-                        }
-                    }
-                }
-                // Per-image marks and full ink bounds.
-                for image in &images {
-                    let (corner, band, corner_uv, band_uv) = expected_color(image.name);
-                    let samples = [(corner_uv, corner, "corner"), (band_uv, band, "band")];
-                    for ((u, v), expected, kind) in samples {
-                        let x = ((image.x + u * image.width) * scale).floor() as usize;
-                        let y = ((image.y + v * image.height) * scale).floor() as usize;
-                        let pixel = pixel_at(pixels, width, x, y);
-                        assert_pixel_near(
-                            pixel,
-                            expected,
-                            &format!("page {page_number} {} {kind} at {scale}x", image.name),
+        assert_render_scales_and_marks(&doc, two);
+    }
+}
+
+fn assert_render_scales_and_marks(doc: &Document, two: bool) {
+    for page_number in 1..=doc.pages() {
+        let imported = doc.import(page_number, ImportLimits::default()).unwrap();
+        let prepared = PreparedPage::new(&imported.scene).unwrap();
+        let images: Vec<ImageBox> = {
+            let mut out = Vec::new();
+            collect_images_items(
+                page_number,
+                &imported.scene.items,
+                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                false,
+                &imported.scene,
+                &mut out,
+            );
+            out
+        };
+        for (scale, expected_size) in [(1.25f32, (525u32, 744u32)), (2.0, (840, 1190))] {
+            let raster = prepared
+                .render(Request {
+                    scale,
+                    ..Request::default()
+                })
+                .unwrap();
+            assert_eq!(raster.size(), expected_size);
+            let pixels = raster.pixels();
+            let (width, height) = (expected_size.0 as usize, expected_size.1 as usize);
+            // Margins remain blank and the two-column gutter is blank.
+            let safe_px = (20.0 * scale).floor() as usize;
+            for y in 0..height {
+                for x in 0..width {
+                    if x < safe_px || x >= width - safe_px || y < safe_px || y >= height - safe_px {
+                        assert!(
+                            white(pixel_at(pixels, width, x, y)),
+                            "margin ink page {page_number} {scale}x at ({x},{y})"
                         );
                     }
                 }
-                // Reassemble four non-grid-aligned viewports exactly.
-                let cuts = [(width / 3 + 7) as u32, (height * 61 / 100 + 3) as u32];
-                let regions = [
-                    (0, 0, cuts[0], cuts[1]),
-                    (cuts[0], 0, width as u32 - cuts[0], cuts[1]),
-                    (0, cuts[1], cuts[0], height as u32 - cuts[1]),
-                    (
-                        cuts[0],
-                        cuts[1],
-                        width as u32 - cuts[0],
-                        height as u32 - cuts[1],
-                    ),
-                ];
-                let mut reassembled = vec![0u8; pixels.len()];
-                for (rx, ry, rw, rh) in regions {
-                    let region = Region {
-                        x: rx,
-                        y: ry,
-                        width: rw,
-                        height: rh,
-                    };
-                    let part = prepared
-                        .render(Request {
-                            scale,
-                            region: Some(region),
-                            ..Request::default()
-                        })
-                        .unwrap();
-                    assert_eq!(part.size(), (rw, rh));
-                    for row in 0..rh as usize {
-                        let dest = (((ry as usize + row) * width) + rx as usize) * 4;
-                        let src = row * rw as usize * 4;
-                        reassembled[dest..dest + rw as usize * 4]
-                            .copy_from_slice(&part.pixels()[src..src + rw as usize * 4]);
+            }
+            if two {
+                let gutter_start = (205.0 * scale).ceil() as usize;
+                let gutter_end = (215.0 * scale).floor() as usize;
+                for y in 0..height {
+                    for x in gutter_start..=gutter_end {
+                        assert!(
+                            white(pixel_at(pixels, width, x, y)),
+                            "gutter ink page {page_number} {scale}x at ({x},{y})"
+                        );
                     }
                 }
-                assert_eq!(
-                    reassembled, pixels,
-                    "viewport reassembly mismatch page {page_number} at {scale}x"
-                );
             }
+            // Per-image marks and full ink bounds.
+            for image in &images {
+                let (corner, band, corner_uv, band_uv) = expected_color(image.name);
+                let samples = [(corner_uv, corner, "corner"), (band_uv, band, "band")];
+                for ((u, v), expected, kind) in samples {
+                    let x = ((image.x + u * image.width) * scale).floor() as usize;
+                    let y = ((image.y + v * image.height) * scale).floor() as usize;
+                    let pixel = pixel_at(pixels, width, x, y);
+                    assert_pixel_near(
+                        pixel,
+                        expected,
+                        &format!("page {page_number} {} {kind} at {scale}x", image.name),
+                    );
+                }
+            }
+            // Reassemble four non-grid-aligned viewports exactly.
+            let cuts = [(width / 3 + 7) as u32, (height * 61 / 100 + 3) as u32];
+            let regions = [
+                (0, 0, cuts[0], cuts[1]),
+                (cuts[0], 0, width as u32 - cuts[0], cuts[1]),
+                (0, cuts[1], cuts[0], height as u32 - cuts[1]),
+                (
+                    cuts[0],
+                    cuts[1],
+                    width as u32 - cuts[0],
+                    height as u32 - cuts[1],
+                ),
+            ];
+            let mut reassembled = vec![0u8; pixels.len()];
+            for (rx, ry, rw, rh) in regions {
+                let region = Region {
+                    x: rx,
+                    y: ry,
+                    width: rw,
+                    height: rh,
+                };
+                let part = prepared
+                    .render(Request {
+                        scale,
+                        region: Some(region),
+                        ..Request::default()
+                    })
+                    .unwrap();
+                assert_eq!(part.size(), (rw, rh));
+                for row in 0..rh as usize {
+                    let dest = (((ry as usize + row) * width) + rx as usize) * 4;
+                    let src = row * rw as usize * 4;
+                    reassembled[dest..dest + rw as usize * 4]
+                        .copy_from_slice(&part.pixels()[src..src + rw as usize * 4]);
+                }
+            }
+            assert_eq!(
+                reassembled, pixels,
+                "viewport reassembly mismatch page {page_number} at {scale}x"
+            );
         }
     }
 }
@@ -1412,4 +1418,249 @@ fn tall_first_part_scales_to_the_printable_height_with_its_caption() {
             tall.y + tall.height
         );
     }
+}
+
+fn reading_recipe(two: bool) -> ResolvedRecipe {
+    let recipe = LayoutRecipe::new(
+        RecipeId::new("chapter-paper-test").unwrap(),
+        BuiltinVersion::ReadingV1,
+    )
+    .with(RecipeField::PrintColumns, if two { 2 } else { 1 });
+    resolve_recipe_with_defaults(&recipe).unwrap()
+}
+
+#[test]
+fn chapter_recipe_resolves_actual_roles_and_keeps_image_groups() {
+    let chapter = fixture_chapter(10);
+    let legacy = emit(&chapter, true);
+    for two in [false, true] {
+        let recipe = reading_recipe(two);
+        let edition =
+            emit_chapter_recipe_typst(&chapter, &print_theme(), &recipe, &fixture_geometry())
+                .unwrap();
+        let doc = compile(&edition.source);
+        let roles = recipe.roles();
+        let mut sizes = BTreeSet::new();
+        fn collect(items: &[Item], sizes: &mut BTreeSet<u32>) {
+            for item in items {
+                match item {
+                    Item::Group { items, .. } | Item::Clip(_, items) => collect(items, sizes),
+                    Item::Glyphs { size, .. } => {
+                        sizes.insert((*size * 100.).round() as u32);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for page in 1..=doc.pages() {
+            let imported = doc.import(page, ImportLimits::default()).unwrap();
+            collect(&imported.scene.items, &mut sizes);
+        }
+        for role in [
+            StyleRole::Body,
+            StyleRole::Heading1,
+            StyleRole::Heading2,
+            StyleRole::Heading3,
+            StyleRole::Caption,
+        ] {
+            assert!(
+                sizes.contains(&(roles.style(role).size_cpt as u32)),
+                "missing {role:?}: {sizes:?}"
+            );
+        }
+        assert_eq!(edition.layout.nodes.len(), chapter.walk().count());
+        let positions = doc.label_positions();
+        assert_eq!(positions.len(), edition.layout.nodes.len());
+        assert_eq!(
+            positions
+                .iter()
+                .map(|p| &p.label)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            positions.len()
+        );
+        for node in &edition.layout.nodes {
+            assert!(positions.iter().any(|p| p.label == node.anchor));
+        }
+        let texts = page_texts(&doc);
+        let normalized: String = texts
+            .iter()
+            .map(|p| p.text())
+            .collect::<String>()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert_eq!(normalized.matches(REPEATED_SENTENCE).count(), 2);
+        let images = collect_images(&doc);
+        assert_eq!(
+            images.iter().map(|i| i.name).collect::<Vec<_>>(),
+            vec!["a", "b1", "b2", "c"]
+        );
+        let columns = if two {
+            vec![
+                (MARGIN, MARGIN + TWO_COL_WIDTH),
+                (MARGIN + TWO_COL_WIDTH + GUTTER, PAGE_WIDTH - MARGIN),
+            ]
+        } else {
+            vec![(MARGIN, PAGE_WIDTH - MARGIN)]
+        };
+        for image in &images {
+            assert!(!image.clipped, "clipped part {image:?}");
+            assert!(
+                image.width >= 48. && image.height >= 32.,
+                "unreadable {image:?}"
+            );
+            assert!(
+                image.y >= MARGIN - 0.5 && image.y + image.height <= PAGE_HEIGHT - MARGIN + 0.5
+            );
+            assert!(columns.iter().any(
+                |(left, right)| image.x >= *left - 0.5 && image.x + image.width <= *right + 0.5
+            ));
+            let ratio = image.source_size.0 as f32 / image.source_size.1 as f32;
+            assert!((image.width / image.height - ratio).abs() <= 0.002);
+        }
+        for (caption, first) in [
+            ("表 1 弦长与弓高", "a"),
+            ("表 2 两侧的读数", "b1"),
+            ("表 3 最后一道练习", "c"),
+        ] {
+            let image = images.iter().find(|i| i.name == first).unwrap();
+            let rect = text_rect(&texts[image.page - 1], caption);
+            assert!(columns.iter().any(|(l, r)| rect.0 >= *l - 0.5
+                && rect.2 <= *r + 0.5
+                && image.x >= *l - 0.5
+                && image.x + image.width <= *r + 0.5));
+            assert!(
+                rect.3 <= image.y + 0.5 && image.y - rect.3 <= 15.,
+                "caption {caption}: {rect:?}, image {image:?}"
+            );
+            assert_eq!(
+                texts
+                    .iter()
+                    .map(|t| t.text().matches(caption).count())
+                    .sum::<usize>(),
+                1
+            );
+        }
+        // The same fixture markers and non-grid-aligned four-region renderer
+        // oracle used by the legacy tests must still hold for each recipe.
+        assert_render_scales_and_marks(&doc, two);
+        // All four corners: compare rendered pixels against independently decoded
+        // source pixels retained by the scene, with tolerance for smooth resampling.
+        for page in 1..=doc.pages() {
+            let imported = doc.import(page, ImportLimits::default()).unwrap();
+            let prepared = PreparedPage::new(&imported.scene).unwrap();
+            for scale in [1.25_f32, 2.] {
+                let raster = prepared
+                    .render(Request {
+                        scale,
+                        ..Request::default()
+                    })
+                    .unwrap();
+                for image in images.iter().filter(|i| i.page == page) {
+                    let src = imported
+                        .scene
+                        .images
+                        .iter()
+                        .find(|src| (src.width, src.height) == image.source_size)
+                        .unwrap();
+                    for (x, y) in [
+                        (8, 8),
+                        (src.width - 9, 8),
+                        (8, src.height - 9),
+                        (src.width - 9, src.height - 9),
+                    ] {
+                        let expected =
+                            pixel_at(&src.pixels, src.width as usize, x as usize, y as usize);
+                        let px = ((image.x + (x as f32 + 0.5) / src.width as f32 * image.width)
+                            * scale)
+                            .floor() as usize;
+                        let py = ((image.y + (y as f32 + 0.5) / src.height as f32 * image.height)
+                            * scale)
+                            .floor() as usize;
+                        let actual = pixel_at(raster.pixels(), raster.size().0 as usize, px, py);
+                        assert_pixel_near(
+                            actual,
+                            (expected[0] as f32, expected[1] as f32, expected[2] as f32),
+                            &format!("{} corner ({x},{y}) {scale}x", image.name),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        legacy.source,
+        emit(&chapter, true).source,
+        "legacy output changed after opt-in recipe"
+    );
+}
+
+#[test]
+fn recipe_rejects_second_part_that_cannot_fit_the_readable_minimum() {
+    let chapter = fixture_chapter(0);
+    let mut geometry = fixture_geometry();
+    // Keep the first image realistic, but make the second part so tall that
+    // it cannot attain the minimum width even using the entire printable page.
+    geometry.insert(
+        path("tables/b2.jpg"),
+        ChapterImageGeometry {
+            width_px: 48,
+            height_px: 20_000,
+        },
+    );
+    let result =
+        emit_chapter_recipe_typst(&chapter, &print_theme(), &reading_recipe(true), &geometry);
+    let Err(EditionError::RecipeImageOverflow {
+        table,
+        part,
+        path: image_path,
+        required_width_cpt,
+        required_height_cpt,
+        available_width_cpt,
+        available_height_cpt,
+        suggestion,
+    }) = result
+    else {
+        panic!("expected object-specific image overflow");
+    };
+    assert_eq!(table, id_for_key(&chapter, "t2"));
+    assert_eq!(part, 2);
+    assert_eq!(image_path, path("tables/b2.jpg"));
+    assert!(required_width_cpt > 0 && available_width_cpt > 0);
+    assert!(required_height_cpt > available_height_cpt);
+    assert!(suggestion.contains("one column"));
+}
+
+#[test]
+fn measured_caption_can_make_an_otherwise_readable_narrow_image_impossible() {
+    let narrow = LayoutRecipe::new(
+        RecipeId::new("caption-narrow").unwrap(),
+        BuiltinVersion::ReadingV1,
+    )
+    .with(RecipeField::PrintPageWidthCpt, 15_000)
+    .with(RecipeField::PrintPageHeightCpt, 10_000)
+    .with(RecipeField::PrintMarginCpt, 1_000)
+    .with(RecipeField::PrintColumns, 2)
+    .with(RecipeField::BodyFirstLineCem, 0);
+    let narrow = resolve_recipe_with_defaults(&narrow).unwrap();
+    let mut builder = ChapterBuilder::new();
+    builder.section("s1", 1, None, "表", |b| {
+        vec![b.table("t1", &"圆".repeat(65), &[("tables/a.png", "a")])]
+    });
+    let chapter = builder.finish();
+    let edition =
+        emit_chapter_recipe_typst(&chapter, &print_theme(), &narrow, &fixture_geometry()).unwrap();
+    let Err(err) = try_compile(&edition.source) else {
+        panic!("the measured caption leaves too little vertical space for the image");
+    };
+    let diagnostic = err.to_string();
+    assert!(
+        diagnostic.contains(id_for_key(&chapter, "t1").as_str()),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("part 1") && diagnostic.contains("available"),
+        "{diagnostic}"
+    );
 }

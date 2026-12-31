@@ -78,7 +78,10 @@ pub use locator::{
     NodeKind, PageLocation, PartKind, RangeError, TextRange, resolve,
 };
 pub use recipe::*;
-pub use typst_emit::{TypstEdition, emit_chapter_typst, emit_typst, emit_typst_indexed};
+pub use typst_emit::{
+    TypstEdition, emit_chapter_recipe_typst, emit_chapter_typst, emit_recipe_typst, emit_typst,
+    emit_typst_indexed,
+};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -740,6 +743,16 @@ pub enum EditionError {
         part: usize,
         path: ImagePath,
     },
+    RecipeImageOverflow {
+        table: ContentId,
+        part: usize,
+        path: ImagePath,
+        required_width_cpt: i32,
+        required_height_cpt: i32,
+        available_width_cpt: i32,
+        available_height_cpt: i32,
+        suggestion: &'static str,
+    },
     InvalidDocument(Error),
     MissingPng(ImagePath),
     MissingResource(ImagePath),
@@ -792,6 +805,32 @@ impl fmt::Display for EditionError {
                 MIN_CHAPTER_TABLE_PART_WIDTH_PT,
                 MIN_CHAPTER_TABLE_PART_HEIGHT_PT
             ),
+            Self::RecipeImageOverflow {
+                table,
+                part,
+                path,
+                required_width_cpt,
+                required_height_cpt,
+                available_width_cpt,
+                available_height_cpt,
+                suggestion,
+            } => {
+                write!(f, "chapter image table {table} part {part}")?;
+                if let Some((_, key)) = chapter_external_key(table) {
+                    write!(f, " (group key {key:?})")?;
+                }
+                write!(
+                    f,
+                    " ({:?}) requires {:.2}pt x {:.2}pt, but only {:.2}pt x {:.2}pt is available (minimum {}pt x {}pt); {suggestion}",
+                    path.as_str(),
+                    *required_width_cpt as f32 / 100.0,
+                    *required_height_cpt as f32 / 100.0,
+                    *available_width_cpt as f32 / 100.0,
+                    *available_height_cpt as f32 / 100.0,
+                    MIN_CHAPTER_TABLE_PART_WIDTH_PT,
+                    MIN_CHAPTER_TABLE_PART_HEIGHT_PT
+                )
+            }
             Self::InvalidDocument(error) => error.fmt(f),
             Self::MissingPng(path) => write!(f, "missing embedded PNG for {:?}", path.as_str()),
             Self::MissingResource(path) => {
