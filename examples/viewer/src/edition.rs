@@ -357,6 +357,38 @@ impl EditionShowcase {
         self.export.as_ref()
     }
 
+    /// Clear any previous export handle before a new attempt so a failed
+    /// overwrite refusal cannot leave an active path from an earlier target.
+    pub fn clear_export(&mut self) {
+        self.export = None;
+    }
+
+    /// Stable outline rows (id, title, level) derived from the parsed fixed
+    /// bridge document. Page numbers are resolved from the active layout only.
+    pub fn outline(&self) -> Vec<(String, String, usize)> {
+        self.document
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    section.id.as_str().to_string(),
+                    section.title.clone(),
+                    1usize,
+                )
+            })
+            .collect()
+    }
+
+    pub fn label_location(&self, label: &str) -> Option<(usize, (f32, f32))> {
+        self.prepared.as_ref().and_then(|prepared| {
+            prepared
+                .labels
+                .iter()
+                .find(|position| position.label == label)
+                .map(|position| (position.page, position.point))
+        })
+    }
+
     /// Compile the initial one-column print layout once. Repeated activation
     /// without `deactivate` reuses the loaded layout.
     pub fn ensure_initial_layout(&mut self) -> Result<Option<ResolvedAnchor>, String> {
@@ -399,6 +431,8 @@ impl EditionShowcase {
         self.layout_generation = prepared.generation;
         self.print_compiles += 1;
         self.prepared = Some(prepared);
+        // An export from the old paper layout must never look current.
+        self.export = None;
         // These values belong to the old layout. Clear them before resolving.
         self.verified = None;
         self.locate_error = None;

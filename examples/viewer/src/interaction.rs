@@ -158,11 +158,12 @@ impl TextCache {
     }
 }
 
+use crate::workspace::Palette;
 use crate::{
     host::{Host, Project, TextKey},
     viewport::Viewport,
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Ui};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, StrokeKind, Ui};
 use inkfacet_import_typst::{
     text_index::{SelectionQuad, TextRect},
     text_query::{Precision, Selection},
@@ -190,6 +191,8 @@ pub struct Interaction {
     note: String,
     mode: Mode,
     debug: bool,
+    focus_search: bool,
+    ime_composing: bool,
     pub reveal: Option<(f32, f32)>,
     pub metrics: String,
 }
@@ -230,6 +233,24 @@ impl Interaction {
     pub(crate) fn test_set_query(&mut self, query: &str) {
         self.query = query.to_string();
         self.dirty = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn test_status(&self) -> String {
+        self.status_text()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_hit_count(&self) -> usize {
+        self.results.as_ref().map_or(0, |r| r.hits.len())
+    }
+    #[cfg(test)]
+    pub(crate) fn test_active_hit(&self) -> Option<usize> {
+        self.active
+    }
+    pub fn request_search_focus(&mut self) {
+        self.focus_search = true;
+    }
+    pub fn set_ime_composing(&mut self, active: bool) {
+        self.ime_composing = active;
     }
     #[cfg(test)]
     pub(crate) fn test_select_first(&mut self) {
@@ -330,45 +351,7 @@ impl Interaction {
             f.quad.top_left,
         ))
     }
-    pub fn toolbar(&mut self, ui: &mut Ui, host: &Host) -> Option<(i64, (f32, f32))> {
-        let mut jump = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Find");
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(122.)
-                    .char_limit(QUERY_BYTES),
-            );
-            if field.changed() {
-                self.edit(host)
-            }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let has = self.results.as_ref().is_some_and(|r| !r.hits.is_empty());
-            if ui.add_enabled(has, egui::Button::new("Back hit")).clicked() {
-                jump = self.step(false);
-            }
-            if ui.add_enabled(has, egui::Button::new("Next hit")).clicked() || (has && enter) {
-                jump = self.step(true);
-            }
-            ui.separator();
-            for (mode, label) in [(Mode::Pan, "Pan"), (Mode::Text, "Text"), (Mode::Box, "Box")] {
-                if ui.selectable_value(&mut self.mode, mode, label).changed() {
-                    self.anchor = None;
-                }
-            }
-            let copy = self.selection.as_ref().filter(|s| !s.copy.is_empty());
-            let shortcut = !ui.ctx().egui_wants_keyboard_input()
-                && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
-            let click = ui
-                .add_enabled(copy.is_some(), egui::Button::new("Copy"))
-                .clicked();
-            if let Some(s) = copy
-                && (click || shortcut)
-            {
-                ui.ctx().copy_text(s.copy.clone());
-            }
-            ui.checkbox(&mut self.debug, "Geometry");
-        });
+    pub fn status_text(&self) -> String {
         let status = if let Some(e) = &self.error {
             format!("Text: {e}")
         } else if self.dirty {
@@ -387,7 +370,110 @@ impl Interaction {
         } else {
             "Ready".into()
         };
-        ui.add(egui::Label::new(format!("{status}    {}", self.note)).truncate());
+        if self.note.is_empty() {
+            status
+        } else {
+            format!("{status} | {}", self.note)
+        }
+    }
+    fn control_focus(ui: &Ui, response: &egui::Response, palette: &Palette) {
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                response.rect.expand(2.),
+                CornerRadius::same(2),
+                Stroke::new(2., palette.accent),
+                StrokeKind::Outside,
+            );
+        }
+    }
+    fn selection_panel(&mut self, ui: &mut Ui, palette: &Palette) {
+        ui.horizontal(|ui| {
+            for (mode, label) in [(Mode::Pan, "Pan"), (Mode::Text, "Text"), (Mode::Box, "Box")] {
+                let active = self.mode == mode;
+                let button = egui::Button::new(RichText::new(label).color(if active {
+                    palette.background
+                } else {
+                    palette.text
+                }))
+                .min_size(egui::vec2(32., 32.))
+                .fill(if active {
+                    palette.accent
+                } else {
+                    Color32::TRANSPARENT
+                });
+                let response = ui.add(button);
+                Self::control_focus(ui, &response, palette);
+                if response.clicked() && !active {
+                    self.mode = mode;
+                    self.anchor = None;
+                }
+            }
+        });
+        let copy = self.selection.as_ref().filter(|s| !s.copy.is_empty());
+        let shortcut = !ui.ctx().egui_wants_keyboard_input()
+            && !self.ime_composing
+            && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+        let copy_response = ui.add_enabled(
+            copy.is_some(),
+            egui::Button::new("Copy").min_size(egui::vec2(32., 32.)),
+        );
+        Self::control_focus(ui, &copy_response, palette);
+        let click = copy_response.clicked();
+        if let Some(s) = copy
+            && (click || shortcut)
+        {
+            ui.ctx().copy_text(s.copy.clone());
+        }
+        let geometry = ui.add_sized(
+            [ui.available_width(), 32.],
+            egui::Checkbox::new(&mut self.debug, "Geometry"),
+        );
+        Self::control_focus(ui, &geometry, palette);
+    }
+    /// Search and selection controls hosted by the left Search tab. All text
+    /// limits, scan pages, hit wrap and cancellation stay in `Interaction`.
+    pub fn search_panel(
+        &mut self,
+        ui: &mut Ui,
+        host: &Host,
+        palette: &Palette,
+    ) -> Option<(i64, (f32, f32))> {
+        let mut jump = None;
+        let field = ui.add_sized(
+            [ui.available_width(), 32.],
+            egui::TextEdit::singleline(&mut self.query).char_limit(QUERY_BYTES),
+        );
+        if std::mem::take(&mut self.focus_search) {
+            field.request_focus();
+        }
+        Self::control_focus(ui, &field, palette);
+        if field.changed() {
+            self.edit(host);
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let has = self.results.as_ref().is_some_and(|r| !r.hits.is_empty());
+        ui.horizontal(|ui| {
+            let back = ui.add_enabled(
+                has,
+                egui::Button::new("Back hit").min_size(egui::vec2(32., 32.)),
+            );
+            Self::control_focus(ui, &back, palette);
+            if back.clicked() {
+                jump = self.step(false);
+            }
+            let next = ui.add_enabled(
+                has,
+                egui::Button::new("Next hit").min_size(egui::vec2(32., 32.)),
+            );
+            Self::control_focus(ui, &next, palette);
+            if next.clicked() || (has && enter) {
+                jump = self.step(true);
+            }
+        });
+        let status = self.status_text();
+        ui.add(egui::Label::new(status).wrap());
+        ui.separator();
+        self.selection_panel(ui, palette);
         jump
     }
     fn choose(&mut self, a: (f32, f32), b: (f32, f32)) {

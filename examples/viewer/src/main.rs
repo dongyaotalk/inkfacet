@@ -12,6 +12,8 @@ mod project;
 #[cfg(feature = "desktop")]
 mod texture;
 mod viewport;
+#[cfg(feature = "desktop")]
+mod workspace;
 
 use host::{Display, Host, Project};
 use std::{
@@ -173,31 +175,16 @@ fn prepare_input(cli: Cli) -> Result<(ParsedInput, bool, bool, bool), String> {
             let body_font = body_font.ok_or_else(|| {
                 "local edition inputs require paired --font-dir DIR --body-font FAMILY".to_string()
             })?;
-            if allow_content_newlines && format != LocalInputFormat::ChapterJson {
-                return Err(
-                    "--allow-content-newlines is only valid with --input-format chapter-json"
-                        .into(),
-                );
-            }
-            if assets_dir.is_some() && format == LocalInputFormat::Markdown {
-                return Err(
-                    "--assets-dir is only valid with --input-format chapter-html or chapter-json"
-                        .into(),
-                );
-            }
-            return Ok((
-                ParsedInput::Local(LocalEditionOptions {
-                    input: input.unwrap(),
-                    format,
-                    font_dir,
-                    body_font,
-                    assets_dir,
-                    allow_content_newlines,
-                }),
-                headless,
-                timing,
-                true,
-            ));
+            let options = LocalEditionOptions {
+                input: input.unwrap(),
+                format,
+                font_dir,
+                body_font,
+                assets_dir,
+                allow_content_newlines,
+            };
+            options.validate()?;
+            return Ok((ParsedInput::Local(options), headless, timing, true));
         }
     }
     if body_font.is_some() || assets_dir.is_some() || allow_content_newlines {
