@@ -15,11 +15,16 @@ use crate::interaction::{TextCache, TextReply};
 
 pub const CACHE_BYTES: u64 = 2 << 20;
 
-#[derive(Debug)]
 enum Source {
     File {
         path: PathBuf,
         fonts: Option<PathBuf>,
+    },
+    #[cfg(feature = "desktop")]
+    Prepared {
+        path: PathBuf,
+        fonts: Option<PathBuf>,
+        document: Arc<CompiledDocument>,
     },
     #[cfg(feature = "desktop")]
     Generated {
@@ -32,10 +37,21 @@ enum Source {
     },
 }
 
+impl std::fmt::Debug for Source {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Source")
+            .field("path", self.path())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Source {
     fn path(&self) -> &PathBuf {
         match self {
             Self::File { path, .. } => path,
+            #[cfg(feature = "desktop")]
+            Self::Prepared { path, .. } => path,
             #[cfg(feature = "desktop")]
             Self::Generated { file, .. } => file.path_buf(),
             #[cfg(feature = "desktop")]
@@ -46,6 +62,8 @@ impl Source {
     fn fonts(&self) -> Option<PathBuf> {
         match self {
             Self::File { fonts, .. } => fonts.clone(),
+            #[cfg(feature = "desktop")]
+            Self::Prepared { fonts, .. } => fonts.clone(),
             #[cfg(feature = "desktop")]
             Self::Generated { fonts, .. } => fonts.clone(),
             #[cfg(feature = "desktop")]
@@ -67,6 +85,23 @@ impl Project {
     pub fn new(path: PathBuf, fonts: Option<PathBuf>) -> Self {
         Self {
             source: Arc::new(Source::File { path, fonts }),
+            revision: 0,
+            layout: 0,
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn prepared_file(
+        path: PathBuf,
+        fonts: Option<PathBuf>,
+        document: Arc<CompiledDocument>,
+    ) -> Self {
+        Self {
+            source: Arc::new(Source::Prepared {
+                path,
+                fonts,
+                document,
+            }),
             revision: 0,
             layout: 0,
         }
@@ -101,6 +136,14 @@ impl Project {
         }
     }
 
+    #[cfg(feature = "desktop")]
+    fn prepared_document(&self) -> Option<&Arc<CompiledDocument>> {
+        match self.source.as_ref() {
+            Source::Prepared { document, .. } => Some(document),
+            _ => None,
+        }
+    }
+
     pub fn path(&self) -> &std::path::Path {
         self.source.path()
     }
@@ -117,6 +160,23 @@ impl PartialEq for Project {
         }
         match (self.source.as_ref(), other.source.as_ref()) {
             (Source::File { .. }, Source::File { .. }) => Arc::ptr_eq(&self.source, &other.source),
+            #[cfg(feature = "desktop")]
+            (
+                Source::Prepared {
+                    path: left_path,
+                    fonts: left_fonts,
+                    document: left_document,
+                },
+                Source::Prepared {
+                    path: right_path,
+                    fonts: right_fonts,
+                    document: right_document,
+                },
+            ) => {
+                left_path == right_path
+                    && left_fonts == right_fonts
+                    && Arc::ptr_eq(left_document, right_document)
+            }
             #[cfg(feature = "desktop")]
             (
                 Source::Generated {
@@ -542,6 +602,8 @@ enum Stage {
 enum Compiled {
     Owned(CompiledDocument),
     #[cfg(feature = "desktop")]
+    Prepared(Arc<CompiledDocument>),
+    #[cfg(feature = "desktop")]
     Local(Arc<crate::project::PreparedLocalLayout>),
 }
 
@@ -550,6 +612,8 @@ impl Compiled {
         match self {
             Self::Owned(document) => document,
             #[cfg(feature = "desktop")]
+            Self::Prepared(document) => document,
+            #[cfg(feature = "desktop")]
             Self::Local(prepared) => &prepared.document,
         }
     }
@@ -557,6 +621,8 @@ impl Compiled {
     fn warnings(&self) -> Arc<[String]> {
         match self {
             Self::Owned(document) => document.warnings.clone().into(),
+            #[cfg(feature = "desktop")]
+            Self::Prepared(document) => document.warnings.clone().into(),
             #[cfg(feature = "desktop")]
             Self::Local(prepared) => prepared.warnings.clone(),
         }
@@ -578,6 +644,8 @@ fn run(queue: &Mailbox, mut hook: impl FnMut(Stage)) {
         let document: Result<Compiled, String> =
             if let Some(prepared) = project.local_prepared().cloned() {
                 Ok(Compiled::Local(prepared))
+            } else if let Some(prepared) = project.prepared_document().cloned() {
+                Ok(Compiled::Prepared(prepared))
             } else {
                 compile(project.path(), &options)
                     .map(Compiled::Owned)

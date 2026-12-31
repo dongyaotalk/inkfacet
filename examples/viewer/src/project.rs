@@ -87,6 +87,33 @@ pub struct LocalEditionOptions {
     pub allow_content_newlines: bool,
 }
 
+impl LocalEditionOptions {
+    /// Shared validation for the CLI and the native Open panel. The same
+    /// format/resource rules apply before any parse, compile or target change.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.input.as_os_str().is_empty() {
+            return Err("input path is required".into());
+        }
+        if self.font_dir.as_os_str().is_empty() || self.body_font.trim().is_empty() {
+            return Err(
+                "local edition inputs require paired --font-dir DIR --body-font FAMILY".into(),
+            );
+        }
+        if self.allow_content_newlines && self.format != LocalInputFormat::ChapterJson {
+            return Err(
+                "--allow-content-newlines is only valid with --input-format chapter-json".into(),
+            );
+        }
+        if self.assets_dir.is_some() && self.format == LocalInputFormat::Markdown {
+            return Err(
+                "--assets-dir is only valid with --input-format chapter-html or chapter-json"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentsEntry {
     pub id: String,
@@ -557,6 +584,10 @@ impl LocalEdition {
 
     pub fn project(&self) -> Project {
         Project::local(self.layout.clone())
+    }
+
+    pub fn options(&self) -> LocalEditionOptions {
+        self.source.options.clone()
     }
 
     pub fn current_web_bytes(&self) -> usize {
