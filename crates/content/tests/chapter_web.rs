@@ -1,8 +1,10 @@
 use inkfacet_content::{
-    Bookmark, ChapterBlock, ChapterDocument, ChapterImagePart, ChapterImageTable, ChapterNodeKind,
-    ChapterParagraph, ChapterSection, ContentId, EditionError, EditionKind, EmbeddedImage,
-    EmbeddedPng, FormulaExpr, ImagePath, Inline, LayoutProfile, NodeKind, SourceSpan, TextRange,
-    Theme, chapter_content_id, emit_chapter_html, emit_html, parse,
+    Bookmark, BuiltinVersion, ChapterBlock, ChapterDocument, ChapterImagePart, ChapterImageTable,
+    ChapterNodeKind, ChapterParagraph, ChapterSection, ContentId, EditionError, EditionKind,
+    EmbeddedImage, EmbeddedPng, FormulaExpr, ImagePath, Inline, LayoutProfile, LayoutRecipe,
+    NodeKind, RecipeField, RecipeId, ResolvedRecipe, SourceSpan, TextRange, Theme,
+    chapter_content_id, emit_chapter_html, emit_chapter_recipe_html, emit_html, parse,
+    resolve_builtin, resolve_recipe_with_defaults,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -856,5 +858,242 @@ math[display="inline"] { font-family: "New Computer Modern Math", math; font-siz
 </body>
 </html>
 "##
+    );
+}
+
+fn reading_recipe() -> ResolvedRecipe {
+    resolve_builtin(BuiltinVersion::ReadingV1).unwrap()
+}
+
+fn custom_recipe() -> ResolvedRecipe {
+    let recipe = LayoutRecipe::new(
+        RecipeId::new("my-handout").unwrap(),
+        BuiltinVersion::ReadingV1,
+    )
+    .with(RecipeField::BodySizeCpt, 1125)
+    .with(RecipeField::BodyFirstLineCem, 175)
+    .with(RecipeField::BodySpaceAfterCem, 0)
+    .with(RecipeField::WebMeasureEm, 39);
+    resolve_recipe_with_defaults(&recipe).unwrap()
+}
+
+fn chapter_body_suffix(html: &str) -> &str {
+    html.split_once("<body>\n")
+        .unwrap_or_else(|| panic!("missing body element"))
+        .1
+}
+
+#[test]
+fn chapter_recipe_html_uses_contract_roles_and_preserves_markup_and_media() {
+    let chapter = fixture_chapter();
+    let images = fixture_images();
+    let theme = Theme::default();
+    let profile = LayoutProfile::web(960);
+    let legacy = emit_chapter_html(&chapter, &theme, &profile, &images, usize::MAX).unwrap();
+    for (recipe, scale, body_rem, measure, h1, h2, h3, caption, indent, spacing) in [
+        (
+            reading_recipe(),
+            1.0_f32,
+            "1rem",
+            36,
+            "1.5em",
+            "1.333333em",
+            "1.166667em",
+            "0.791667em",
+            "2em",
+            "0.65em",
+        ),
+        (
+            reading_recipe(),
+            2.0,
+            "2rem",
+            36,
+            "1.5em",
+            "1.333333em",
+            "1.166667em",
+            "0.791667em",
+            "2em",
+            "0.65em",
+        ),
+        (
+            resolve_builtin(BuiltinVersion::CompactV1).unwrap(),
+            1.0,
+            "0.875rem",
+            44,
+            "1.52381em",
+            "1.349524em",
+            "1.174286em",
+            "0.809524em",
+            "1.5em",
+            "0.4em",
+        ),
+        (
+            custom_recipe(),
+            2.0,
+            "1.875rem",
+            39,
+            "1.6em",
+            "1.4em",
+            "1.2em",
+            "0.844444em",
+            "1.75em",
+            "0em",
+        ),
+    ] {
+        let edition = emit_chapter_recipe_html(
+            &chapter,
+            &theme,
+            &profile,
+            &recipe,
+            scale,
+            &images,
+            usize::MAX,
+        )
+        .unwrap();
+        let html = &edition.source;
+        let css = html.split("</style>").next().unwrap();
+        assert!(!css.contains("pt;"), "recipe CSS must not use point sizes");
+        assert!(!css.contains("column-count"));
+        assert!(css.contains(&format!(
+            "body {{ margin: 0; background: #ffffff; color: #172d38; font-family: \"Libertinus Serif\", serif; font-size: {body_rem}; line-height: 1.75; }}"
+        )));
+        assert!(css.contains(&format!(
+            "main {{ box-sizing: border-box; width: 100%; max-width: {measure}em; margin: 0 auto; padding: 2rem 1.25rem 4rem; }}"
+        )));
+        assert!(css.contains(&format!("h1 {{ font-size: {h1}; }}")));
+        assert!(css.contains(&format!("h2 {{ font-size: {h2}; }}")));
+        assert!(css.contains(&format!("h3 {{ font-size: {h3}; }}")));
+        assert!(css.contains(&format!(
+            "figcaption {{ margin: 0 0 0.6rem; color: #4c5f69; font-size: {caption}; overflow-wrap: anywhere; }}"
+        )));
+        assert!(css.contains(&format!(
+            "section > p {{ text-indent: {indent}; overflow-wrap: anywhere; overflow-x: auto; }}"
+        )));
+        assert!(css.contains(&format!("section > p + p {{ margin-top: {spacing}; }}")));
+        assert!(css.contains("p { margin: 0; }"));
+        assert_eq!(
+            chapter_body_suffix(html),
+            chapter_body_suffix(&legacy.source)
+        );
+        assert_eq!(edition.layout, legacy.layout);
+        assert!(html.contains("id=\"_if_chapter_toc\""));
+        assert_eq!(html.matches("<img ").count(), 5);
+        assert_eq!(html.matches("src=\"data:image/").count(), 5);
+        assert!(!html.contains("src=\"tables/"));
+    }
+}
+
+#[test]
+fn chapter_recipe_html_ignores_paper_profile_and_theme_sizes_but_keeps_offline_media() {
+    let chapter = fixture_chapter();
+    let images = fixture_images();
+    let recipe = reading_recipe();
+    let profile = LayoutProfile::web(960);
+    let base = emit_chapter_recipe_html(
+        &chapter,
+        &Theme::default(),
+        &profile,
+        &recipe,
+        1.0,
+        &images,
+        usize::MAX,
+    )
+    .unwrap();
+    let paper_recipe = LayoutRecipe::new(
+        RecipeId::new("paper-only").unwrap(),
+        BuiltinVersion::ReadingV1,
+    )
+    .with(RecipeField::PrintPageWidthCpt, 60_000)
+    .with(RecipeField::PrintPageHeightCpt, 90_000)
+    .with(RecipeField::PrintMarginCpt, 5_000)
+    .with(RecipeField::PrintColumns, 2);
+    let paper_recipe = resolve_recipe_with_defaults(&paper_recipe).unwrap();
+    let paper = emit_chapter_recipe_html(
+        &chapter,
+        &Theme::default(),
+        &profile,
+        &paper_recipe,
+        1.0,
+        &images,
+        usize::MAX,
+    )
+    .unwrap();
+    assert_eq!(base.source, paper.source);
+    assert_eq!(base.layout, paper.layout);
+
+    let other_sizes = Theme {
+        body_size_pt: 31.0,
+        heading_size_pt: 57.0,
+        note_size_pt: 44.0,
+        ..Theme::default()
+    };
+    let resized = emit_chapter_recipe_html(
+        &chapter,
+        &other_sizes,
+        &profile,
+        &recipe,
+        1.0,
+        &images,
+        usize::MAX,
+    )
+    .unwrap();
+    assert_eq!(base.source, resized.source);
+    let narrow = emit_chapter_recipe_html(
+        &chapter,
+        &Theme::default(),
+        &LayoutProfile::web(320),
+        &recipe,
+        1.0,
+        &images,
+        usize::MAX,
+    )
+    .unwrap();
+    let wide = emit_chapter_recipe_html(
+        &chapter,
+        &Theme::default(),
+        &LayoutProfile::web(1440),
+        &recipe,
+        1.0,
+        &images,
+        usize::MAX,
+    )
+    .unwrap();
+    assert_eq!(base.source, narrow.source);
+    assert_eq!(base.source, wide.source);
+    assert!(
+        base.source
+            .contains(&format!("data:image/png;base64,{PNG}"))
+    );
+    assert!(
+        base.source
+            .contains(&format!("data:image/jpeg;base64,{JPEG}"))
+    );
+    assert_eq!(base.source.matches("<img ").count(), 5);
+    assert!(!base.source.contains("src=\"tables/"));
+
+    let exact = base.source.len();
+    let bounded = emit_chapter_recipe_html(
+        &chapter,
+        &Theme::default(),
+        &profile,
+        &recipe,
+        1.0,
+        &images,
+        exact,
+    )
+    .unwrap();
+    assert_eq!(bounded.source, base.source);
+    assert_eq!(
+        emit_chapter_recipe_html(
+            &chapter,
+            &Theme::default(),
+            &profile,
+            &recipe,
+            1.0,
+            &images,
+            exact - 1,
+        )
+        .unwrap_err(),
+        EditionError::HtmlTooLarge { limit: exact - 1 }
     );
 }

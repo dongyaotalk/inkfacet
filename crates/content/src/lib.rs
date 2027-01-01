@@ -70,8 +70,9 @@ pub use formula::{
     MAX_POINT_LABELS, MathFunction, UnaryOp,
 };
 pub use html_emit::{
-    EmbeddedImage, EmbeddedJpeg, EmbeddedPng, HtmlEdition, emit_chapter_html, emit_html,
-    emit_html_with_images, emit_html_with_pngs,
+    EmbeddedImage, EmbeddedJpeg, EmbeddedPng, HtmlEdition, emit_chapter_html,
+    emit_chapter_recipe_html, emit_html, emit_html_with_images, emit_html_with_pngs,
+    emit_recipe_html, emit_recipe_html_with_images, emit_recipe_html_with_pngs,
 };
 pub use locator::{
     Bookmark, EditionKind, LayoutMap, LayoutNode, LocateError, Located, LogicalPart, LogicalText,
