@@ -255,7 +255,7 @@ See the [roadmap](docs/roadmap.md) for milestones and engineering direction, the
 | DeepSeek via Claude Code | [Session launcher and offline check](DEEPSEEK.md) |
 | Other clients or local models | Supply [the same instructions](AGENTS.md) in the session. |
 
-For Rust changes, review data flow, type boundaries and capability contracts against the [three acceptance criteria](WORKFLOW.md#rust-acceptance).
+Review Rust changes against the [four acceptance criteria](WORKFLOW.md#rust-acceptance). Check data flow, type boundaries and capability contracts. Verify resource cleanup and recovery after failures.
 
 Keep secrets and private documents out of prompts. Review [data boundaries and task examples](docs/ai-workflow.md). Start with a [claimed Issue](WORKFLOW.md), then open one linked PR. Run checks with Bash and Python 3.10+ before submission.
 

@@ -31,7 +31,7 @@ Who needs this, what is the observable result, and what should stay unchanged?
 
 ## Scope and acceptance / 范围与验收
 
-- [ ] For Rust, record ownership and clone costs, legal states and errors, and a trait-based failure test. 按[三项准则](../WORKFLOW.md#rust-变更验收)列出数据流向、类型边界和能力契约的证据，不适用时说明原因。
+- [ ] For Rust, record ownership and clone costs, legal states and errors, a trait-based failure test, and evidence of cleanup and recovery. 按[四项准则](../WORKFLOW.md#rust-变更验收)列出数据流向、类型边界、能力契约、资源生命周期与故障恢复的证据，不适用时说明原因。
 - [ ] A focused test fails for the intended reason before the fix, if applicable.
 - [ ] The implementation satisfies the positive case and a relevant negative case.
 - [ ] Pixel changes have an object-level explanation. Interfaces and docs agree.
