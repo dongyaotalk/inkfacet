@@ -44,6 +44,16 @@ PR edits and new commits trigger validation. Issue-only edits may leave an earli
 
 Protect `main` against direct pushes, deletions and force pushes. Require an up-to-date branch and green `pr-contract`, `Linux checks`, `Tests on windows-latest` and `Licenses, sources and advisories`. Resolve conversations before merging. Do not invent a human approval or use a bypass. The repository owner can merge a fully checked PR without self-approval. Merge only with authorization. Confirm the issue closed and verify the resulting main checks.
 
+### Squash merge and task branch closeout
+
+Keep squash merges. A squash commit contains the accepted result but does not retain the task head as an ancestor; a local `git branch -d` ancestry refusal alone is not evidence of lost work.
+
+Delete only the exact task branch whose merge and cleanup have been authorized. Record the native PR's actual MERGED state, its linked Issue's CLOSED state, the full reviewed head `H`, its final squash commit `S`, and the successful applicable PR and post-merge main CI run IDs for those exact commits. Fetch upstream main and verify `git merge-base --is-ancestor "$S" origin/main` succeeds. Fast-forward clean local main to the verified upstream main. From that checkout, verify that `git rev-parse "refs/heads/$branch"` is exactly `H`, and `git rev-parse "${H}^{tree}"` equals `git rev-parse "${S}^{tree}"` (compare with the actual squash commit, not a later main tree). Inspect `git worktree list --porcelain`; no linked worktree may have the branch checked out. Ensure that no unreviewed commits, uncommitted changes or concurrent writers can be affected.
+
+Only with all evidence present, try `git branch -d -- "$branch"` first. If it refuses solely because squash changed ancestry, immediately recheck the exact ref, tree, main reachability, worktrees and absence of concurrent writers before allowing the narrowly scoped `git branch -D -- "$branch"`. The variables must identify this one task branch and actual full commit IDs, never patterns or lists. Verify absence of the ref afterward and record H/S/tree/check runs and the cleanup result. If any evidence is missing, a check fails, the branch moves, or another safety guard refuses deletion, keep the branch and report why.
+
+Remove a remote task branch only when the same authorized merged task's remote ref is unchanged at H; if it has advanced, preserve it. Use normal task-branch deletion without bypassing protections or force pushes. Do not delete main, unrelated/history task branches or worktrees in this closeout. Historical cleanup needs a separate audit and authorization. No change to release authorization or CI rules.
+
 ### macOS compatibility
 
 Ordinary PRs and pushes to main run Linux and Windows, without queuing a macOS runner. The [macOS workflow](.github/workflows/macos-compat.yml) runs daily at 03:17 UTC, on manual dispatch, and on PRs changing either the routine or macOS CI workflow. For Apple-specific changes, dispatch it on the topic branch and verify the tested commit before merge. CI workflow edits must pass the macOS check when it runs. Record the exact run and SHA; do not count an absent run as a pass. A scheduled failure needs investigation, but is not a pending check on unrelated PRs. The PR contract, dependency checks, Fixed Typst fixtures policy and local checks are unchanged.
@@ -83,5 +93,7 @@ For each Rust change, write the expected behavior and a failure case in the issu
 ## 中文速查
 
 先创建或认领开发任务 Issue，填写负责人、分支、任务 ID 和逐行精确文件清单。维护者确认并添加 `claimed` 后，从最新主分支创建任务分支。按范围开发和测试，提交 PR 时单独写一行 `Closes #编号`，并填写同一任务 ID。先开 PR 后补 Issue 无效。更新任务范围后重新触发检查。通过全部必需检查并获得合并授权后才可合并，不直接推送主分支。
+
+保留 squash 合并。仅在已授权合并和清理本次唯一任务分支后，核实 PR 实际 MERGED、关联 Issue CLOSED、已审查完整提交 H、最终 squash 提交 S、对应 PR 与 S 的所有适用 CI 成功且记录运行编号。刷新上游 main，确认 S 为其祖先，快进同步干净的本地 main；在该工作区确认本地分支仍精确指向 H、H 与 S 的 tree ID 完全一致（不要拿后续 main 的树替代 S）、无未审查提交/未提交改动、无其他 worktree 占用、无并发写入。先尝试 `git branch -d -- "$branch"`；只有因 squash 祖先关系被拒绝，才在立即重新核查这些条件后允许 `git branch -D -- "$branch"` 精确删除本次分支。记录 H/S/tree/CI 和清理结果，确认引用消失；任何证据缺失、分支变化或其他安全拒绝均保留并报告。远端仅删除仍指向 H 的已授权任务分支，不强推、不绕过保护；不得批量强删、删除 main、历史/无关分支或 worktree。历史清理须独立审计并授权，不改变发布和 CI 规则。
 
 普通 PR 与 main 不等待远程 macOS；工作流变更、Apple 专项和候选发布按上方规则验证，不能把未运行写成已通过。
