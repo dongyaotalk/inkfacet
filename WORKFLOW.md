@@ -50,6 +50,30 @@ Ordinary PRs and pushes to main run Linux and Windows, without queuing a macOS r
 
 A release candidate must pass macOS separately on the exact commit; see the [release checklist](docs/release.md). Do not wait for an unrelated nightly run in a routine task.
 
+## Rust acceptance
+
+For each Rust change, write the expected behavior and a failure case in the issue before implementation. In the PR, cite the relevant symbol or test for each criterion, or explain why it does not apply. Reviewers check the evidence against the diff before accepting the change. CI verifies the task and runs tests. These design judgments require review.
+
+| Criterion | Acceptance evidence |
+| --- | --- |
+| Data flow | Identify who owns the data and how long consumers need it. Prefer `&T` for reads, `&mut T` for exclusive changes and a move when ownership transfers. For each added or changed `.clone()`, explain why borrowing or moving falls short, what gets copied or shared and the cost. For raster data, distinguish a shared resource handle from a new pixel buffer and account for peak memory. |
+| Type boundaries | Put state-specific data in enum variants so contradictory states cannot be constructed. Use `Option` for expected absence and `Result` for failure. Never use `.unwrap()` in business logic or at external input boundaries. Handle errors explicitly or propagate them with `?`. Test the returned error and the state left behind after invalid input. |
+| Capability contracts | Define or reuse a small trait for a replaceable dependency before implementing the module. Keep implementation data private. Have the real adapter and a test double implement the same trait. Inject the double into the unchanged caller, exercise success and deterministic failure offline, and assert the specified recovery, stop or continuation behavior. |
+
+**Example.** The [recipe tests](crates/edition-input/tests/recipe_io.rs) pass a `FailingReader` implementing `Read` into `read_recipe_bounded` and check `RecipeIoErrorKind::ReadFailed` at `$`. In the [PNG output tests](crates/cli/src/output.rs), `FailOnce` implements `Write` and fails on the first `IDAT` write. The test checks that the fault fired and `encode` returned an error. Keep the separate checks for partial files and preservation of existing outputs.
+
+### Rust 变更验收
+
+设计时先在 Issue 中写明预期行为和失败场景。提交 PR 时逐项列出代码位置或测试名，不适用的项目写明原因。审阅者在验收前对照改动核实证据。CI 检查任务关联并运行测试，以下设计判断由审阅者把关。
+
+| 验收项 | 通过条件 |
+| --- | --- |
+| 数据流向 | 说明数据归谁所有、使用方需要持有多久。只读优先用 `&T`，独占修改用 `&mut T`，移交所有权时优先移动。对每处新增或改动的 `.clone()`，解释为何不能借用或移动、复制了哪些数据或共享了什么句柄，以及成本。光栅数据要区分共享资源句柄和复制整块像素缓冲区，核对内存峰值。 |
+| 类型边界 | 用带数据的枚举让每种状态只携带合法数据，避免构造矛盾状态。用 `Option` 表达允许的缺失，用 `Result` 表达失败。业务逻辑和外部输入边界禁用 `.unwrap()`，显式处理错误或用 `?` 传递。用非法输入测试返回的错误和失败后的状态。 |
+| 能力契约 | 搭模块前先为可替换的依赖定义或复用小型 Trait，隐藏实现内部数据。真实实现和测试替身显式实现同一 Trait。向同一调用方注入替身，无需改动业务逻辑即可离线复现成功与失败，并断言随后按约定恢复、停止或继续。 |
+
+**验收示例**　[配方测试](crates/edition-input/tests/recipe_io.rs)向 `read_recipe_bounded` 传入实现 `Read` 的 `FailingReader`，核对错误类型 `RecipeIoErrorKind::ReadFailed` 和路径 `$`。[PNG 输出测试](crates/cli/src/output.rs)中的 `FailOnce` 实现 `Write`，在首次写入 `IDAT` 时失败。测试既要确认注入点被触发，也要确认 `encode` 返回错误。另用文件测试核对没有残留半成品，也未覆盖已有输出。
+
 ## 中文速查
 
 先创建或认领开发任务 Issue，填写负责人、分支、任务 ID 和逐行精确文件清单。维护者确认并添加 `claimed` 后，从最新主分支创建任务分支。按范围开发和测试，提交 PR 时单独写一行 `Closes #编号`，并填写同一任务 ID。先开 PR 后补 Issue 无效。更新任务范围后重新触发检查。通过全部必需检查并获得合并授权后才可合并，不直接推送主分支。

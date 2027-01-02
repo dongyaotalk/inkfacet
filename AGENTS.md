@@ -8,6 +8,7 @@ Follow [WORKFLOW.md](WORKFLOW.md) for every change. Before implementation obtain
 
 ## Before editing
 
+- Apply the [Rust acceptance criteria](WORKFLOW.md#rust-acceptance) from issue design through PR review. Explain ownership and each changed `.clone()`. Use data-carrying enums, `Option` and `Result`. Never use `.unwrap()` in business logic or at external input boundaries. Define or reuse a trait before integrating a replaceable dependency and test failures through a double implementing that same trait. Cite evidence or explain inapplicability for each criterion.
 - Reproduce the requested behavior or identify an acceptance test. Use [the task brief](docs/task-template.md) for work spanning several steps.
 - Choose the smallest relevant crate. Scene owns data and validation. CPU draws existing commands. CLI handles arguments and output. The import-typst crate owns project compilation, physical page selection and scene conversion.
 - Use the existing toolchain and lockfile. Check upstream API signatures against the pinned source before using them. Only add a crate when it has working code.

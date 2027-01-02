@@ -52,6 +52,12 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: State the checks and any changes that are out of scope.
+      description: |
+        State the checks, failure cases and exclusions. For Rust changes, use the three criteria in WORKFLOW.md.
+        写明检查、失败场景和范围外事项。Rust 变更按 WORKFLOW.md 的三项准则设计验收。
+      placeholder: |
+        Data flow / 数据流向 — Who owns the data? Why clone? 数据归谁所有？为何克隆？
+        Type boundaries / 类型边界 — How are states, absence and errors represented? 如何表达合法状态、缺失和错误？
+        Capability contracts / 能力契约 — Which trait and test double exercise failure? 用什么 Trait 和替身验证失败后的行为？
     validations:
       required: true
