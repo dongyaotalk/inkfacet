@@ -257,7 +257,7 @@ CARGO_TARGET_DIR="$PWD/target/viewer" cargo run --locked --manifest-path example
 | 通过 Claude Code 使用 DeepSeek | [会话启动器与离线检查](DEEPSEEK.md) |
 | 其他客户端或本地模型 | 在会话中提供[同样的说明](AGENTS.md)。 |
 
-Rust 变更按[三项验收准则](WORKFLOW.md#rust-变更验收)审查数据流向、类型边界和能力契约。
+Rust 变更按[四项验收准则](WORKFLOW.md#rust-变更验收)审查数据流向、类型边界、能力契约、资源生命周期与故障恢复。
 
 不要把密钥或私人文档放入提示。先阅读[数据边界与任务示例](docs/ai-workflow.md)。从[已认领 Issue](WORKFLOW.md)开始，然后提交一个关联 PR。提交前用 Bash 和 Python 3.10+ 运行检查。
 

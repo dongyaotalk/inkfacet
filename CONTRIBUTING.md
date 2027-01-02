@@ -36,7 +36,7 @@ python3 scripts/check-project.py
 
 ## Review standard
 
-Use the [Rust acceptance criteria](WORKFLOW.md#rust-acceptance) to review ownership, types and test doubles. 按[三项验收准则](WORKFLOW.md#rust-变更验收)核对数据流向、类型边界和能力契约。
+Use the [Rust acceptance criteria](WORKFLOW.md#rust-acceptance) to review ownership, types, test doubles, and recovery after failures. 按[四项验收准则](WORKFLOW.md#rust-变更验收)核对数据流向、类型边界、能力契约、资源生命周期与故障恢复。
 - Include the observed behavior, exact command and environment. List skipped checks and remaining limitations. Keep changes unrelated to the fix out of the diff.
 - For pixels, state the expected color, object location or tolerance and its reason. Include the original scale and another scale. Do not hide regressions by regenerating reference images.
 - Prefer original reduced fixtures. Record origin, version, hash, transformation and permission to redistribute any external asset. Never upload confidential documents or private conversation links.

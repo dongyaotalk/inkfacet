@@ -59,8 +59,11 @@ For each Rust change, write the expected behavior and a failure case in the issu
 | Data flow | Identify who owns the data and how long consumers need it. Prefer `&T` for reads, `&mut T` for exclusive changes and a move when ownership transfers. For each added or changed `.clone()`, explain why borrowing or moving falls short, what gets copied or shared and the cost. For raster data, distinguish a shared resource handle from a new pixel buffer and account for peak memory. |
 | Type boundaries | Put state-specific data in enum variants so contradictory states cannot be constructed. Use `Option` for expected absence and `Result` for failure. Never use `.unwrap()` in business logic or at external input boundaries. Handle errors explicitly or propagate them with `?`. Test the returned error and the state left behind after invalid input. |
 | Capability contracts | Define or reuse a small trait for a replaceable dependency before implementing the module. Keep implementation data private. Have the real adapter and a test double implement the same trait. Inject the double into the unchanged caller, exercise success and deterministic failure offline, and assert the specified recovery, stop or continuation behavior. |
+| Resource lifecycle and failure recovery | Identify who acquires and releases each resource. Test normal completion and applicable cancellation, timeout, error or disconnect paths with a reproducible fault. Verify each owned resource is released once or explicitly transferred, stale work cannot commit, and existing user data stays intact. Check the final state and a safe retry, resumption or stop. Report cleanup failures and leftovers alongside the original error. |
 
 **Example.** The [recipe tests](crates/edition-input/tests/recipe_io.rs) pass a `FailingReader` implementing `Read` into `read_recipe_bounded` and check `RecipeIoErrorKind::ReadFailed` at `$`. In the [PNG output tests](crates/cli/src/output.rs), `FailOnce` implements `Write` and fails on the first `IDAT` write. The test checks that the fault fired and `encode` returned an error. Keep the separate checks for partial files and preservation of existing outputs.
+
+**Recovery test.** In the [output tests](crates/cli/src/output.rs), `rollback_preserves_a_replacement_and_reports_its_path` protects a replacement file. `rollback_failure_reports_both_errors_and_the_residual_file` fails the second link and denies rollback of the first. It checks both errors, the remaining path and contents, and the absence of a second output.
 
 ### Rust 变更验收
 
@@ -71,8 +74,11 @@ For each Rust change, write the expected behavior and a failure case in the issu
 | 数据流向 | 说明数据归谁所有、使用方需要持有多久。只读优先用 `&T`，独占修改用 `&mut T`，移交所有权时优先移动。对每处新增或改动的 `.clone()`，解释为何不能借用或移动、复制了哪些数据或共享了什么句柄，以及成本。光栅数据要区分共享资源句柄和复制整块像素缓冲区，核对内存峰值。 |
 | 类型边界 | 用带数据的枚举让每种状态只携带合法数据，避免构造矛盾状态。用 `Option` 表达允许的缺失，用 `Result` 表达失败。业务逻辑和外部输入边界禁用 `.unwrap()`，显式处理错误或用 `?` 传递。用非法输入测试返回的错误和失败后的状态。 |
 | 能力契约 | 搭模块前先为可替换的依赖定义或复用小型 Trait，隐藏实现内部数据。真实实现和测试替身显式实现同一 Trait。向同一调用方注入替身，无需改动业务逻辑即可离线复现成功与失败，并断言随后按约定恢复、停止或继续。 |
+| 资源生命周期与故障恢复 | 明确资源由谁获取、由谁释放。覆盖正常结束，并可重复地模拟适用的取消、超时、出错或断连场景。验证自有资源只释放一次或明确移交，过期任务不能提交结果，已有用户数据完好。核对终态，并验证能安全重试、恢复或停止。清理失败时同时报告原始错误、清理错误和残留资源。 |
 
 **验收示例**　[配方测试](crates/edition-input/tests/recipe_io.rs)向 `read_recipe_bounded` 传入实现 `Read` 的 `FailingReader`，核对错误类型 `RecipeIoErrorKind::ReadFailed` 和路径 `$`。[PNG 输出测试](crates/cli/src/output.rs)中的 `FailOnce` 实现 `Write`，在首次写入 `IDAT` 时失败。测试既要确认注入点被触发，也要确认 `encode` 返回错误。另用文件测试核对没有残留半成品，也未覆盖已有输出。
+
+**恢复测试**　[输出测试](crates/cli/src/output.rs)中的 `rollback_preserves_a_replacement_and_reports_its_path` 验证回滚不会误删已被替换的文件。`rollback_failure_reports_both_errors_and_the_residual_file` 模拟第二个文件链接失败、首个文件回滚被拒，核对两项错误、残留文件的路径与内容，以及第二个文件没有生成。
 
 ## 中文速查
 
